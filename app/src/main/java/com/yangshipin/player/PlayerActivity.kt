@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -26,6 +27,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
     private lateinit var channels: List<Channel>
     private lateinit var player: YspWebPlayer
+    private lateinit var channelDrawer: ChannelDrawer
     private lateinit var cover: FrameLayout
     private lateinit var status: TextView
     private lateinit var channelCard: TextView
@@ -44,6 +46,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
     private var initialName: String = ""
     private var channelIndex = -1
     private var isPlaying = false
+    private var lastBackPressAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +68,12 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         }
 
         player = YspWebPlayer(this, preferredDefn, this)
+        channelDrawer = ChannelDrawer(this, channels) { selected ->
+            val targetIdx = Channels.indexOfPid(channels, selected.pid)
+            if (targetIdx >= 0 && (targetIdx != channelIndex || !isPlaying)) {
+                switchToIndex(targetIdx)
+            }
+        }
         setContentView(buildContentView())
         hideSystemBars()
 
@@ -134,11 +143,47 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
                 bottomMargin = dp(48)
             },
         )
+        root.addView(
+            channelDrawer.view,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
         return root
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (channelDrawer.isOpen) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                return true
+            }
+            if (channelDrawer.handleKeyEvent(event)) {
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                handleBackPress()
+            }
+            return true
+        }
+
         if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_MENU,
+                -> {
+                    if (event.repeatCount == 0) {
+                        channelDrawer.open(channels.getOrNull(channelIndex))
+                    }
+                    return true
+                }
+            }
             val delta = when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_LEFT -> -1
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> 1
@@ -153,6 +198,21 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleBackPress() {
+        // 还没出画时直接退出，不拦着用户
+        if (!isPlaying) {
+            finish()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBackPressAt <= BACK_EXIT_WINDOW_MS) {
+            finish()
+        } else {
+            lastBackPressAt = now
+            showChannelCard("再按一次返回退出播放", BACK_EXIT_WINDOW_MS)
+        }
     }
 
     private fun switchChannel(delta: Int) {
@@ -187,11 +247,11 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         player.load(channel.pid)
     }
 
-    private fun showChannelCard(name: String) {
+    private fun showChannelCard(text: String, durationMs: Long = CHANNEL_CARD_DURATION_MS) {
         handler.removeCallbacks(hideCardRunnable)
-        channelCard.text = name
+        channelCard.text = text
         channelCard.visibility = View.VISIBLE
-        handler.postDelayed(hideCardRunnable, CHANNEL_CARD_DURATION_MS)
+        handler.postDelayed(hideCardRunnable, durationMs)
     }
 
     override fun onPlaying() {
@@ -234,6 +294,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        channelDrawer.destroy()
         player.destroy()
         super.onDestroy()
     }
@@ -248,6 +309,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
         private const val TAG = "YspPlayer"
         private const val CHANNEL_CARD_DURATION_MS = 3000L
+        private const val BACK_EXIT_WINDOW_MS = 2000L
 
         fun start(context: Context, channel: Channel) {
             context.startActivity(
