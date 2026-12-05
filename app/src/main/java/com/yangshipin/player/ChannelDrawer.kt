@@ -1,6 +1,7 @@
 package com.yangshipin.player
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -111,8 +112,14 @@ class ChannelDrawer(
             ),
         )
 
+        val hasTouchscreen = context.packageManager
+            .hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
         val hint = TextView(context).apply {
-            text = "左右切分组 · 确定换台 · 返回关闭"
+            text = if (hasTouchscreen) {
+                "点分组切换 · 上下滑换台 · 点空白关闭"
+            } else {
+                "左右切分组 · 确定换台 · 返回关闭"
+            }
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(0x99FFFFFF.toInt())
             gravity = Gravity.CENTER
@@ -164,7 +171,7 @@ class ChannelDrawer(
         if (event.action == KeyEvent.ACTION_DOWN) {
             scheduleAutoClose()
             when (event.keyCode) {
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MENU -> {
+                KeyEvent.KEYCODE_MENU -> {
                     close()
                     return true
                 }

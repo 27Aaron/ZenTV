@@ -26,9 +26,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val channels = Channels.all(this)
+        val compactScreen = resources.configuration.smallestScreenWidthDp < 600
+        val horizontalPadding = dp(if (compactScreen) 20 else 56)
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(56), dp(36), dp(56), dp(48))
+            setPadding(horizontalPadding, dp(32), horizontalPadding, dp(48))
         }
 
         var currentGroup: String? = null

@@ -1,23 +1,30 @@
 package com.yangshipin.player
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import kotlin.math.abs
 
 /**
  * 播放页：负责全屏窗口、加载遮罩、右下角频道提示和遥控器换台按键。
@@ -54,10 +61,12 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
     private var lastBackPressAt = 0L
     private var consecutiveRecoveryCount = 0
     private var lastRecoveryAt = 0L
+    private var backInvokedCallback: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        registerBackCallback()
 
         channels = Channels.all(this)
         val requestedPid = intent.getStringExtra(EXTRA_PID).orEmpty()
@@ -92,6 +101,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         if (hasFocus) hideSystemBars()
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildContentView(): View {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
@@ -104,7 +114,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
         cover = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            isClickable = true
+            isClickable = false
             addView(
                 status,
                 FrameLayout.LayoutParams(
@@ -114,6 +124,8 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
                 ),
             )
         }
+
+        val touchOverlay = createTouchOverlay()
 
         channelCard = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -140,6 +152,13 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
             ),
         )
         root.addView(
+            touchOverlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        root.addView(
             channelCard,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -160,22 +179,58 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         return root
     }
 
+    /**
+     * 触屏设备（手机/平板）手势层：轻点屏幕呼出选台侧边栏，上下滑快速换台；
+     * 所有触摸事件都在这里消化，不透传给底层网页。
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun createTouchOverlay(): View {
+        val minSwipeDistance = dp(64).toFloat()
+        val minSwipeVelocity = dp(120).toFloat()
+        val detector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
+                override fun onSingleTapUp(e: MotionEvent): Boolean {
+                    channelDrawer.open(channels.getOrNull(channelIndex))
+                    return true
+                }
+
+                override fun onFling(
+                    e1: MotionEvent?,
+                    e2: MotionEvent,
+                    velocityX: Float,
+                    velocityY: Float,
+                ): Boolean {
+                    val start = e1 ?: return false
+                    val dy = e2.y - start.y
+                    val dx = e2.x - start.x
+                    if (abs(dy) > abs(dx) &&
+                        abs(dy) >= minSwipeDistance &&
+                        abs(velocityY) >= minSwipeVelocity
+                    ) {
+                        // 上滑切下一个台，下滑切上一个台
+                        switchChannel(if (dy < 0) 1 else -1)
+                        return true
+                    }
+                    return false
+                }
+            },
+        )
+        return View(this).apply {
+            isFocusable = false
+            isClickable = true
+            setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (channelDrawer.isOpen) {
-            if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                return true
-            }
             if (channelDrawer.handleKeyEvent(event)) {
                 return true
             }
             return super.dispatchKeyEvent(event)
-        }
-
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                handleBackPress()
-            }
-            return true
         }
 
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -207,7 +262,29 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun handleBackPress() {
+    private fun registerBackCallback() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val callback = OnBackInvokedCallback { handleBackNavigation() }
+            backInvokedCallback = callback
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                callback,
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @SuppressLint("GestureBackNavigation") // API 33+ 已通过 OnBackInvokedCallback 处理，此处仅兜底低版本
+    @Deprecated("Fallback for API < 33; API 33+ uses OnBackInvokedCallback")
+    override fun onBackPressed() {
+        handleBackNavigation()
+    }
+
+    private fun handleBackNavigation() {
+        if (channelDrawer.isOpen) {
+            channelDrawer.close()
+            return
+        }
         // 还没出画时直接退出，不拦着用户
         if (!isPlaying) {
             finish()
@@ -337,6 +414,10 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backInvokedCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backInvokedCallback = null
+        }
         handler.removeCallbacksAndMessages(null)
         channelDrawer.destroy()
         player.destroy()
