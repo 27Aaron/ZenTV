@@ -20,8 +20,8 @@ Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒�
 ## 代码结构
 
 - 单 module：`app/`。没有多模块拆分，也没有依赖注入框架。
-- `Channel.kt`：频道数据结构和频道列表（`Channels.ALL` 暂时硬编码）。
-- `MainActivity.kt`：一个原生 View 的频道列表（ScrollView + TextView），遥控器焦点高亮，点击进入 `PlayerActivity` 播放。
+- `Channel.kt`：频道数据结构和仓库，从 `assets/channels.json` 加载全部 51 个免费频道并记忆上次观看频道。
+- `MainActivity.kt`：按「央视 / 卫视 / 国际」分组的频道列表（ScrollView + TextView）；首次启动自动进 `PlayerActivity` 续播上次频道，返回时自动聚焦到当前频道。
 - `PlayerActivity.kt`：播放页壳子，负责沉浸式全屏、保持亮屏、黑色加载遮罩、右下角频道卡片、遥控器按键换台和失败重载调度。
 - `YspWebPlayer.kt`：封装央视频官方播放页的 WebView（`https://www.yangshipin.cn/tv/home?pid=`）、桌面 UA、屏蔽网页焦点与触摸、注入 `assets/player.js`、`YspHost` 桥接回调以及销毁时彻底释放 WebView。
 - `app/src/main/assets/player.js`：注入页面的独立 JS 脚本，负责 `<video>` 全屏固定、自动播放、冻结帧截屏、初始画质降档和原地换台。

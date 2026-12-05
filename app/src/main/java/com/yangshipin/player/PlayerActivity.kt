@@ -24,6 +24,7 @@ import android.widget.TextView
  */
 class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
+    private lateinit var channels: List<Channel>
     private lateinit var player: YspWebPlayer
     private lateinit var cover: FrameLayout
     private lateinit var status: TextView
@@ -31,9 +32,6 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable { channelCard.visibility = View.GONE }
-
-    private val initialPid: String by lazy { intent.getStringExtra(EXTRA_PID) ?: "" }
-    private val initialName: String by lazy { intent.getStringExtra(EXTRA_NAME) ?: "" }
 
     /**
      * 网页播放器默认拉 fhd（1080P，单个分片约 2.5MB），老设备上首片下载和软解都吃力。
@@ -43,19 +41,34 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         YspWebPlayer.normalizeDefn(intent.getStringExtra(EXTRA_DEFN))
     }
 
+    private var initialName: String = ""
     private var channelIndex = -1
     private var isPlaying = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        channelIndex = Channels.indexOfPid(initialPid)
+
+        channels = Channels.all(this)
+        val requestedPid = intent.getStringExtra(EXTRA_PID).orEmpty()
+        val startChannel = if (requestedPid.isNotEmpty()) {
+            channels.firstOrNull { it.pid == requestedPid }
+        } else {
+            Channels.findLastOrDefault(this)
+        }
+        val startPid = startChannel?.pid ?: requestedPid
+        initialName = intent.getStringExtra(EXTRA_NAME)?.takeIf { it.isNotEmpty() }
+            ?: startChannel?.name.orEmpty()
+        channelIndex = Channels.indexOfPid(channels, startPid)
+        if (startPid.isNotEmpty()) {
+            Channels.saveLastPid(this, startPid)
+        }
 
         player = YspWebPlayer(this, preferredDefn, this)
         setContentView(buildContentView())
         hideSystemBars()
 
-        player.load(initialPid)
+        player.load(startPid)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -143,15 +156,24 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
     }
 
     private fun switchChannel(delta: Int) {
-        if (!isPlaying || channelIndex < 0) return
-        val size = Channels.ALL.size
+        if (!isPlaying || channelIndex < 0 || channels.isEmpty()) return
+        val size = channels.size
         val next = (channelIndex + delta + size) % size
         if (next == channelIndex) return
-        channelIndex = next
-        val channel = Channels.ALL[next]
-        Log.d(TAG, "key press -> ${channel.name}")
+        switchToIndex(next)
+    }
+
+    private fun switchToIndex(targetIndex: Int) {
+        val channel = channels.getOrNull(targetIndex) ?: return
+        channelIndex = targetIndex
+        Channels.saveLastPid(this, channel.pid)
+        Log.d(TAG, "switch -> ${channel.name}")
         showChannelCard(channel.name)
 
+        if (!isPlaying) {
+            loadChannelPage(channel)
+            return
+        }
         player.switchChannel(channel.pid) {
             loadChannelPage(channel)
         }
@@ -191,7 +213,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
      */
     override fun onSwitchFailed() {
         if (isFinishing || isDestroyed) return
-        val channel = Channels.ALL.getOrNull(channelIndex)
+        val channel = channels.getOrNull(channelIndex)
         if (channel == null) {
             showChannelCard("换台没成功，请再按一次")
             return
