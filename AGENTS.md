@@ -20,8 +20,12 @@ Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒�
 ## 代码结构
 
 - 单 module：`app/`。没有多模块拆分，也没有依赖注入框架。
-- `MainActivity.kt`：一个原生 View 的频道列表（ScrollView + TextView），遥控器焦点高亮，点击进入 `PlayerActivity` 播放。频道数据在 `Channel.kt` 的 `Channels.ALL` 里暂时硬编码。
-- `PlayerActivity.kt`：全屏 WebView 加载央视频官方播放页（`https://www.yangshipin.cn/tv/home?pid=`），用桌面 UA，注入 CSS/JS 把 `<video>` 固定铺满视口并自动播放。加载期间 WebView 不可见，上面盖黑色遮罩和「正在加载」大字；JS 通过 `YspHost` 桥确认真正开始播放后才撤掉遮罩，避免闪出官方页面。网页的触摸和焦点全部屏蔽。
+- `Channel.kt`：频道数据结构和频道列表（`Channels.ALL` 暂时硬编码）。
+- `MainActivity.kt`：一个原生 View 的频道列表（ScrollView + TextView），遥控器焦点高亮，点击进入 `PlayerActivity` 播放。
+- `PlayerActivity.kt`：播放页壳子，负责沉浸式全屏、保持亮屏、黑色加载遮罩、右下角频道卡片、遥控器按键换台和失败重载调度。
+- `YspWebPlayer.kt`：封装央视频官方播放页的 WebView（`https://www.yangshipin.cn/tv/home?pid=`）、桌面 UA、屏蔽网页焦点与触摸、注入 `assets/player.js`、`YspHost` 桥接回调以及销毁时彻底释放 WebView。
+- `app/src/main/assets/player.js`：注入页面的独立 JS 脚本，负责 `<video>` 全屏固定、自动播放、冻结帧截屏、初始画质降档和原地换台。
+- `UiExt.kt`：通用的 `dp()` 换算和沉浸式隐藏系统栏工具。
 - 播放页内换台不整页刷新：直接替换站点 `TVA` 组件的 `videoConfig`（`{pid, vid}`，`vid` 就是频道的 `streamId`），播放器的 watcher 收到新值后原地换流。站点的 `TVA.changeTV()` 也走这条路，但会先做路由跳转和节目单请求，实测多等约 300ms，所以不用它；`videoConfig` 结构对不上时自动退回 `changeTV()`。换台瞬间把当前画面截成一张图盖住网页，等新流真正出画（`requestVideoFrameCallback`）再揭开。旧画面不中断，网页自己的海报和加载动画也被挡住。
 - 首次进入频道时，站点在注入脚本之前就按默认 fhd（1080P）取流，改不了；出画后脚本再用站点的换档接口 `getLiveUrlsByVid(pid, vid, 'shd', 0)` 原地降到 shd（降档期间同样冻结画面），失败则退回 fhd。之后所有换台直接拉 shd。画质由 `PlayerActivity` 的 `EXTRA_DEFN` 控制，默认 shd（720P）。
 - 换台实测（模拟器，shd）：按键到新画面约 1.1 到 1.9 秒，典型 1.5 秒左右；跳过路由跳转前是 1.9 到 2.2 秒。官方 App 约 0.4 秒。差距出在播放路线：网页端要等页面播放器取流、下载分片、解扰后再交给 MSE 起播，这一段本身就要 1 秒以上，不是实现能消掉的。

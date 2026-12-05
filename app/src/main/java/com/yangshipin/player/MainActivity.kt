@@ -1,7 +1,6 @@
 package com.yangshipin.player
 
 import android.app.Activity
-import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -44,15 +43,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(16) }
             setOnClickListener {
-                startActivity(
-                    Intent(this@MainActivity, PlayerActivity::class.java)
-                        .putExtra(PlayerActivity.EXTRA_PID, channel.pid)
-                        .putExtra(PlayerActivity.EXTRA_NAME, channel.name),
-                )
+                PlayerActivity.start(this@MainActivity, channel)
             }
         }
     }
-
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
 }
