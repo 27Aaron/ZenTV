@@ -21,8 +21,7 @@ Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒�
 
 - 单 module：`app/`。没有多模块拆分，也没有依赖注入框架。
 - `Channel.kt`：频道数据结构和仓库，从 `assets/channels.json` 加载全部 51 个免费频道并记忆上次观看频道。
-- `MainActivity.kt`：按「央视 / 卫视 / 国际」分组的频道列表（ScrollView + TextView）；首次启动自动进 `PlayerActivity` 续播上次频道，返回时自动聚焦到当前频道。
-- `PlayerActivity.kt`：播放页壳子，负责沉浸式全屏、保持亮屏、黑色加载遮罩、右下角频道卡片、遥控器按键与触屏手势换台、防误按返回退出和断流/失败重载调度。
+- `PlayerActivity.kt`：唯一入口和播放页壳子，启动直达上次观看频道（首次为 CCTV1），负责沉浸式全屏、保持亮屏、黑色加载遮罩、右下角频道卡片、遥控器按键与触屏手势换台、按两次返回退出和断流/失败重载调度。
 - `ChannelDrawer.kt`：播放页左侧半透明选台侧边栏，确定键/菜单键呼出，支持左右切换分组（央视 / 卫视 / 国际）、8 秒自动收起。
 - `YspWebPlayer.kt`：封装央视频官方播放页的 WebView（`https://www.yangshipin.cn/tv/home?pid=`）、桌面 UA、屏蔽网页焦点与触摸、注入 `assets/player.js`、`YspHost` 桥接回调以及销毁时彻底释放 WebView。
 - `app/src/main/assets/player.js`：注入页面的独立 JS 脚本，负责 `<video>` 全屏固定、自动播放、冻结帧截屏、初始画质降档、原地换台以及播放中途断流看门狗（原地重拉 + 通知原生重载）。

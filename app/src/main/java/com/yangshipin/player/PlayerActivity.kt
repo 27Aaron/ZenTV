@@ -2,8 +2,6 @@ package com.yangshipin.player
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -285,17 +283,12 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
             channelDrawer.close()
             return
         }
-        // 还没出画时直接退出，不拦着用户
-        if (!isPlaying) {
-            finish()
-            return
-        }
         val now = SystemClock.elapsedRealtime()
         if (now - lastBackPressAt <= BACK_EXIT_WINDOW_MS) {
             finish()
         } else {
             lastBackPressAt = now
-            showChannelCard("再按一次返回退出播放", BACK_EXIT_WINDOW_MS)
+            showChannelCard("再按一次返回退出", BACK_EXIT_WINDOW_MS)
         }
     }
 
@@ -359,7 +352,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
             loadChannelPage(channel, hint = "网络较慢，正在重试 ${channel.name}…")
             return
         }
-        status.text = "节目暂时看不了，请按返回键回到频道列表再试一次"
+        status.text = "节目暂时看不了，请按确定键或轻点屏幕切换其他频道"
     }
 
     /**
@@ -438,13 +431,5 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         private const val RECOVERY_COOLDOWN_MS = 15_000L
         private const val BACKOFF_RETRY_DELAY_MS = 15_000L
         private const val MAX_IMMEDIATE_RECOVERIES = 2
-
-        fun start(context: Context, channel: Channel) {
-            context.startActivity(
-                Intent(context, PlayerActivity::class.java)
-                    .putExtra(EXTRA_PID, channel.pid)
-                    .putExtra(EXTRA_NAME, channel.name),
-            )
-        }
     }
 }
