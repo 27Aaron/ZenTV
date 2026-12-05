@@ -35,6 +35,7 @@ class YspWebPlayer(
         fun onPlaying()
         fun onStalled(reason: String)
         fun onSwitchFailed()
+        fun onStreamLost()
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -175,6 +176,12 @@ class YspWebPlayer(
         fun onSwitchFailed() {
             Log.d(TAG, "bridge onSwitchFailed")
             mainHandler.post { listenerProvider()?.onSwitchFailed() }
+        }
+
+        @JavascriptInterface
+        fun onStreamLost() {
+            Log.d(TAG, "bridge onStreamLost")
+            mainHandler.post { listenerProvider()?.onStreamLost() }
         }
     }
 

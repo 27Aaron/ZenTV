@@ -25,7 +25,7 @@ Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒�
 - `PlayerActivity.kt`：播放页壳子，负责沉浸式全屏、保持亮屏、黑色加载遮罩、右下角频道卡片、遥控器按键换台、防误按返回退出和失败重载调度。
 - `ChannelDrawer.kt`：播放页左侧半透明选台侧边栏，确定键/菜单键呼出，支持左右切换分组（央视 / 卫视 / 国际）、8 秒自动收起。
 - `YspWebPlayer.kt`：封装央视频官方播放页的 WebView（`https://www.yangshipin.cn/tv/home?pid=`）、桌面 UA、屏蔽网页焦点与触摸、注入 `assets/player.js`、`YspHost` 桥接回调以及销毁时彻底释放 WebView。
-- `app/src/main/assets/player.js`：注入页面的独立 JS 脚本，负责 `<video>` 全屏固定、自动播放、冻结帧截屏、初始画质降档和原地换台。
+- `app/src/main/assets/player.js`：注入页面的独立 JS 脚本，负责 `<video>` 全屏固定、自动播放、冻结帧截屏、初始画质降档、原地换台以及播放中途断流看门狗（原地重拉 + 通知原生重载）。
 - `UiExt.kt`：通用的 `dp()` 换算和沉浸式隐藏系统栏工具。
 - 播放页内换台不整页刷新：直接替换站点 `TVA` 组件的 `videoConfig`（`{pid, vid}`，`vid` 就是频道的 `streamId`），播放器的 watcher 收到新值后原地换流。站点的 `TVA.changeTV()` 也走这条路，但会先做路由跳转和节目单请求，实测多等约 300ms，所以不用它；`videoConfig` 结构对不上时自动退回 `changeTV()`。换台瞬间把当前画面截成一张图盖住网页，等新流真正出画（`requestVideoFrameCallback`）再揭开。旧画面不中断，网页自己的海报和加载动画也被挡住。
 - 首次进入频道时，站点在注入脚本之前就按默认 fhd（1080P）取流，改不了；出画后脚本再用站点的换档接口 `getLiveUrlsByVid(pid, vid, 'shd', 0)` 原地降到 shd（降档期间同样冻结画面），失败则退回 fhd。之后所有换台直接拉 shd。画质由 `PlayerActivity` 的 `EXTRA_DEFN` 控制，默认 shd（720P）。

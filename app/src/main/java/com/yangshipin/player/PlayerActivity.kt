@@ -34,6 +34,11 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable { channelCard.visibility = View.GONE }
+    private val delayedRetryRunnable = Runnable {
+        val channel = channels.getOrNull(channelIndex) ?: return@Runnable
+        Log.d(TAG, "delayed auto-retry ${channel.name}")
+        loadChannelPage(channel, hint = "正在重新连接 ${channel.name}…")
+    }
 
     /**
      * 网页播放器默认拉 fhd（1080P，单个分片约 2.5MB），老设备上首片下载和软解都吃力。
@@ -47,6 +52,8 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
     private var channelIndex = -1
     private var isPlaying = false
     private var lastBackPressAt = 0L
+    private var consecutiveRecoveryCount = 0
+    private var lastRecoveryAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -225,6 +232,8 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
     private fun switchToIndex(targetIndex: Int) {
         val channel = channels.getOrNull(targetIndex) ?: return
+        handler.removeCallbacks(delayedRetryRunnable)
+        consecutiveRecoveryCount = 0
         channelIndex = targetIndex
         Channels.saveLastPid(this, channel.pid)
         Log.d(TAG, "switch -> ${channel.name}")
@@ -239,9 +248,10 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         }
     }
 
-    private fun loadChannelPage(channel: Channel) {
+    private fun loadChannelPage(channel: Channel, hint: String = loadingText(channel.name)) {
+        handler.removeCallbacks(delayedRetryRunnable)
         isPlaying = false
-        status.text = loadingText(channel.name)
+        status.text = hint
         cover.visibility = View.VISIBLE
         player.view.visibility = View.INVISIBLE
         player.load(channel.pid)
@@ -256,15 +266,23 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
     override fun onPlaying() {
         if (isFinishing || isDestroyed) return
+        handler.removeCallbacks(delayedRetryRunnable)
+        consecutiveRecoveryCount = 0
         isPlaying = true
         cover.visibility = View.GONE
         player.view.visibility = View.VISIBLE
     }
 
     override fun onStalled(reason: String) {
-        if (!isFinishing && !isDestroyed) {
-            status.text = "节目暂时看不了，请按返回键回到频道列表再试一次"
+        if (isFinishing || isDestroyed) return
+        val channel = channels.getOrNull(channelIndex)
+        if (channel != null && consecutiveRecoveryCount < 1) {
+            consecutiveRecoveryCount++
+            Log.d(TAG, "initial load stalled, auto-retry ${channel.name}")
+            loadChannelPage(channel, hint = "网络较慢，正在重试 ${channel.name}…")
+            return
         }
+        status.text = "节目暂时看不了，请按返回键回到频道列表再试一次"
     }
 
     /**
@@ -280,6 +298,32 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         }
         Log.d(TAG, "switch failed, reload ${channel.name}")
         loadChannelPage(channel)
+    }
+
+    /**
+     * 播放中途断流且原地重拉无效时触发：先立即重载，连续多次失败后拉长重试间隔，
+     * 避免断网时反复刷新网页消耗老设备电量和 CPU。
+     */
+    override fun onStreamLost() {
+        if (isFinishing || isDestroyed) return
+        val channel = channels.getOrNull(channelIndex) ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRecoveryAt < RECOVERY_COOLDOWN_MS) return
+        lastRecoveryAt = now
+        consecutiveRecoveryCount++
+
+        if (consecutiveRecoveryCount <= MAX_IMMEDIATE_RECOVERIES) {
+            Log.d(TAG, "stream lost (#$consecutiveRecoveryCount), reload ${channel.name}")
+            loadChannelPage(channel, hint = "画面卡住了，正在重新连接 ${channel.name}…")
+        } else {
+            Log.d(TAG, "stream lost repeatedly (#$consecutiveRecoveryCount), backoff retry")
+            isPlaying = false
+            status.text = "网络好像断了，稍后自动重连…"
+            cover.visibility = View.VISIBLE
+            player.view.visibility = View.INVISIBLE
+            handler.removeCallbacks(delayedRetryRunnable)
+            handler.postDelayed(delayedRetryRunnable, BACKOFF_RETRY_DELAY_MS)
+        }
     }
 
     override fun onPause() {
@@ -310,6 +354,9 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         private const val TAG = "YspPlayer"
         private const val CHANNEL_CARD_DURATION_MS = 3000L
         private const val BACK_EXIT_WINDOW_MS = 2000L
+        private const val RECOVERY_COOLDOWN_MS = 15_000L
+        private const val BACKOFF_RETRY_DELAY_MS = 15_000L
+        private const val MAX_IMMEDIATE_RECOVERIES = 2
 
         fun start(context: Context, channel: Channel) {
             context.startActivity(

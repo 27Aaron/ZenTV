@@ -352,6 +352,94 @@
     if (patchQuality() || patchTries >= 120) clearInterval(patchTimer);
   }, 250);
 
+  // 播放中途断流看门狗：每 3 秒巡检一次 currentTime，
+  // 连续 12 秒无进展先原地重拉流，再过 12 秒仍无进展通知原生静默重载。
+  function startPlaybackWatchdog() {
+    if (window.__yspWatchdogStarted) return;
+    window.__yspWatchdogStarted = true;
+    var lastVideo = null;
+    var lastTime = -1;
+    var stallTicks = 0;
+    var recoverStage = 0;
+
+    setInterval(function () {
+      // 页面切到后台、或正在换台/降档冻结期间，不计为卡顿
+      if (document.hidden || freeze.style.display !== 'none') {
+        stallTicks = 0;
+        return;
+      }
+      var v = document.querySelector('video');
+      if (v) {
+        if (v !== lastVideo) {
+          lastVideo = v;
+          lastTime = v.currentTime;
+          stallTicks = 0;
+          recoverStage = 0;
+          return;
+        }
+        var advancing =
+          !v.paused &&
+          !v.ended &&
+          v.readyState >= 2 &&
+          v.currentTime > lastTime + 0.05;
+        if (advancing) {
+          lastTime = v.currentTime;
+          stallTicks = 0;
+          recoverStage = 0;
+          return;
+        }
+        // 如果只是被意外暂停，先尝试直接恢复播放
+        if (v.paused || v.ended) {
+          try {
+            v.muted = false;
+            var p = v.play();
+            if (p && p.catch) p.catch(function () {});
+          } catch (e) {}
+        }
+      }
+
+      stallTicks++;
+      console.log(
+        'watchdog stall tick=' +
+          stallTicks +
+          ' stage=' +
+          recoverStage +
+          ' rs=' +
+          (v ? v.readyState : -1) +
+          ' t=' +
+          (v ? Number(v.currentTime).toFixed(2) : '?')
+      );
+
+      // 第 1 级自愈（卡住约 12 秒）：尝试原地重拉当前频道流，不刷新整个页面
+      if (stallTicks === 4 && recoverStage === 0) {
+        recoverStage = 1;
+        var vm = patchQuality();
+        var cfg = vm && vm.videoConfig;
+        if (vm && vm.__yspOrigGetUrls && cfg && cfg.pid && cfg.vid) {
+          console.log('watchdog soft-recover pid=' + cfg.pid + ' defn=' + YSP_DEFN);
+          try {
+            vm.__yspOrigGetUrls.call(vm, String(cfg.pid), String(cfg.vid), YSP_DEFN, 0);
+            return;
+          } catch (e) {
+            console.log('watchdog soft-recover failed ' + e);
+          }
+        }
+        // 原地重拉条件不满足，直接进入第 2 级兜底重载
+        stallTicks = 8;
+      }
+
+      // 第 2 级兜底（卡住约 24 秒）：通知原生层整页重载当前频道
+      if (stallTicks >= 8) {
+        stallTicks = 0;
+        recoverStage = 0;
+        console.log('watchdog notify stream lost');
+        try {
+          YspHost.onStreamLost();
+        } catch (e) {}
+      }
+    }, 3000);
+  }
+
   var tries = 0;
   var timer = setInterval(function () {
     tries++;
@@ -383,6 +471,7 @@
           YspHost.onPlaying();
         } catch (e) {}
         downgradeToShd(v);
+        startPlaybackWatchdog();
         clearInterval(timer);
         return;
       }
