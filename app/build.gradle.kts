@@ -25,3 +25,7 @@ android {
         }
     }
 }
+
+// 播放走 WebView + 官方页面，页面自己取流和解码，目前零第三方依赖。
+dependencies {
+}

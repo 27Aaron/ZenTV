@@ -4,4 +4,9 @@
         <item name="android:windowBackground">#101418</item>
         <item name="android:colorAccent">#E53935</item>
     </style>
+
+    <style name="Theme.Player" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:colorAccent">#E53935</item>
+    </style>
 </resources>
