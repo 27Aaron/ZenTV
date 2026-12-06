@@ -77,9 +77,22 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (switchingTo == null) return@Runnable
         slowSwitchShown = true
         val channel = channels.getOrNull(channelIndex) ?: return@Runnable
-        if (!channelDrawer.isOpen) {
-            programOverlay.showLoading(channel, switchHintLabel)
-        }
+        programOverlay.showLoading(channel, switchHintLabel)
+    }
+
+    /** 侧边栏按上下键快速连切频道/画质时，140ms 去抖后再发起取流，避免连按几下发出一串请求 */
+    private var pendingDrawerSwitchChannel: Channel? = null
+    private val drawerSwitchRunnable = Runnable {
+        val channel = pendingDrawerSwitchChannel ?: return@Runnable
+        pendingDrawerSwitchChannel = null
+        commitChannelSwitch(channel)
+    }
+
+    private var pendingDrawerQuality: YspClient.Definition? = null
+    private val drawerQualityRunnable = Runnable {
+        val def = pendingDrawerQuality ?: return@Runnable
+        pendingDrawerQuality = null
+        applyQualityInternal(def, fromDrawer = true)
     }
 
     /** 节目单到了刷新侧边栏和播放页浮层。存成变量，销毁时只清掉自己挂的那个 */
@@ -152,8 +165,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             this,
             channels,
             channelPids,
-            onChannelSelected = { selected -> switchIfNeeded(selected.pid) },
-            onQualitySelected = { def -> applyQuality(def) },
+            onChannelSelected = { selected -> selectChannelFromDrawer(selected) },
+            onChannelPreview = { preview -> previewChannelInDrawer(preview) },
+            onQualitySelected = { def -> selectQualityFromDrawer(def) },
+            onQualityPreview = { def -> previewQualityInDrawer(def) },
             onVisibilityChanged = { open -> onDrawerVisibilityChanged(open) },
         )
         ProgramGuide.onUpdated = guideListener
@@ -402,11 +417,89 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    private fun switchIfNeeded(pid: String) {
-        val targetIdx = Channels.indexOfPid(channels, pid)
-        if (targetIdx >= 0 && (targetIdx != channelIndex || !isPlaying)) {
+    private fun selectChannelFromDrawer(channel: Channel) {
+        val pending = pendingDrawerSwitchChannel
+        cancelPendingDrawerSwitch()
+        val targetIdx = Channels.indexOfPid(channels, channel.pid)
+        if (targetIdx < 0) return
+        if (pending?.pid == channel.pid) {
+            channelIndex = targetIdx
+            commitChannelSwitch(channel)
+            showProgramOverlay(channel)
+        } else if (targetIdx != channelIndex || !isPlaying) {
             switchToIndex(targetIdx)
         }
+    }
+
+    /** 侧边栏内上下键实时换台：右侧信息和进度立刻切过去，取流做轻微去抖 */
+    private fun previewChannelInDrawer(channel: Channel) {
+        val targetIdx = Channels.indexOfPid(channels, channel.pid)
+        if (targetIdx < 0) return
+        cancelPendingDrawerQuality()
+        cancelDelayedRetry()
+        retryBackoff.reset()
+        channelIndex = targetIdx
+        Log.d(TAG, "drawer preview -> ${channel.name}")
+        if (channelDrawer.isOpen && isPlaying) {
+            programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
+        }
+        pendingDrawerSwitchChannel = channel
+        handler.removeCallbacks(drawerSwitchRunnable)
+        handler.postDelayed(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
+    }
+
+    /** 侧边栏画质页上下键实时切画质：右上角画质标立刻更新，取流做轻微去抖，无需再按确定 */
+    private fun previewQualityInDrawer(definition: YspClient.Definition) {
+        cancelPendingDrawerSwitch()
+        currentQualityName = definition.name
+        programOverlay.updateQuality(currentQualityName)
+        pendingDrawerQuality = definition
+        handler.removeCallbacks(drawerQualityRunnable)
+        handler.postDelayed(drawerQualityRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
+    }
+
+    private fun selectQualityFromDrawer(definition: YspClient.Definition) {
+        val pending = pendingDrawerQuality
+        cancelPendingDrawerQuality()
+        if (pending?.fn == definition.fn) {
+            applyQualityInternal(definition, fromDrawer = false)
+        } else if (definition.fn != player.defn || !isPlaying) {
+            applyQualityInternal(definition, fromDrawer = false)
+        }
+    }
+
+    private fun flushPendingDrawerSwitch() {
+        val channel = pendingDrawerSwitchChannel
+        if (channel != null) {
+            pendingDrawerSwitchChannel = null
+            handler.removeCallbacks(drawerSwitchRunnable)
+            commitChannelSwitch(channel)
+        }
+        val def = pendingDrawerQuality
+        if (def != null) {
+            pendingDrawerQuality = null
+            handler.removeCallbacks(drawerQualityRunnable)
+            applyQualityInternal(def, fromDrawer = true)
+        }
+    }
+
+    private fun cancelPendingDrawerSwitch() {
+        pendingDrawerSwitchChannel = null
+        handler.removeCallbacks(drawerSwitchRunnable)
+    }
+
+    private fun cancelPendingDrawerQuality() {
+        pendingDrawerQuality = null
+        handler.removeCallbacks(drawerQualityRunnable)
+    }
+
+    private fun commitChannelSwitch(channel: Channel) {
+        if (!isPlaying) {
+            loadChannel(channel)
+            return
+        }
+        beginSwitchHint(channel.name, "正在打开…")
+        player.switch(channel)
     }
 
     private fun switchChannel(delta: Int) {
@@ -416,6 +509,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun switchToIndex(targetIndex: Int) {
         val channel = channels.getOrNull(targetIndex) ?: return
+        cancelPendingDrawerSwitch()
         cancelDelayedRetry()
         retryBackoff.reset()
         channelIndex = targetIndex
@@ -430,7 +524,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.switch(channel)
     }
 
-    private fun applyQuality(definition: YspClient.Definition) {
+    private fun applyQualityInternal(definition: YspClient.Definition, fromDrawer: Boolean) {
         val fn = definition.fn
         val channel = channels.getOrNull(channelIndex) ?: return
         if (qualityState.isStableTarget(fn)) {
@@ -438,7 +532,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (decision != null) {
                 Log.d(TAG, "quality switch cancelled, back to ${decision.targetFn}")
                 revertQuality(channel, decision)
-                if (isPlaying) showProgramOverlay(channel)
+                if (isPlaying && !fromDrawer) showProgramOverlay(channel)
             } else if (!isPlaying) {
                 loadChannel(channel)
             }
@@ -448,12 +542,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         qualityState.beginSwitch(player.defn)
         Log.d(TAG, "quality -> $fn")
         currentQualityName = definition.name
+        programOverlay.updateQuality(currentQualityName)
         if (!isPlaying) {
             player.setDefn(fn)
             loadChannel(channel)
             return
         }
-        showProgramOverlay(channel)
+        if (!fromDrawer) showProgramOverlay(channel)
         beginSwitchHint(channel.name, "切换画质…")
         player.switchQuality(fn)
     }
@@ -492,6 +587,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun onDrawerVisibilityChanged(open: Boolean) {
+        if (!open) flushPendingDrawerSwitch()
         val channel = channels.getOrNull(channelIndex)
         if (open && isPlaying && channel != null) {
             hideCardIf(CardKind.TRANSIENT)
@@ -811,6 +907,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun onStop() {
         super.onStop()
         watchNetwork(false)
+        cancelPendingDrawerSwitch()
+        cancelPendingDrawerQuality()
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()
@@ -856,9 +954,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CHANNEL_CARD_DURATION_MS = 3000L
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
-        private const val SHRUNK_VIDEO_SIDE_PAD_DP = 20
-        private const val SHRUNK_VIDEO_TOP_RESERVE_DP = 56
-        private const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 96
+        private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
+        private const val SHRUNK_VIDEO_SIDE_PAD_DP = 28
+        private const val SHRUNK_VIDEO_TOP_RESERVE_DP = 60
+        private const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 104
         private const val SHRUNK_VIDEO_RADIUS_DP = 10
         private const val STALLED_TEXT = "网络较慢，正在缓冲…"
         private const val PAUSED_TEXT_TV = "画面暂停了，按任意键继续"

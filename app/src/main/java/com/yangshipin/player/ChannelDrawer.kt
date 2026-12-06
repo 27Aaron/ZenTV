@@ -15,14 +15,14 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
-import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import com.yangshipin.player.data.Channel
 import com.yangshipin.player.data.Channels
@@ -32,34 +32,34 @@ import com.yangshipin.player.data.YspClient
 import com.yangshipin.player.player.AudioCapability.isPlayable
 import java.util.TimeZone
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 
 /**
  * 播放页左侧选台侧边栏（严格四色体系：纯黑、品牌红、纯白、中性灰）。
  *
  * - 顶部标签：选中为红色加粗 + 红色短底杠，未选中为纯白；
- * - 列表条目：无边框无方框，当前聚焦选中的条目整体变为红色，其余为纯白/中性灰；
- * - 正在播放的频道旁挂动态跳动三柱音浪符号；
- * - 展开后不自动收起，选台、按返回/菜单键或点右侧空白时收起。
+ * - 频道列表采用首尾相连的环形滚轮：当前选中频道永远固定在正中央，上下始终完整露出相邻频道；
+ * - 上下键在频道列表与画质列表中都直接实时切换（无需再按确定），动态音浪同步跟随；
+ * - 展开后常驻不自动收起，按确定/返回/菜单键或点右侧区域收起并恢复全屏。
  */
 class ChannelDrawer(
     private val context: Context,
     channels: List<Channel>,
     private val pids: List<String>,
     private val onChannelSelected: (Channel) -> Unit,
+    private val onChannelPreview: (Channel) -> Unit,
     private val onQualitySelected: (YspClient.Definition) -> Unit,
+    private val onQualityPreview: (YspClient.Definition) -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit = {},
 ) {
 
     private val groups: List<String> = Channels.groups(channels)
     private val channelsByGroup: Map<String, List<Channel>> = channels.groupBy { it.group }
-    private val channelsByPid: Map<String, Channel> = channels.associateBy { it.pid }
 
-    /** 当前分组里每个频道对应的复用行，节目单到达时就地更新文字、进度和快照 */
-    private val activeRows = HashMap<String, ChannelRow>()
-
-    /** 复用池：切分组或开关侧边栏时不反复创建几十个视图和 Drawable */
-    private val channelRowPool = ArrayList<ChannelRow>()
+    /** 环形频道滚轮固定的 7 个槽位（偏移 -3..+3，中间 5 个可见、首尾 2 个供丝滑过渡） */
+    private val wheelSlots = ArrayList<ChannelRow>(WHEEL_SLOT_COUNT)
+    private val qualityRows = ArrayList<QualityRow>()
     private val qualityRowPool = ArrayList<QualityRow>()
     private val activePlayingIndicators = ArrayList<PlayingBarsView>()
     private val emptyQualityTip: TextView by lazy { createEmptyQualityTip() }
@@ -67,9 +67,13 @@ class ChannelDrawer(
     private val root: FrameLayout
     private val panel: LinearLayout
     private val panelWrapper: LinearLayout
-    private val channelListContainer: LinearLayout
-    private val channelScroll: ScrollView
+    private val wheelViewport: FrameLayout
+    private val wheelTrack: FrameLayout
+    private val qualityListContainer: LinearLayout
     private val groupTabs = ArrayList<GroupTab>()
+
+    private val slideInterpolator = DecelerateInterpolator(1.6f)
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private val thumbOutlineProvider = object : ViewOutlineProvider() {
         private val radiusPx = context.dp(THUMB_RADIUS_DP).toFloat()
@@ -79,8 +83,15 @@ class ChannelDrawer(
     }
 
     private var activeGroupIndex = 0
+    private var activeChannels: List<Channel> = emptyList()
+    private var centerChannelIndex = 0
     private var playingPid: String? = null
+
+    private var activeQualities: List<YspClient.Definition> = emptyList()
+    private var focusedQualityIndex = 0
+
     private var lastScreenWidth = -1
+    private var lastViewportHeight = -1
 
     /** 当前频道的画质清单，服务端下发，随频道变化 */
     private var definitions: List<YspClient.Definition> = emptyList()
@@ -118,7 +129,7 @@ class ChannelDrawer(
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
             isClickable = true
-            setPadding(panelPadding, context.dp(18), panelPadding, context.dp(14))
+            setPadding(panelPadding, context.dp(20), panelPadding, context.dp(10))
         }
 
         groupTabs += groups.mapIndexed { index, group -> createGroupTab(group, index) }
@@ -132,26 +143,88 @@ class ChannelDrawer(
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = context.dp(10) },
+            ).apply { bottomMargin = context.dp(8) },
         )
 
-        panel.addView(
-            View(context).apply { setBackgroundColor(DIVIDER_COLOR) },
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                context.dp(1).coerceAtLeast(1),
-            ).apply { bottomMargin = context.dp(10) },
-        )
+        wheelTrack = FrameLayout(context).apply {
+            clipChildren = false
+        }
+        repeat(WHEEL_SLOT_COUNT) { slotIndex ->
+            val row = createChannelRow()
+            wheelSlots.add(row)
+            wheelTrack.addView(
+                row.root,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    rowHeightPx(),
+                    Gravity.TOP,
+                ),
+            )
+            row.slotIndex = slotIndex
+        }
 
-        channelListContainer = LinearLayout(context).apply {
+        qualityListContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
         }
-        channelScroll = ScrollView(context).apply {
-            isVerticalScrollBarEnabled = false
-            addView(channelListContainer)
+
+        val topFade = View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.BLACK, Color.TRANSPARENT),
+            )
+        }
+        val bottomFade = View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(Color.BLACK, Color.TRANSPARENT),
+            )
+        }
+
+        wheelViewport = createWheelViewport().apply {
+            clipChildren = true
+            clipToPadding = true
+            addView(
+                wheelTrack,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            addView(
+                qualityListContainer,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            addView(
+                topFade,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    context.dp(EDGE_FADE_DP),
+                    Gravity.TOP,
+                ),
+            )
+            addView(
+                bottomFade,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    context.dp(EDGE_FADE_DP),
+                    Gravity.BOTTOM,
+                ),
+            )
+            addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                val h = bottom - top
+                if (h > 0 && h != lastViewportHeight) {
+                    lastViewportHeight = h
+                    positionWheelSlots()
+                }
+            }
         }
         panel.addView(
-            channelScroll,
+            wheelViewport,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -159,26 +232,7 @@ class ChannelDrawer(
             ),
         )
 
-        val hint = TextView(context).apply {
-            text = if (context.isTv()) {
-                "左右切分组 · 确定换台 · 返回关闭"
-            } else {
-                "点分组切换 · 上下滑换台 · 点右侧关闭"
-            }
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, HINT_TEXT_SP)
-            setTextColor(GRAY_MUTED)
-            gravity = Gravity.CENTER
-            setPadding(0, context.dp(8), 0, 0)
-        }
-        panel.addView(
-            hint,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
-        )
-
-        val rightDivider = View(context).apply { setBackgroundColor(DIVIDER_COLOR) }
+        val rightDivider = View(context).apply { setBackgroundColor(RIGHT_DIVIDER_COLOR) }
         panelWrapper = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(panel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
@@ -200,6 +254,98 @@ class ChannelDrawer(
             ),
         )
         updateLayoutForScreenWidth()
+    }
+
+    /** 触屏在左侧滚轮区上下滑动可无限循环切台，轻点任意行直接选台并收起 */
+    private fun createWheelViewport(): FrameLayout {
+        var downY = 0f
+        var lastY = 0f
+        var dragging = false
+        var draggedSteps = false
+
+        return object : FrameLayout(context) {
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                if (activeGroupIndex == qualityIndex || activeChannels.size <= 1) return false
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downY = ev.y
+                        lastY = ev.y
+                        dragging = false
+                        draggedSteps = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (abs(ev.y - downY) > touchSlop) {
+                            dragging = true
+                            lastY = ev.y
+                            wheelTrack.animate().cancel()
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                if (activeGroupIndex == qualityIndex || activeChannels.size <= 1) {
+                    return super.onTouchEvent(ev)
+                }
+                val stepPx = rowHeightPx().toFloat().coerceAtLeast(1f)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downY = ev.y
+                        lastY = ev.y
+                        dragging = false
+                        draggedSteps = false
+                        wheelTrack.animate().cancel()
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = ev.y - lastY
+                        lastY = ev.y
+                        if (!dragging && abs(ev.y - downY) > touchSlop) dragging = true
+                        if (dragging) {
+                            var tx = wheelTrack.translationY + dy
+                            var delta = 0
+                            while (tx <= -stepPx) {
+                                tx += stepPx
+                                delta++
+                            }
+                            while (tx >= stepPx) {
+                                tx -= stepPx
+                                delta--
+                            }
+                            wheelTrack.translationY = tx
+                            if (delta != 0) {
+                                draggedSteps = true
+                                shiftCenterChannel(delta, animate = false, preview = true)
+                            }
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (dragging) {
+                            var extra = 0
+                            if (wheelTrack.translationY <= -stepPx * 0.45f) extra = 1
+                            else if (wheelTrack.translationY >= stepPx * 0.45f) extra = -1
+                            if (extra != 0) {
+                                wheelTrack.translationY += extra * stepPx
+                                shiftCenterChannel(extra, animate = false, preview = true)
+                            } else if (draggedSteps) {
+                                // 已在拖动中切过台，回到对齐位置即可
+                            }
+                            wheelTrack.animate()
+                                .translationY(0f)
+                                .setDuration(SLIDE_MS)
+                                .setInterpolator(slideInterpolator)
+                                .start()
+                        }
+                        dragging = false
+                        return true
+                    }
+                }
+                return super.onTouchEvent(ev)
+            }
+        }
     }
 
     /** 正在播放的视频缩小到右侧展示时，右侧点击区域保持透明不压暗画面；未播放时铺一层半透黑底 */
@@ -226,21 +372,18 @@ class ChannelDrawer(
         if (!wasOpen) onVisibilityChanged(true)
     }
 
-    /** 节目单到达后就地刷新当前分组的节目名、时间、进度条与快照，焦点和滚动位置不动 */
+    /** 节目单到达后就地刷新滚轮上的节目名、时间、进度条与快照 */
     fun refreshPrograms() {
-        if (!isOpen) return
-        val now = ProgramGuide.nowSec()
-        val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
-        activeRows.forEach { (pid, row) ->
-            val channel = channelsByPid[pid] ?: return@forEach
-            bindChannelRow(row, channel, pid == playingPid, now, tzOffsetMs)
-        }
+        if (!isOpen || activeGroupIndex == qualityIndex) return
+        bindWheelSlots()
     }
 
     fun close(immediate: Boolean = false) {
         val wasOpen = isOpen
         isOpen = false
         stopPlayingAnimations()
+        wheelTrack.animate().cancel()
+        wheelTrack.translationY = 0f
         root.animate().cancel()
         if (immediate) {
             root.alpha = 0f
@@ -259,14 +402,16 @@ class ChannelDrawer(
 
     fun destroy() {
         stopPlayingAnimations()
+        wheelTrack.animate().cancel()
         root.animate().cancel()
         isOpen = false
     }
 
     fun setDefinitions(list: List<YspClient.Definition>, current: String) {
+        val changed = definitions != list || currentFn != current
         definitions = list
         currentFn = current
-        if (isOpen && activeGroupIndex == qualityIndex) {
+        if (changed && isOpen && activeGroupIndex == qualityIndex) {
             renderActiveGroup()
         }
     }
@@ -290,15 +435,99 @@ class ChannelDrawer(
                     if (event.repeatCount == 0) switchGroup(1)
                     return true
                 }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    if (activeGroupIndex == qualityIndex) stepQuality(-1) else stepChannel(-1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    if (activeGroupIndex == qualityIndex) stepQuality(1) else stepChannel(1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                -> {
+                    if (event.repeatCount == 0) confirmCurrentSelection()
+                    return true
+                }
             }
         }
         return false
     }
 
+    /** 按确定键：若停在别的分组还没切过则先切过去，然后收起侧边栏放大全屏 */
+    private fun confirmCurrentSelection() {
+        if (activeGroupIndex == qualityIndex) {
+            val def = activeQualities.getOrNull(focusedQualityIndex)
+            close()
+            if (def != null) onQualitySelected(def)
+        } else {
+            val ch = activeChannels.getOrNull(centerChannelIndex)
+            close()
+            if (ch != null) onChannelSelected(ch)
+        }
+    }
+
+    /** 频道列表按上下键：首尾相连循环滚动，选中项永远固定在正中央，并立刻实时换台 */
+    private fun stepChannel(delta: Int) {
+        if (activeChannels.isEmpty()) return
+        shiftCenterChannel(delta, animate = true, preview = true)
+    }
+
+    private fun shiftCenterChannel(delta: Int, animate: Boolean, preview: Boolean) {
+        val count = activeChannels.size
+        if (count == 0) return
+        centerChannelIndex = circularIndex(centerChannelIndex, delta, count)
+        val target = activeChannels[centerChannelIndex]
+        if (preview) {
+            playingPid = target.pid
+        }
+        bindWheelSlots()
+        if (animate) {
+            val stepPx = rowHeightPx().toFloat()
+            wheelTrack.animate().cancel()
+            val startOffset = (wheelTrack.translationY + delta * stepPx)
+                .coerceIn(-stepPx * 2f, stepPx * 2f)
+            wheelTrack.translationY = startOffset
+            wheelTrack.animate()
+                .translationY(0f)
+                .setDuration(SLIDE_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
+        }
+        if (preview) {
+            onChannelPreview(target)
+        }
+    }
+
+    /** 画质列表按上下键：首尾循环并立刻切换画质，动态音浪同步跟随，无需再按确定 */
+    private fun stepQuality(delta: Int) {
+        val count = activeQualities.size
+        if (count <= 1) return
+        focusedQualityIndex = circularIndex(focusedQualityIndex, delta, count)
+        val target = activeQualities[focusedQualityIndex]
+        currentFn = target.fn
+        updateQualityRowStates()
+        onQualityPreview(target)
+    }
+
     private fun switchGroup(delta: Int) {
         if (groupTabs.size <= 1) return
-        activeGroupIndex = (activeGroupIndex + delta + groupTabs.size) % groupTabs.size
+        selectGroup((activeGroupIndex + delta + groupTabs.size) % groupTabs.size)
+    }
+
+    /** 切换分组：落到频道分组且当前播放台不在该组时，直接实时切到该组居中的第一个频道 */
+    private fun selectGroup(index: Int) {
+        activeGroupIndex = index
         renderActiveGroup()
+        if (activeGroupIndex != qualityIndex) {
+            val target = activeChannels.getOrNull(centerChannelIndex)
+            if (target != null && target.pid != playingPid) {
+                playingPid = target.pid
+                bindWheelSlots()
+                onChannelPreview(target)
+            }
+        }
     }
 
     private fun computePanelWidth(): Int {
@@ -308,7 +537,9 @@ class ChannelDrawer(
 
     private fun isCompactPanel(): Boolean = computePanelWidth() < context.dp(COMPACT_PANEL_THRESHOLD_DP)
 
-    /** 屏幕尺寸变化（横竖屏过渡、折叠屏展开）时重算面板宽度 */
+    private fun rowHeightPx(): Int = context.dp(if (isCompactPanel()) ROW_COMPACT_H_DP else ROW_H_DP)
+
+    /** 屏幕尺寸变化（横竖屏过渡、折叠屏展开）时重算面板宽度和滚轮槽位尺寸 */
     private fun updateLayoutForScreenWidth() {
         val screenWidth = context.resources.displayMetrics.widthPixels
         if (screenWidth == lastScreenWidth) return
@@ -320,6 +551,51 @@ class ChannelDrawer(
                 panelWrapper.layoutParams = lp
             }
         }
+        applyWheelDensity()
+        positionWheelSlots()
+    }
+
+    private fun applyWheelDensity() {
+        val compact = isCompactPanel()
+        val thumbW = context.dp(if (compact) THUMB_COMPACT_W_DP else THUMB_W_DP)
+        val thumbH = context.dp(if (compact) THUMB_COMPACT_H_DP else THUMB_H_DP)
+        val rowH = rowHeightPx()
+        for (row in wheelSlots) {
+            (row.root.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.height != rowH) {
+                    lp.height = rowH
+                    row.root.layoutParams = lp
+                }
+            }
+            (row.thumbContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.width != thumbW || lp.height != thumbH) {
+                    lp.width = thumbW
+                    lp.height = thumbH
+                    row.thumbContainer.layoutParams = lp
+                }
+            }
+            row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 18f)
+            row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12.5f else 13.5f)
+            row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
+        }
+    }
+
+    /** 把 7 个槽位以视口垂直正中为基准排布（offset = 0 永远锁定在视口正中央） */
+    private fun positionWheelSlots() {
+        val viewportH = wheelViewport.height.takeIf { it > 0 } ?: return
+        val rowH = rowHeightPx()
+        val centerTop = (viewportH - rowH) / 2
+        for (slotIndex in 0 until wheelSlots.size) {
+            val offset = slotIndex - WHEEL_CENTER_SLOT
+            val row = wheelSlots[slotIndex]
+            val lp = row.root.layoutParams as? FrameLayout.LayoutParams ?: continue
+            val expectedTop = centerTop + offset * rowH
+            if (lp.topMargin != expectedTop || lp.height != rowH) {
+                lp.topMargin = expectedTop
+                lp.height = rowH
+                row.root.layoutParams = lp
+            }
+        }
     }
 
     private fun stopPlayingAnimations() {
@@ -329,26 +605,14 @@ class ChannelDrawer(
         activePlayingIndicators.clear()
     }
 
-    private fun recycleListViews() {
-        stopPlayingAnimations()
-        for (i in 0 until channelListContainer.childCount) {
-            val child = channelListContainer.getChildAt(i)
-            when (val holder = child.tag) {
-                is ChannelRow -> {
-                    child.setOnClickListener(null)
-                    holder.playingBars.setRunning(false)
-                    SnapshotLoader.clearTarget(holder.thumbView)
-                    channelRowPool.add(holder)
-                }
-                is QualityRow -> {
-                    child.setOnClickListener(null)
-                    holder.playingBars.setRunning(false)
-                    qualityRowPool.add(holder)
-                }
-            }
+    private fun recycleQualityRows() {
+        for (row in qualityRows) {
+            row.root.setOnClickListener(null)
+            row.playingBars.setRunning(false)
+            qualityRowPool.add(row)
         }
-        channelListContainer.removeAllViews()
-        activeRows.clear()
+        qualityRows.clear()
+        qualityListContainer.removeAllViews()
     }
 
     private fun renderActiveGroup() {
@@ -359,88 +623,145 @@ class ChannelDrawer(
             tab.indicator.visibility = if (selected) View.VISIBLE else View.INVISIBLE
         }
 
-        recycleListViews()
+        stopPlayingAnimations()
+        wheelTrack.animate().cancel()
+        wheelTrack.translationY = 0f
 
-        var focusTarget: View? = null
         if (activeGroupIndex == qualityIndex) {
-            val visible = visibleDefinitions()
-            if (visible.isEmpty()) {
-                channelListContainer.addView(emptyQualityTip)
-            } else {
-                visible.forEach { def ->
-                    val isCurrent = def.fn == currentFn
-                    val row = obtainQualityRow(def.name, isCurrent) {
-                        close()
-                        onQualitySelected(def)
-                    }
-                    if (isCurrent) {
-                        focusTarget = row.root
-                        activePlayingIndicators.add(row.playingBars)
-                    }
-                    channelListContainer.addView(row.root)
-                }
+            wheelTrack.visibility = View.GONE
+            qualityListContainer.visibility = View.VISIBLE
+            for (slot in wheelSlots) {
+                SnapshotLoader.clearTarget(slot.thumbView)
             }
+            renderQualityList()
         } else {
+            recycleQualityRows()
+            qualityListContainer.visibility = View.GONE
+            wheelTrack.visibility = View.VISIBLE
             val groupName = groups.getOrNull(activeGroupIndex) ?: return
-            val now = ProgramGuide.nowSec()
-            val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
-            val compact = isCompactPanel()
-            channelsByGroup[groupName].orEmpty().forEach { channel ->
-                val isCurrent = channel.pid == playingPid
-                val row = obtainChannelRow(compact)
-                bindChannelRow(row, channel, isCurrent, now, tzOffsetMs)
-                row.root.setOnClickListener {
-                    close()
-                    onChannelSelected(channel)
-                }
-                if (isCurrent) {
-                    focusTarget = row.root
-                    activePlayingIndicators.add(row.playingBars)
-                }
-                activeRows[channel.pid] = row
-                channelListContainer.addView(row.root)
+            activeChannels = channelsByGroup[groupName].orEmpty()
+            val playingIdx = activeChannels.indexOfFirst { it.pid == playingPid }
+            centerChannelIndex = if (playingIdx >= 0) playingIdx else 0
+            applyWheelDensity()
+            positionWheelSlots()
+            bindWheelSlots()
+        }
+    }
+
+    private fun bindWheelSlots() {
+        stopPlayingAnimations()
+        val count = activeChannels.size
+        if (count == 0) {
+            for (slot in wheelSlots) {
+                slot.root.visibility = View.GONE
+                SnapshotLoader.clearTarget(slot.thumbView)
+            }
+            return
+        }
+        val now = ProgramGuide.nowSec()
+        val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
+        val allowCircular = count >= MIN_CIRCULAR_ITEMS
+
+        for (slotIndex in 0 until wheelSlots.size) {
+            val offset = slotIndex - WHEEL_CENTER_SLOT
+            val slot = wheelSlots[slotIndex]
+            val itemIdx = if (allowCircular) {
+                circularIndex(centerChannelIndex, offset, count)
+            } else {
+                centerChannelIndex + offset
+            }
+            if (itemIdx !in 0 until count) {
+                slot.root.visibility = View.INVISIBLE
+                slot.root.setOnClickListener(null)
+                slot.playingBars.setRunning(false)
+                slot.playingBars.visibility = View.GONE
+                SnapshotLoader.clearTarget(slot.thumbView)
+                continue
+            }
+
+            val channel = activeChannels[itemIdx]
+            val isCenter = offset == 0
+            val isPlaying = channel.pid == playingPid
+            slot.root.visibility = View.VISIBLE
+            slot.nameView.text = channel.name
+
+            if (isPlaying) {
+                slot.playingBars.visibility = View.VISIBLE
+                slot.playingBars.setRunning(isOpen)
+                activePlayingIndicators.add(slot.playingBars)
+            } else {
+                slot.playingBars.setRunning(false)
+                slot.playingBars.visibility = View.GONE
+            }
+
+            applyChannelRowStyle(slot, selected = isCenter)
+
+            val current = ProgramGuide.current(channel.pid, now)
+            if (current != null) {
+                slot.programView.text = current.title
+                slot.programView.visibility = View.VISIBLE
+                slot.timeView.text = ProgramOverlay.formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
+                slot.timeView.visibility = View.VISIBLE
+                slot.progressBar.setProgress(ProgramOverlay.computeProgress(current.startAt, current.durationSec, now))
+                slot.progressBar.visibility = View.VISIBLE
+                SnapshotLoader.bind(slot.thumbView, current.snapshotUrl)
+            } else {
+                slot.programView.visibility = View.GONE
+                slot.timeView.visibility = View.GONE
+                slot.progressBar.visibility = View.GONE
+                SnapshotLoader.clearTarget(slot.thumbView)
+            }
+
+            slot.root.setOnClickListener {
+                close()
+                onChannelSelected(channel)
             }
         }
-        focusCurrent(focusTarget ?: channelListContainer.getChildAt(0))
     }
 
-    private fun bindChannelRow(
-        row: ChannelRow,
-        channel: Channel,
-        isCurrent: Boolean,
-        nowSec: Long,
-        tzOffsetMs: Int,
-    ) {
-        val current = ProgramGuide.current(channel.pid, nowSec)
-        row.nameView.text = channel.name
-        if (isCurrent) {
-            row.playingBars.visibility = View.VISIBLE
-            row.playingBars.setRunning(isOpen)
-        } else {
-            row.playingBars.setRunning(false)
-            row.playingBars.visibility = View.GONE
+    private fun renderQualityList() {
+        recycleQualityRows()
+        activeQualities = visibleDefinitions()
+        if (activeQualities.isEmpty()) {
+            qualityListContainer.addView(emptyQualityTip)
+            return
         }
-        applyChannelRowStyle(row, row.root.isFocused)
+        val currentIdx = activeQualities.indexOfFirst { it.fn == currentFn }
+        focusedQualityIndex = if (currentIdx >= 0) currentIdx else 0
+        activeQualities.forEachIndexed { idx, def ->
+            val row = obtainQualityRow(def.name) {
+                focusedQualityIndex = idx
+                currentFn = def.fn
+                close()
+                onQualitySelected(def)
+            }
+            qualityRows.add(row)
+            qualityListContainer.addView(row.root)
+        }
+        updateQualityRowStates()
+    }
 
-        if (current != null) {
-            row.programView.text = current.title
-            row.programView.visibility = View.VISIBLE
-            row.timeView.text = ProgramOverlay.formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
-            row.timeView.visibility = View.VISIBLE
-            row.progressBar.setProgress(ProgramOverlay.computeProgress(current.startAt, current.durationSec, nowSec))
-            row.progressBar.visibility = View.VISIBLE
-            SnapshotLoader.bind(row.thumbView, current.snapshotUrl)
-        } else {
-            row.programView.visibility = View.GONE
-            row.timeView.visibility = View.GONE
-            row.progressBar.visibility = View.GONE
-            SnapshotLoader.clearTarget(row.thumbView)
+    private fun updateQualityRowStates() {
+        stopPlayingAnimations()
+        qualityRows.forEachIndexed { idx, row ->
+            val selected = idx == focusedQualityIndex
+            val isCurrent = activeQualities.getOrNull(idx)?.fn == currentFn
+            row.nameView.setTextColor(if (selected) BRAND_RED else Color.WHITE)
+            row.nameView.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            if (isCurrent) {
+                row.playingBars.visibility = View.VISIBLE
+                row.playingBars.setRunning(isOpen)
+                activePlayingIndicators.add(row.playingBars)
+            } else {
+                row.playingBars.setRunning(false)
+                row.playingBars.visibility = View.GONE
+            }
         }
     }
 
-    /** 无边框聚焦样式：被选中的条目整体变红（文字 + 缩略图进度条），未选中保持干净白/灰 */
-    private fun applyChannelRowStyle(row: ChannelRow, focused: Boolean) {
-        if (focused) {
+    /** 无边框选中样式：中心选中条目整体变红（文字 + 缩略图进度条），相邻条目保持干净白/灰 */
+    private fun applyChannelRowStyle(row: ChannelRow, selected: Boolean) {
+        if (selected) {
             row.nameView.setTextColor(BRAND_RED)
             row.programView.setTextColor(BRAND_RED_SUB)
             row.timeView.setTextColor(BRAND_RED_MUTED)
@@ -453,53 +774,24 @@ class ChannelDrawer(
         }
     }
 
-    private fun applyQualityRowStyle(row: QualityRow, focused: Boolean) {
-        row.nameView.setTextColor(if (focused) BRAND_RED else Color.WHITE)
-        row.nameView.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
-    }
-
-    private fun obtainChannelRow(compact: Boolean): ChannelRow {
-        val row = if (channelRowPool.isNotEmpty()) {
-            channelRowPool.removeAt(channelRowPool.lastIndex)
-        } else {
-            createChannelRow()
-        }
-        val thumbW = context.dp(if (compact) THUMB_COMPACT_W_DP else THUMB_W_DP)
-        val thumbH = context.dp(if (compact) THUMB_COMPACT_H_DP else THUMB_H_DP)
-        (row.thumbContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            if (lp.width != thumbW || lp.height != thumbH) {
-                lp.width = thumbW
-                lp.height = thumbH
-                row.thumbContainer.layoutParams = lp
-            }
-        }
-        row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 18f)
-        row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12.5f else 13.5f)
-        row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
-        return row
-    }
-
     private fun createChannelRow(): ChannelRow {
-        val rowRoot = object : LinearLayout(context) {
-            override fun onTouchEvent(event: MotionEvent): Boolean {
-                if (event.actionMasked == MotionEvent.ACTION_UP && !isFocused) requestFocus()
-                return super.onTouchEvent(event)
-            }
-        }.apply {
+        val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            isFocusable = true
-            isFocusableInTouchMode = true
-            setPadding(context.dp(8), context.dp(9), context.dp(8), context.dp(9))
+            isClickable = true
+            isFocusable = false
+            setPadding(context.dp(4), 0, context.dp(4), 0)
             background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = context.dp(4) }
         }
 
         val thumbView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        val thumbBottomShade = View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(0x99000000.toInt(), Color.TRANSPARENT),
+            )
         }
         val progressBar = MiniProgressBar(context).apply {
             visibility = View.GONE
@@ -513,6 +805,14 @@ class ChannelDrawer(
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            addView(
+                thumbBottomShade,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    context.dp(14),
+                    Gravity.BOTTOM,
                 ),
             )
             addView(
@@ -572,14 +872,14 @@ class ChannelDrawer(
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = context.dp(3) },
+                ).apply { topMargin = context.dp(4) },
             )
             addView(
                 timeView,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = context.dp(2) },
+                ).apply { topMargin = context.dp(3) },
             )
         }
 
@@ -590,11 +890,11 @@ class ChannelDrawer(
         rowRoot.addView(
             textColumn,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = context.dp(12)
+                marginStart = context.dp(14)
             },
         )
 
-        val holder = ChannelRow(
+        return ChannelRow(
             rowRoot,
             thumbContainer,
             thumbView,
@@ -604,25 +904,6 @@ class ChannelDrawer(
             programView,
             timeView,
         )
-        rowRoot.tag = holder
-        rowRoot.setOnFocusChangeListener { _, hasFocus -> applyChannelRowStyle(holder, hasFocus) }
-        return holder
-    }
-
-    private fun focusCurrent(target: View?) {
-        if (target == null) return
-        val observer = target.viewTreeObserver
-        observer.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                val activeObserver = if (observer.isAlive) observer else target.viewTreeObserver
-                if (activeObserver.isAlive) activeObserver.removeOnPreDrawListener(this)
-                if (!isOpen || !target.isAttachedToWindow) return true
-                target.requestFocus()
-                val scrollY = (target.top - channelScroll.height / FOCUS_ANCHOR_DENOMINATOR).coerceAtLeast(0)
-                channelScroll.scrollTo(0, scrollY)
-                return true
-            }
-        })
     }
 
     private fun createGroupTab(title: String, index: Int): GroupTab {
@@ -660,8 +941,7 @@ class ChannelDrawer(
             )
             setOnClickListener {
                 if (activeGroupIndex != index) {
-                    activeGroupIndex = index
-                    renderActiveGroup()
+                    selectGroup(index)
                 }
             }
         }
@@ -670,7 +950,6 @@ class ChannelDrawer(
 
     private fun obtainQualityRow(
         label: CharSequence,
-        isCurrent: Boolean,
         onClick: () -> Unit,
     ): QualityRow {
         val row = if (qualityRowPool.isNotEmpty()) {
@@ -679,35 +958,22 @@ class ChannelDrawer(
             createQualityRow()
         }
         row.nameView.text = label
-        if (isCurrent) {
-            row.playingBars.visibility = View.VISIBLE
-            row.playingBars.setRunning(isOpen)
-        } else {
-            row.playingBars.setRunning(false)
-            row.playingBars.visibility = View.GONE
-        }
-        applyQualityRowStyle(row, row.root.isFocused)
         row.root.setOnClickListener { onClick() }
         return row
     }
 
     private fun createQualityRow(): QualityRow {
-        val rowRoot = object : LinearLayout(context) {
-            override fun onTouchEvent(event: MotionEvent): Boolean {
-                if (event.actionMasked == MotionEvent.ACTION_UP && !isFocused) requestFocus()
-                return super.onTouchEvent(event)
-            }
-        }.apply {
+        val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isFocusable = true
-            isFocusableInTouchMode = true
-            setPadding(context.dp(14), context.dp(14), context.dp(14), context.dp(14))
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = false
+            setPadding(context.dp(12), context.dp(16), context.dp(12), context.dp(16))
             background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = context.dp(4) }
+            ).apply { bottomMargin = context.dp(6) }
         }
         val nameView = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, QUALITY_TEXT_SP)
@@ -725,10 +991,7 @@ class ChannelDrawer(
                 context.dp(BARS_HEIGHT_DP),
             ).apply { marginStart = context.dp(10) },
         )
-        val holder = QualityRow(rowRoot, nameView, playingBars)
-        rowRoot.tag = holder
-        rowRoot.setOnFocusChangeListener { _, hasFocus -> applyQualityRowStyle(holder, hasFocus) }
-        return holder
+        return QualityRow(rowRoot, nameView, playingBars)
     }
 
     private fun createEmptyQualityTip(): TextView {
@@ -756,6 +1019,7 @@ class ChannelDrawer(
         val playingBars: PlayingBarsView,
         val programView: TextView,
         val timeView: TextView,
+        var slotIndex: Int = 0,
     )
 
     private class QualityRow(
@@ -795,7 +1059,7 @@ class ChannelDrawer(
     }
 
     /**
-     * 正在播放频道旁的三柱动态音浪符号（零三方依赖、onDraw 零分配）：
+     * 正在播放频道/画质旁的三柱动态音浪符号（零三方依赖、onDraw 零分配）：
      * 只在侧边栏展开且挂在窗口上时运行动画，关闭或回收入池立即停掉，不占后台电量和 CPU。
      */
     private class PlayingBarsView(context: Context, color: Int) : View(context) {
@@ -865,32 +1129,38 @@ class ChannelDrawer(
 
     companion object {
         private const val FADE_MS = 150L
+        private const val SLIDE_MS = 150L
         private const val MINUTES_PER_DAY = 24 * 60L
 
-        private const val FOCUS_ANCHOR_DENOMINATOR = 3
+        private const val WHEEL_CENTER_SLOT = 3
+        private const val WHEEL_SLOT_COUNT = WHEEL_CENTER_SLOT * 2 + 1
+        private const val MIN_CIRCULAR_ITEMS = 5
 
         private const val MAX_PANEL_WIDTH_DP = 400
         private const val COMPACT_PANEL_THRESHOLD_DP = 330
         private const val PANEL_WIDTH_RATIO = 0.44f
-        private const val PANEL_PADDING_DP = 16
+        private const val PANEL_PADDING_DP = 18
+        private const val EDGE_FADE_DP = 28
 
         // 严格四色体系：纯黑 (#000000)、品牌红 (#FF4D4F)、纯白 (#FFFFFF)、中性灰
         private const val BRAND_RED = 0xFFFF4D4F.toInt()
         private const val BRAND_RED_SUB = 0xCCFF4D4F.toInt()
         private const val BRAND_RED_MUTED = 0x88FF4D4F.toInt()
-        private const val GRAY_SUB = 0xFFB0B0B0.toInt()
-        private const val GRAY_MUTED = 0xFF737373.toInt()
-        private const val DIVIDER_COLOR = 0xFF1F1F1F.toInt()
+        private const val GRAY_SUB = 0xFFB5B5B5.toInt()
+        private const val GRAY_MUTED = 0xFF707070.toInt()
+        private const val RIGHT_DIVIDER_COLOR = 0xFF161616.toInt()
         private const val THUMB_PLACEHOLDER_COLOR = 0xFF181818.toInt()
         private const val FALLBACK_BACKDROP_COLOR = 0x99000000.toInt()
 
-        private const val THUMB_W_DP = 108
-        private const val THUMB_H_DP = 61
-        private const val THUMB_COMPACT_W_DP = 86
-        private const val THUMB_COMPACT_H_DP = 48
+        private const val ROW_H_DP = 88
+        private const val ROW_COMPACT_H_DP = 68
+        private const val THUMB_W_DP = 114
+        private const val THUMB_H_DP = 64
+        private const val THUMB_COMPACT_W_DP = 88
+        private const val THUMB_COMPACT_H_DP = 50
         private const val THUMB_RADIUS_DP = 8
         private const val MINI_PROGRESS_HEIGHT_DP = 3
-        private const val MINI_TRACK_COLOR = 0x66000000
+        private const val MINI_TRACK_COLOR = 0x55FFFFFF
 
         private const val BARS_WIDTH_DP = 13
         private const val BARS_HEIGHT_DP = 13
@@ -901,8 +1171,13 @@ class ChannelDrawer(
         private const val TAB_INDICATOR_W_DP = 18
         private const val TAB_INDICATOR_H_DP = 3
 
-        private const val HINT_TEXT_SP = 13f
         private const val QUALITY_TEXT_SP = 20f
+
+        /** 首尾相连的环形下标换算（支持任意正负偏移，结果始终落在 0..size-1）。 */
+        internal fun circularIndex(center: Int, offset: Int, size: Int): Int {
+            if (size <= 0) return 0
+            return (((center + offset) % size) + size) % size
+        }
 
         /** 本地时区的「时:分」（兼容 API 21 的欧几里得取模，负数时间戳或负时区偏移也不会产出负数）。 */
         internal fun formatClock(epochSec: Long, tzOffsetMs: Int): String {

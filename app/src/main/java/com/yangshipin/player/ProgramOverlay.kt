@@ -51,6 +51,10 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
+    private val qualityBadgeBackground = GradientDrawable().apply {
+        setColor(QUALITY_BADGE_FILL)
+        cornerRadius = context.dp(5).toFloat()
+    }
     private val root: FrameLayout
     private val topBar: LinearLayout
     private val bottomBar: LinearLayout
@@ -102,10 +106,7 @@ class ProgramOverlay(private val context: Context) {
             maxLines = 1
             gravity = Gravity.CENTER
             setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
-            background = GradientDrawable().apply {
-                setColor(QUALITY_BADGE_FILL)
-                cornerRadius = context.dp(5).toFloat()
-            }
+            background = qualityBadgeBackground
             visibility = View.GONE
         }
 
@@ -334,6 +335,7 @@ class ProgramOverlay(private val context: Context) {
         if (isDocked) {
             if (channel != null && hasRoomWhenDocked()) {
                 currentChannel = channel
+                loadingHint = null
                 render()
                 reveal()
                 scheduleAutoHide(0L)
@@ -341,6 +343,7 @@ class ProgramOverlay(private val context: Context) {
                 hide(immediate = true)
             }
         } else {
+            loadingHint = null
             hide(immediate = true)
         }
     }
@@ -418,6 +421,9 @@ class ProgramOverlay(private val context: Context) {
         val bottomPad = context.dp(if (compact) COMPACT_BOTTOM_PADDING_DP else BOTTOM_PADDING_DP)
         topBar.background = if (compact) null else topScrim
         bottomBar.background = if (compact) null else bottomScrim
+        qualityBadgeBackground.setColor(if (compact) QUALITY_BADGE_DOCKED_FILL else QUALITY_BADGE_FILL)
+        qualityBadgeView.setTextColor(if (compact) QUALITY_BADGE_DOCKED_TEXT else BADGE_TEXT_COLOR)
+        progressBar.setTrackColor(if (compact) TRACK_DOCKED_COLOR else TRACK_COLOR)
         topBar.setPadding(hPad, topPad, hPad, topTail)
         bottomBar.setPadding(hPad, bottomHead, hPad, bottomPad)
 
@@ -557,6 +563,12 @@ class ProgramOverlay(private val context: Context) {
             style = Paint.Style.FILL
         }
 
+        fun setTrackColor(color: Int) {
+            if (trackPaint.color == color) return
+            trackPaint.color = color
+            invalidate()
+        }
+
         fun setProgress(value: Float) {
             val clamped = value.coerceIn(0f, 1f)
             if (clamped == progress) return
@@ -606,15 +618,15 @@ class ProgramOverlay(private val context: Context) {
 
         private const val MIN_DOCKED_WIDTH_DP = 240
         private const val FULL_H_PADDING_DP = 32
-        private const val COMPACT_H_PADDING_DP = 20
+        private const val COMPACT_H_PADDING_DP = 28
         private const val TOP_PADDING_DP = 20
-        private const val COMPACT_TOP_PADDING_DP = 16
+        private const val COMPACT_TOP_PADDING_DP = 20
         private const val FULL_TOP_TAIL_DP = 56
-        private const val COMPACT_TOP_TAIL_DP = 10
+        private const val COMPACT_TOP_TAIL_DP = 8
         private const val FULL_BOTTOM_HEAD_DP = 72
-        private const val COMPACT_BOTTOM_HEAD_DP = 10
+        private const val COMPACT_BOTTOM_HEAD_DP = 8
         private const val BOTTOM_PADDING_DP = 22
-        private const val COMPACT_BOTTOM_PADDING_DP = 16
+        private const val COMPACT_BOTTOM_PADDING_DP = 20
         private const val PROGRESS_HEIGHT_DP = 4
 
         private const val CHANNEL_TEXT_SP = 25f
@@ -657,14 +669,17 @@ class ProgramOverlay(private val context: Context) {
         private const val CLOCK_COLOR = Color.WHITE
         private const val BADGE_TEXT_COLOR = Color.WHITE
         private const val QUALITY_BADGE_FILL = 0x33FFFFFF
+        private const val QUALITY_BADGE_DOCKED_FILL = 0xFF1A1A1A.toInt()
+        private const val QUALITY_BADGE_DOCKED_TEXT = 0xFFCCCCCC.toInt()
         private const val STATUS_BADGE_TEXT = 0xFFFF4D4F.toInt()
         private const val STATUS_BADGE_FILL = 0x26FF4D4F
 
-        private const val TIME_TEXT_COLOR = 0xFFCCCCCC.toInt()
-        private const val NEXT_TAG_COLOR = 0xFF8C8C8C.toInt()
-        private const val NEXT_TITLE_COLOR = 0xFFC8C8C8.toInt()
+        private const val TIME_TEXT_COLOR = 0xFFB0B0B0.toInt()
+        private const val NEXT_TAG_COLOR = 0xFF737373.toInt()
+        private const val NEXT_TITLE_COLOR = 0xFFB0B0B0.toInt()
 
         private const val TRACK_COLOR = 0x3DFFFFFF
+        private const val TRACK_DOCKED_COLOR = 0xFF242424.toInt()
         private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
         private const val FILL_END_COLOR = 0xFFFF4D4F.toInt()
 

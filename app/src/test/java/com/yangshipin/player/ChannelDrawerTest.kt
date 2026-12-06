@@ -23,4 +23,17 @@ class ChannelDrawerTest {
             assertTrue("invalid clock '$formatted' for epoch=$epoch tz=$tzHours", clockRegex.matches(formatted))
         }
     }
+
+    @Test
+    fun circularIndexWrapsHeadToTailForPositiveAndNegativeOffsets() {
+        // 17 个央视台：CCTV1（0）上面是 CCTV17（16），再上面是 CCTV16（15）
+        assertEquals(16, ChannelDrawer.circularIndex(0, -1, 17))
+        assertEquals(15, ChannelDrawer.circularIndex(0, -2, 17))
+        assertEquals(0, ChannelDrawer.circularIndex(16, 1, 17))
+        assertEquals(1, ChannelDrawer.circularIndex(16, 2, 17))
+        // 极大负偏移与边界 size
+        assertEquals(2, ChannelDrawer.circularIndex(0, -100, 17))
+        assertEquals(0, ChannelDrawer.circularIndex(0, -5, 1))
+        assertEquals(0, ChannelDrawer.circularIndex(0, -5, 0))
+    }
 }
