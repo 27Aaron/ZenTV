@@ -791,7 +791,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         slowSwitchShown = false
         handler.removeCallbacks(slowSwitchRunnable)
         programOverlay.clearLoading()
-        hideCardIf(CardKind.SLOW_SWITCH)
     }
 
     private fun requestPrograms() {

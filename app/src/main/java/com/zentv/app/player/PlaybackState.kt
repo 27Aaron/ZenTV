@@ -268,7 +268,6 @@ internal object IntentSanitizer {
 internal enum class CardKind {
     NONE,
     TRANSIENT,
-    SLOW_SWITCH,
     STALLED,
     PAUSED,
 }
