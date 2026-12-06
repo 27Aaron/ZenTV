@@ -147,7 +147,7 @@ class VendorCodecSelectorTest {
         assertEquals(listOf(qcom.name, soft.name, nvidia.name), videoOrder())
 
         assertTrue(selector.demote(qcom.name))
-        assertEquals(listOf(soft.name, qcom.name, nvidia.name), videoOrder())
+        assertEquals(listOf(soft.name, nvidia.name, qcom.name), videoOrder())
 
         // 都出过事了：不再自己重来，交给页面按一般的出错重连
         assertFalse(selector.demote(soft.name))
@@ -166,5 +166,86 @@ class VendorCodecSelectorTest {
         // 重连后又出事，这一下不重来，但下一次重连轮到下一个
         assertFalse(selector.demote(nvidia.name))
         assertEquals(listOf(qcom.name, soft.name, nvidia.name), videoOrder())
+    }
+
+    // ---- 新增：API 21~28 厂商软解分类、多 MIME 隔离与形式不变量属性测试 ----
+
+    @Test
+    fun api21To28VendorSoftwareDecodersAreNotMisclassifiedAsKnownBad() {
+        // API 21~28 上厂商软解（ffmpeg / sprd.soft / marvell）的 softwareOnly == false，
+        // 之前因为 rankFor == 200 < 600 被错分进 knownBad，导致硬解挂了后无法回退到它们
+        val vendorSw = TestCodecInfo.video("omx.ffmpeg.video.decoder", hardware = true)
+        val namedSw = TestCodecInfo.video("omx.vendor.soft.h264.decoder", hardware = true)
+        videoDecoders = listOf(qcom, vendorSw, namedSw, broken)
+
+        assertEquals(listOf(qcom.name, vendorSw.name, namedSw.name, broken.name), videoOrder())
+        assertTrue(selector.demote(qcom.name, MimeTypes.VIDEO_H264))
+        assertEquals(listOf(vendorSw.name, namedSw.name, qcom.name, broken.name), videoOrder())
+    }
+
+    @Test
+    fun codec2HardwareRanksAboveUnknownAndCodec2AndroidIsSoftware() {
+        val c2Qti = TestCodecInfo.video("c2.qti.avc.decoder", hardware = true)
+        val c2Android = TestCodecInfo.video("c2.android.avc.decoder", hardware = false)
+        videoDecoders = listOf(vendor, c2Android, c2Qti)
+
+        assertEquals(listOf(c2Qti.name, vendor.name, c2Android.name), videoOrder())
+    }
+
+    @Test
+    fun crossMimeDemoteDoesNotInterfere() {
+        val hevcOnly = TestCodecInfo.video("omx.hevc.only.decoder", hardware = true)
+        val multi = TestCodecInfo.video("omx.multi.decoder", hardware = true)
+        selector = VendorCodecSelector { mimeType, _, _ ->
+            when (mimeType) {
+                MimeTypes.VIDEO_H264 -> listOf(multi) // H.264 只有这一个
+                MimeTypes.VIDEO_H265 -> listOf(multi, hevcOnly)
+                else -> emptyList()
+            }
+        }
+        // 先查过 HEVC，再切到 H.264
+        selector.getDecoderInfos(MimeTypes.VIDEO_H265, secure = false, tunneling = false)
+        selector.getDecoderInfos(MimeTypes.VIDEO_H264, secure = false, tunneling = false)
+        // H.264 没有其他候选，按 H.264 降级必须返回 false，不能被历史 HEVC 查询干扰
+        assertFalse(selector.demote(multi.name, MimeTypes.VIDEO_H264))
+    }
+
+    @Test
+    fun propertyPermutationPartitionAndGuaranteedTermination() {
+        // 性质：对任意随机解码器集合与降级序列：
+        // 1. 输出永远是输入的严格排列（不丢不重）；
+        // 2. 任意已知坏解码器永远排在末尾；
+        // 3. 有限个解码器上，demote() 返回 true 的总次数严格 <= N（必然终止，绝不死循环）。
+        val rng = java.util.Random(0xC0DEC99L)
+        val pool = listOf(
+            intel, nvidia, qcom, vendor, soft, broken,
+            TestCodecInfo.video("omx.ffmpeg.video.decoder", hardware = true),
+            TestCodecInfo.video("c2.rk.avc.decoder", hardware = true),
+            TestCodecInfo.video("omx.nvidia.h264.decode.secure", hardware = true),
+            TestCodecInfo.video("omx.unknown.avc.dec", hardware = true),
+        )
+        repeat(200) {
+            VendorCodecSelector.resetForTest()
+            val subset = pool.shuffled(rng).take(1 + rng.nextInt(pool.size))
+            videoDecoders = subset
+            val inputNames = subset.map { it.name }.toSet()
+
+            var trueCount = 0
+            repeat(subset.size * 3) {
+                val order = videoOrder()
+                // 排列守恒
+                assertEquals(subset.size, order.size)
+                assertEquals(inputNames, order.toSet())
+                // knownBad 永远在末尾
+                val badIdx = order.indexOfFirst { it == broken.name || it == "omx.nvidia.h264.decode.secure" }
+                if (badIdx >= 0) {
+                    val tail = order.subList(badIdx, order.size)
+                    assertTrue(tail.all { it == broken.name || it == "omx.nvidia.h264.decode.secure" })
+                }
+                val victim = order[rng.nextInt(order.size)]
+                if (selector.demote(victim, MimeTypes.VIDEO_H264)) trueCount++
+            }
+            assertTrue("demote returned true $trueCount times > ${subset.size}", trueCount <= subset.size)
+        }
     }
 }

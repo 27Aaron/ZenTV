@@ -2,9 +2,9 @@ package com.yangshipin.player.player
 
 import android.util.Log
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
-import androidx.media3.common.util.UnstableApi
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -12,15 +12,13 @@ import java.util.concurrent.ConcurrentHashMap
  * 解码器选择：硬解优先，厂商解码器按已知稳定性排名，软解排在后面兜底。
  * 老设备落到 `omx.google.h264.decoder` 软解会明显卡，排名表就是为此。
  *
- * 排好的顺序是：没出过事的硬解 → 软解 → 这次运行里出过事的 → 已知有问题的硬解。
+ * 排好的顺序是：没出过事的硬解 → 软解 → 这次运行里出过事的（最早出事的在前）→ 已知有问题的硬解。
  * 出过事的一个不剩时，最早出事的排到最前面，重连时先轮到它，见 [rank]。
  *
  * 解码器**初始化**失败不用这里管，ExoPlayer 顺着这份清单往下试（`setEnableDecoderFallback`）。
  * 它管不了的是另外两种：初始化成功、跑起来才报错；初始化成功却不出帧。
  * 这两种由播放器发现之后调 [demote]，这个解码器在这次运行里就不再优先，下次起播直接换下一个。
- * 老盒子上这两种硬解并不少见，不换的话每次重连都是同一个解码器、同一个错，一直黑屏。
  */
-// 跟 ExoPlayer 一样挂在「可能变」的标记下，升级 media3 之后看一眼这几个接口还认不认
 @androidx.annotation.OptIn(UnstableApi::class)
 class VendorCodecSelector(
     /** 设备上有哪些解码器，默认问 ExoPlayer 自带的清单 */
@@ -44,8 +42,8 @@ class VendorCodecSelector(
         tunneling: Boolean,
     ): List<MediaCodecInfo> {
         val snapshot = ranked
-        return snapshot.lists.getOrPut(Query(mimeType, secure, tunneling)) {
-            val query = Query(mimeType, secure, tunneling)
+        val query = Query(mimeType, secure, tunneling)
+        return snapshot.lists.getOrPut(query) {
             rank(platform.getDecoderInfos(mimeType, secure, tunneling), query, snapshot.failed)
         }
     }
@@ -53,16 +51,24 @@ class VendorCodecSelector(
     /**
      * [codecName] 跑的时候出了问题：这次运行里不再优先用它。
      *
-     * 返回换了之后有没有别的解码器顶上来：清单真的变了，而且变完排在最前面的是这次运行里没出过事的。
-     * 清单没变（这个解码器已经记过一笔，再排一遍还是同一个顺序）或者能试的都试过了，都返回 false。
-     * 这时调用方按一般的播放出错处理，不要重来：再来一遍还是同样的结果，只是让用户多等一个看门狗的超时。
+     * [mimeType] 非空时只看这一种 MIME 的清单有没有换出新候选，避免历史上查过的另一种 MIME（如 HEVC）干扰判断。
+     * 只有在 [codecName] 是本次运行里**新**出事的解码器、且对应清单确实换出未出事的首位候选时才返回 true，
+     * 从数学上保证最多重试 N 次必然终止，绝不会在几个坏解码器之间死循环。
      */
-    fun demote(codecName: String): Boolean {
+    fun demote(codecName: String, mimeType: String? = null): Boolean {
         val before = ranked
+        val alreadyFailed = codecName in before.failed
         val failed = listOf(codecName) + before.failed.filterNot { it == codecName }
         ranked = Ranked(failed)
-        return before.lists.keys.any { query ->
+        if (alreadyFailed) return false
+        val queries = if (mimeType != null) {
+            before.lists.keys.filter { it.mimeType == mimeType }
+        } else {
+            before.lists.keys
+        }
+        return queries.any { query ->
             val was = before.lists.getValue(query).map { it.name }
+            if (codecName !in was) return@any false
             val now = namesOf(query)
             was != now && now.isNotEmpty() && now.first() !in failed
         }
@@ -75,25 +81,27 @@ class VendorCodecSelector(
             .map { it.name }
 
     /**
-     * 排出优先顺序。出过事的解码器排在最后垫底：不出过事的都初始化不了的时候，
-     * ExoPlayer 自己顺着清单往下试，试到它们还有一线机会；[demote] 不会主动把出头的一个已经出过事的再拿来重来。
+     * 排出优先顺序。出过事的解码器按最早出事的在前排在兜底位：
+     * 没出过事的都初始化不了时，ExoPlayer 顺着清单往下试也能轮换到隔得最久的那一个。
      */
     private fun rank(
         infos: List<MediaCodecInfo>,
         query: Query,
         failed: List<String>,
     ): List<MediaCodecInfo> {
-        // 带隧道播放的查询，绝大多数设备本来就没有对应的解码器，回空表是正常的
         if (infos.isEmpty()) return infos
         val video = MimeTypes.isVideo(query.mimeType)
 
-        val tried = failed.mapNotNull { name -> infos.firstOrNull { it.name == name } }
-        val (knownBad, working) = infos.filterNot { it.name in failed }.partition { isKnownBad(it, video) }
+        // 先把已知坏解码器分离到最末尾，防止它们出事后反被提进 triedOldestFirst 排到正常解码器前面
+        val (knownBad, usable) = infos.partition { isKnownBad(it, video) }
+        // failed 是最近出事在前；asReversed() 让最早出事的排在前面，两种分支顺序一致
+        val triedOldestFirst = failed.asReversed().mapNotNull { name -> usable.firstOrNull { it.name == name } }
+        val working = usable.filterNot { it.name in failed }
         val ordered =
             if (!video) {
                 working
             } else {
-                val (software, hardware) = working.partition { it.softwareOnly }
+                val (software, hardware) = working.partition { isSoftware(it) }
                 hardware.sortedWith(
                     compareByDescending<MediaCodecInfo> { rankFor(it.name) }
                         .thenByDescending { it.hardwareAccelerated },
@@ -101,10 +109,7 @@ class VendorCodecSelector(
             }
 
         if (ordered.isEmpty()) {
-            // 没出过事的一个都不剩：退而求其次，出过事的里最早出事的排在前面。
-            // 隔得最久，最可能是偶发的，下次重连先轮到它，两个轮着来，谁都不会被另一个一直挡着。
-            // 重连之间隔多久由页面的重试退避掌握，这里只管顺序
-            val restart = tried.asReversed() + knownBad
+            val restart = triedOldestFirst + knownBad
             Log.w(
                 TAG,
                 "every decoder for ${query.mimeType} failed in this run, start over from the one that failed first: " +
@@ -119,12 +124,20 @@ class VendorCodecSelector(
                     "${it.name}[rank=${rankFor(it.name)},hw=${it.hardwareAccelerated},sw=${it.softwareOnly}]"
                 } + "]",
         )
-        return ordered + tried + knownBad
+        return ordered + triedOldestFirst + knownBad
     }
 
-    /** 已知会出问题的硬解：排名低于可用线。只用于安全解码的那几个也算，这个应用用不上 */
+    /**
+     * Android 5~9（API 21~28）没有 MediaCodecInfo.isSoftwareOnly()，Media3 只靠前缀认得出 google/android/sec.sw，
+     * 厂商自带软解（ffmpeg / sprd.soft / marvell 等）的 softwareOnly 会是 false，按排名表和名字一并归到软解，
+     * 防止被误判成 knownBad 垫到出过事的硬解后面。
+     */
+    private fun isSoftware(info: MediaCodecInfo): Boolean =
+        info.softwareOnly || rankFor(info.name) == RANK_SOFTWARE
+
+    /** 已知会出问题的硬解：排名低于可用线且不是软解。只用于安全解码的那几个也算，这个应用用不上 */
     private fun isKnownBad(info: MediaCodecInfo, video: Boolean): Boolean =
-        video && !info.softwareOnly && rankFor(info.name) < RANK_LAST_CHANCE
+        video && !isSoftware(info) && rankFor(info.name) < RANK_LAST_CHANCE
 
     companion object {
         private const val TAG = "YspCodec"
@@ -132,12 +145,12 @@ class VendorCodecSelector(
         /** 已知会出问题的解码器，一律不用 */
         private const val RANK_NO_SENSE = 0
 
-        private const val RANK_SOFTWARE = 200
+        internal const val RANK_SOFTWARE = 200
 
         /** 只用于安全解码，这个应用用不上，让它排在可用线以下 */
         private const val RANK_SECURE_ONLY = 300
 
-        /** 可用线：排名低于它的一律不用 */
+        /** 可用线：排名低于它的硬解一律不用 */
         private const val RANK_LAST_CHANCE = 600
 
         /** 没收录的解码器按这个算 */
@@ -150,14 +163,13 @@ class VendorCodecSelector(
         private const val RANK_PREFERRED = 801
 
         /**
-         * 这次运行里出过事的解码器，最近出事的排在最前面；全都出过事时倒过来，最早出事的重连时先轮到（见 [rank]）。
-         * 放在伴生对象里是因为播放器会跟着页面重建，解码器出过事这件事得记到进程结束：
-         * 硬解坏了就是坏了，退出重进再拿它去碰一次，只是多黑一次屏。下次冷启动会重新给它机会。
+         * 这次运行里出过事的解码器，最近出事的排在最前面；排序时反过来让最早出事的排前面。
+         * 放在伴生对象里是因为播放器会跟着页面重建，解码器出过事这件事得记到进程结束；下次冷启动重新给机会。
          */
         @Volatile
         private var ranked = Ranked(emptyList())
 
-        /** 忘掉出过事的记录，只给单元测试用：每个用例都要从干净的记录开始 */
+        /** 忘掉出过事的记录，只给单元测试用 */
         internal fun resetForTest() {
             ranked = Ranked(emptyList())
         }
@@ -191,18 +203,17 @@ class VendorCodecSelector(
             "omx.k3.ffmpeg.decoder" to RANK_SOFTWARE,
             "omx.ffmpeg.video.decoder" to RANK_SOFTWARE,
             "omx.sprd.soft.h264.decoder" to RANK_SOFTWARE,
-            "c2.android.avc.decoder" to RANK_LAST_CHANCE,
-            "c2.android.hevc.decoder" to RANK_LAST_CHANCE,
-            "c2.rk.avc.decoder" to RANK_LAST_CHANCE,
-            "c2.rk.hevc.decoder" to RANK_LAST_CHANCE,
-            "c2.qti.avc.decoder" to RANK_LAST_CHANCE,
-            "c2.qti.hevc.decoder" to RANK_LAST_CHANCE,
+            "c2.android.avc.decoder" to RANK_SOFTWARE,
+            "c2.android.hevc.decoder" to RANK_SOFTWARE,
+            "c2.rk.avc.decoder" to RANK_TESTED,
+            "c2.rk.hevc.decoder" to RANK_TESTED,
+            "c2.qti.avc.decoder" to RANK_TESTED,
+            "c2.qti.hevc.decoder" to RANK_TESTED,
         )
 
         fun rankFor(codecName: String): Int {
             val lower = codecName.lowercase(Locale.US)
             KNOWN_CODEC_RANKS[lower]?.let { return it }
-            // 名字里带 soft / sw 的一律当软解
             if (lower.contains("soft") || lower.contains(".sw.")) return RANK_SOFTWARE
             return RANK_ACCEPTABLE
         }
