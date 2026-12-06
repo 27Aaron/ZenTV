@@ -414,7 +414,8 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun applyLayoutDensity(compact: Boolean) {
-        val hPad = context.dp(if (compact) COMPACT_H_PADDING_DP else FULL_H_PADDING_DP)
+        val leftPad = context.dp(if (compact) COMPACT_LEFT_PADDING_DP else FULL_H_PADDING_DP)
+        val rightPad = context.dp(if (compact) COMPACT_RIGHT_PADDING_DP else FULL_H_PADDING_DP)
         val topPad = context.dp(if (compact) COMPACT_TOP_PADDING_DP else TOP_PADDING_DP)
         val topTail = context.dp(if (compact) COMPACT_TOP_TAIL_DP else FULL_TOP_TAIL_DP)
         val bottomHead = context.dp(if (compact) COMPACT_BOTTOM_HEAD_DP else FULL_BOTTOM_HEAD_DP)
@@ -424,8 +425,8 @@ class ProgramOverlay(private val context: Context) {
         qualityBadgeBackground.setColor(if (compact) QUALITY_BADGE_DOCKED_FILL else QUALITY_BADGE_FILL)
         qualityBadgeView.setTextColor(if (compact) QUALITY_BADGE_DOCKED_TEXT else BADGE_TEXT_COLOR)
         progressBar.setTrackColor(if (compact) TRACK_DOCKED_COLOR else TRACK_COLOR)
-        topBar.setPadding(hPad, topPad, hPad, topTail)
-        bottomBar.setPadding(hPad, bottomHead, hPad, bottomPad)
+        topBar.setPadding(leftPad, topPad, rightPad, topTail)
+        bottomBar.setPadding(leftPad, bottomHead, rightPad, bottomPad)
 
         channelNameView.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
@@ -618,15 +619,16 @@ class ProgramOverlay(private val context: Context) {
 
         private const val MIN_DOCKED_WIDTH_DP = 240
         private const val FULL_H_PADDING_DP = 32
-        private const val COMPACT_H_PADDING_DP = 28
+        private const val COMPACT_LEFT_PADDING_DP = 18
+        private const val COMPACT_RIGHT_PADDING_DP = 22
         private const val TOP_PADDING_DP = 20
-        private const val COMPACT_TOP_PADDING_DP = 20
+        private const val COMPACT_TOP_PADDING_DP = 18
         private const val FULL_TOP_TAIL_DP = 56
-        private const val COMPACT_TOP_TAIL_DP = 8
+        private const val COMPACT_TOP_TAIL_DP = 6
         private const val FULL_BOTTOM_HEAD_DP = 72
-        private const val COMPACT_BOTTOM_HEAD_DP = 8
+        private const val COMPACT_BOTTOM_HEAD_DP = 6
         private const val BOTTOM_PADDING_DP = 22
-        private const val COMPACT_BOTTOM_PADDING_DP = 20
+        private const val COMPACT_BOTTOM_PADDING_DP = 18
         private const val PROGRESS_HEIGHT_DP = 4
 
         private const val CHANNEL_TEXT_SP = 25f

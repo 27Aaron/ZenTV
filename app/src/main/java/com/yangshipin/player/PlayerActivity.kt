@@ -625,7 +625,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             totalWidth = totalW,
             totalHeight = totalH,
             leftInset = channelDrawer.panelWidth,
-            sidePadding = dp(SHRUNK_VIDEO_SIDE_PAD_DP),
+            leftPadding = dp(SHRUNK_VIDEO_LEFT_PAD_DP),
+            rightPadding = dp(SHRUNK_VIDEO_RIGHT_PAD_DP),
             topReserved = dp(SHRUNK_VIDEO_TOP_RESERVE_DP),
             bottomReserved = dp(SHRUNK_VIDEO_BOTTOM_RESERVE_DP),
             aspectRatio = player.videoAspectRatio,
@@ -955,9 +956,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
-        private const val SHRUNK_VIDEO_SIDE_PAD_DP = 28
-        private const val SHRUNK_VIDEO_TOP_RESERVE_DP = 60
-        private const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 104
+        private const val SHRUNK_VIDEO_LEFT_PAD_DP = 18
+        private const val SHRUNK_VIDEO_RIGHT_PAD_DP = 22
+        private const val SHRUNK_VIDEO_TOP_RESERVE_DP = 52
+        private const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 94
         private const val SHRUNK_VIDEO_RADIUS_DP = 10
         private const val STALLED_TEXT = "网络较慢，正在缓冲…"
         private const val PAUSED_TEXT_TV = "画面暂停了，按任意键继续"
@@ -968,12 +970,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             totalWidth: Int,
             totalHeight: Int,
             leftInset: Int,
-            sidePadding: Int,
+            leftPadding: Int,
+            rightPadding: Int = leftPadding,
             topReserved: Int,
             bottomReserved: Int,
             aspectRatio: Float,
         ): VideoRect? {
-            val availW = totalWidth - leftInset - sidePadding * 2
+            val availW = totalWidth - leftInset - leftPadding - rightPadding
             val availH = totalHeight - topReserved - bottomReserved
             if (availW <= 0 || availH <= 0) return null
             val safeRatio = if (aspectRatio.isFinite() && aspectRatio > 0.2f && aspectRatio < 5f) {
@@ -990,7 +993,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 fitW = availW
                 fitH = (availW / safeRatio).toInt().coerceIn(1, availH)
             }
-            val left = leftInset + sidePadding + (availW - fitW) / 2
+            val left = leftInset + leftPadding + (availW - fitW) / 2
             val top = topReserved + (availH - fitH) / 2
             return VideoRect(left, top, fitW, fitH)
         }

@@ -66,7 +66,6 @@ class ChannelDrawer(
 
     private val root: FrameLayout
     private val panel: LinearLayout
-    private val panelWrapper: LinearLayout
     private val wheelViewport: FrameLayout
     private val wheelTrack: FrameLayout
     private val qualityListContainer: LinearLayout
@@ -124,12 +123,11 @@ class ChannelDrawer(
             setOnClickListener { close() }
         }
 
-        val panelPadding = context.dp(PANEL_PADDING_DP)
         panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
             isClickable = true
-            setPadding(panelPadding, context.dp(20), panelPadding, context.dp(10))
+            setPadding(context.dp(PANEL_LEFT_PADDING_DP), context.dp(18), context.dp(PANEL_RIGHT_PADDING_DP), context.dp(10))
         }
 
         groupTabs += groups.mapIndexed { index, group -> createGroupTab(group, index) }
@@ -232,21 +230,8 @@ class ChannelDrawer(
             ),
         )
 
-        val rightDivider = View(context).apply { setBackgroundColor(RIGHT_DIVIDER_COLOR) }
-        panelWrapper = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(panel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-            addView(
-                rightDivider,
-                LinearLayout.LayoutParams(
-                    context.dp(1).coerceAtLeast(1),
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
-        }
-
         root.addView(
-            panelWrapper,
+            panel,
             FrameLayout.LayoutParams(
                 computePanelWidth(),
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -532,7 +517,7 @@ class ChannelDrawer(
 
     private fun computePanelWidth(): Int {
         val screenWidth = context.resources.displayMetrics.widthPixels
-        return minOf(context.dp(MAX_PANEL_WIDTH_DP), (screenWidth * PANEL_WIDTH_RATIO).toInt())
+        return (screenWidth * PANEL_WIDTH_RATIO).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
     }
 
     private fun isCompactPanel(): Boolean = computePanelWidth() < context.dp(COMPACT_PANEL_THRESHOLD_DP)
@@ -545,10 +530,10 @@ class ChannelDrawer(
         if (screenWidth == lastScreenWidth) return
         lastScreenWidth = screenWidth
         val width = computePanelWidth()
-        (panelWrapper.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+        (panel.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.width != width) {
                 lp.width = width
-                panelWrapper.layoutParams = lp
+                panel.layoutParams = lp
             }
         }
         applyWheelDensity()
@@ -574,9 +559,9 @@ class ChannelDrawer(
                     row.thumbContainer.layoutParams = lp
                 }
             }
-            row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 18f)
-            row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12.5f else 13.5f)
-            row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
+            row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 15f else 16.5f)
+            row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 12.5f)
+            row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 10.5f else 11.5f)
         }
     }
 
@@ -890,7 +875,7 @@ class ChannelDrawer(
         rowRoot.addView(
             textColumn,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = context.dp(14)
+                marginStart = context.dp(12)
             },
         )
 
@@ -937,7 +922,7 @@ class ChannelDrawer(
                 LinearLayout.LayoutParams(
                     context.dp(TAB_INDICATOR_W_DP),
                     context.dp(TAB_INDICATOR_H_DP).coerceAtLeast(3),
-                ).apply { topMargin = context.dp(6) },
+                ).apply { topMargin = context.dp(5) },
             )
             setOnClickListener {
                 if (activeGroupIndex != index) {
@@ -1136,10 +1121,12 @@ class ChannelDrawer(
         private const val WHEEL_SLOT_COUNT = WHEEL_CENTER_SLOT * 2 + 1
         private const val MIN_CIRCULAR_ITEMS = 5
 
-        private const val MAX_PANEL_WIDTH_DP = 400
-        private const val COMPACT_PANEL_THRESHOLD_DP = 330
-        private const val PANEL_WIDTH_RATIO = 0.44f
-        private const val PANEL_PADDING_DP = 18
+        private const val MIN_PANEL_WIDTH_DP = 216
+        private const val COMPACT_PANEL_THRESHOLD_DP = 310
+        /** 左侧选台栏保持精干（约 35.5%），把尽量大的空间留给右侧直播画面 */
+        private const val PANEL_WIDTH_RATIO = 0.355f
+        private const val PANEL_LEFT_PADDING_DP = 18
+        private const val PANEL_RIGHT_PADDING_DP = 6
         private const val EDGE_FADE_DP = 28
 
         // 严格四色体系：纯黑 (#000000)、品牌红 (#FF4D4F)、纯白 (#FFFFFF)、中性灰
@@ -1148,16 +1135,15 @@ class ChannelDrawer(
         private const val BRAND_RED_MUTED = 0x88FF4D4F.toInt()
         private const val GRAY_SUB = 0xFFB5B5B5.toInt()
         private const val GRAY_MUTED = 0xFF707070.toInt()
-        private const val RIGHT_DIVIDER_COLOR = 0xFF161616.toInt()
         private const val THUMB_PLACEHOLDER_COLOR = 0xFF181818.toInt()
         private const val FALLBACK_BACKDROP_COLOR = 0x99000000.toInt()
 
-        private const val ROW_H_DP = 88
-        private const val ROW_COMPACT_H_DP = 68
-        private const val THUMB_W_DP = 114
-        private const val THUMB_H_DP = 64
-        private const val THUMB_COMPACT_W_DP = 88
-        private const val THUMB_COMPACT_H_DP = 50
+        private const val ROW_H_DP = 84
+        private const val ROW_COMPACT_H_DP = 66
+        private const val THUMB_W_DP = 98
+        private const val THUMB_H_DP = 55
+        private const val THUMB_COMPACT_W_DP = 80
+        private const val THUMB_COMPACT_H_DP = 45
         private const val THUMB_RADIUS_DP = 8
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x55FFFFFF
@@ -1167,9 +1153,9 @@ class ChannelDrawer(
         private const val BARS_CYCLE_MS = 900L
         private val BAR_PHASE_OFFSETS = doubleArrayOf(0.0, 2.1, 4.2)
 
-        private const val TAB_TEXT_SP = 19f
-        private const val TAB_INDICATOR_W_DP = 18
-        private const val TAB_INDICATOR_H_DP = 3
+        private const val TAB_TEXT_SP = 16f
+        private const val TAB_INDICATOR_W_DP = 14
+        private const val TAB_INDICATOR_H_DP = 2
 
         private const val QUALITY_TEXT_SP = 20f
 
