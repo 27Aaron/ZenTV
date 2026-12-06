@@ -304,8 +304,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         // 画面被别的应用暂停时，按任意键只用来继续播放，不顺手把按键当成换台或开侧边栏
         if (event.action == KeyEvent.ACTION_DOWN && resumeIfPaused()) return true
         if (channelDrawer.isOpen) {
-            if (channelDrawer.handleKeyEvent(event)) return true
-            return super.dispatchKeyEvent(event)
+            return channelDrawer.handleKeyEvent(event) || super.dispatchKeyEvent(event)
         }
 
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -630,7 +629,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun watchNetwork(enable: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || enable == watchingNetwork) return
-        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         try {
             if (enable) {
                 manager.registerDefaultNetworkCallback(networkCallback)

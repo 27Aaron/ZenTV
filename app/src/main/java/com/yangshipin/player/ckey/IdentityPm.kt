@@ -140,15 +140,15 @@ class IdentityPm(private val real: PackageManager, private val appPackage: Strin
     @TargetApi(Build.VERSION_CODES.O)
     override fun getChangedPackages(flags: Int): ChangedPackages? = safe({ null }) { real.getChangedPackages(flags) }
     override fun getComponentEnabledSetting(componentName: ComponentName): Int = safe({ 0 }) { real.getComponentEnabledSetting(componentName) }
-    override fun getDefaultActivityIcon(): Drawable = safe({ ColorDrawable() }) { real.getDefaultActivityIcon() }
+    override fun getDefaultActivityIcon(): Drawable = safe({ ColorDrawable() }) { real.defaultActivityIcon }
     override fun getDrawable(resName: String, flags: Int, applicationInfo: ApplicationInfo?): Drawable? = safe({ null }) { real.getDrawable(resName, flags, applicationInfo) }
     override fun getInstalledApplications(flags: Int): List<ApplicationInfo> = safe({ emptyList() }) { real.getInstalledApplications(flags) }
     override fun getInstalledPackages(flags: Int): List<PackageInfo> = safe({ emptyList() }) { real.getInstalledPackages(flags) }
     override fun getInstallerPackageName(packageName: String): String? = safe({ null }) { real.getInstallerPackageName(packageName) }
     @TargetApi(Build.VERSION_CODES.O)
-    override fun getInstantAppCookie(): ByteArray = safe({ ByteArray(0) }) { real.getInstantAppCookie() }
+    override fun getInstantAppCookie(): ByteArray = safe({ ByteArray(0) }) { real.instantAppCookie }
     @TargetApi(Build.VERSION_CODES.O)
-    override fun getInstantAppCookieMaxBytes(): Int = safe({ 0 }) { real.getInstantAppCookieMaxBytes() }
+    override fun getInstantAppCookieMaxBytes(): Int = safe({ 0 }) { real.instantAppCookieMaxBytes }
     override fun getInstrumentationInfo(componentName: ComponentName, flags: Int): InstrumentationInfo = safe({ InstrumentationInfo() }) { real.getInstrumentationInfo(componentName, flags) }
     override fun getLaunchIntentForPackage(packageName: String): Intent? = safe({ null }) { real.getLaunchIntentForPackage(packageName) }
     override fun getLeanbackLaunchIntentForPackage(packageName: String): Intent? = safe({ null }) { real.getLeanbackLaunchIntentForPackage(packageName) }
@@ -156,7 +156,7 @@ class IdentityPm(private val real: PackageManager, private val appPackage: Strin
     override fun getPackageGids(packageName: String): IntArray? = safe({ intArrayOf() }) { real.getPackageGids(packageName) }
     @TargetApi(Build.VERSION_CODES.N)
     override fun getPackageGids(packageName: String, flags: Int): IntArray? = safe({ intArrayOf() }) { real.getPackageGids(packageName, flags) }
-    override fun getPackageInstaller(): PackageInstaller = real.getPackageInstaller()
+    override fun getPackageInstaller(): PackageInstaller = real.packageInstaller
     @TargetApi(Build.VERSION_CODES.N)
     override fun getPackageUid(packageName: String, flags: Int): Int = safe({ 0 }) { real.getPackageUid(packageName, flags) }
     override fun getPackagesForUid(uid: Int): Array<String>? = safe({ null }) { real.getPackagesForUid(uid) }
@@ -173,8 +173,8 @@ class IdentityPm(private val real: PackageManager, private val appPackage: Strin
     override fun getServiceInfo(componentName: ComponentName, flags: Int): ServiceInfo = safe({ ServiceInfo() }) { real.getServiceInfo(componentName, flags) }
     @TargetApi(Build.VERSION_CODES.O)
     override fun getSharedLibraries(flags: Int): List<SharedLibraryInfo> = safe({ emptyList() }) { real.getSharedLibraries(flags) }
-    override fun getSystemAvailableFeatures(): Array<FeatureInfo> = safe({ emptyArray() }) { real.getSystemAvailableFeatures() }
-    override fun getSystemSharedLibraryNames(): Array<String>? = safe({ null }) { real.getSystemSharedLibraryNames() }
+    override fun getSystemAvailableFeatures(): Array<FeatureInfo> = safe({ emptyArray() }) { real.systemAvailableFeatures }
+    override fun getSystemSharedLibraryNames(): Array<String>? = safe({ null }) { real.systemSharedLibraryNames }
     override fun getText(resName: String, flags: Int, applicationInfo: ApplicationInfo?): CharSequence? = safe({ null }) { real.getText(resName, flags, applicationInfo) }
     override fun getUserBadgedDrawableForDensity(drawable: Drawable, user: UserHandle, bounds: Rect?, density: Int): Drawable = safe({ ColorDrawable() }) { real.getUserBadgedDrawableForDensity(drawable, user, bounds, density) }
     override fun getUserBadgedIcon(drawable: Drawable, user: UserHandle): Drawable = safe({ ColorDrawable() }) { real.getUserBadgedIcon(drawable, user) }
@@ -184,12 +184,12 @@ class IdentityPm(private val real: PackageManager, private val appPackage: Strin
     @TargetApi(Build.VERSION_CODES.N)
     override fun hasSystemFeature(packageName: String, flags: Int): Boolean = safe({ false }) { real.hasSystemFeature(packageName, flags) }
     @TargetApi(Build.VERSION_CODES.O)
-    override fun isInstantApp(): Boolean = safe({ false }) { real.isInstantApp() }
+    override fun isInstantApp(): Boolean = safe({ false }) { real.isInstantApp }
     @TargetApi(Build.VERSION_CODES.O)
     override fun isInstantApp(packageName: String): Boolean = safe({ false }) { real.isInstantApp(packageName) }
     @TargetApi(Build.VERSION_CODES.M)
     override fun isPermissionRevokedByPolicy(permName: String, pkgName: String): Boolean = safe({ false }) { real.isPermissionRevokedByPolicy(permName, pkgName) }
-    override fun isSafeMode(): Boolean = safe({ false }) { real.isSafeMode() }
+    override fun isSafeMode(): Boolean = safe({ false }) { real.isSafeMode }
     override fun queryBroadcastReceivers(intent: Intent, flags: Int): List<ResolveInfo> = safe({ emptyList() }) { real.queryBroadcastReceivers(intent, flags) }
     override fun queryContentProviders(processName: String?, flags: Int, flags2: Int): List<ProviderInfo> = safe({ emptyList() }) { real.queryContentProviders(processName, flags, flags2) }
     override fun queryInstrumentation(packageName: String, flags: Int): List<InstrumentationInfo> = safe({ emptyList() }) { real.queryInstrumentation(packageName, flags) }

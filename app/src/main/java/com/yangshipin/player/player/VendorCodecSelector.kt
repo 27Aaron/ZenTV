@@ -124,7 +124,11 @@ class VendorCodecSelector(
                     "${it.name}[rank=${rankFor(it.name)},hw=${it.hardwareAccelerated},sw=${it.softwareOnly}]"
                 } + "]",
         )
-        return ordered + triedOldestFirst + knownBad
+        return buildList(ordered.size + triedOldestFirst.size + knownBad.size) {
+            addAll(ordered)
+            addAll(triedOldestFirst)
+            addAll(knownBad)
+        }
     }
 
     /**

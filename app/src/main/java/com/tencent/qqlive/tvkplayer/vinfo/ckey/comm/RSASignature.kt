@@ -21,8 +21,7 @@ class RSASignature {
 
         @JvmStatic
         fun doCheck(str: String?, str2: String?, str3: String?, str4: String?): Boolean {
-            if (str == null || str2 == null || str3 == null) return false
-            return try {
+            return !(str == null || str2 == null || str3 == null) && try {
                 val publicKey: PublicKey =
                     KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.decode(str3, 0)))
                 val signature = Signature.getInstance("SHA256withRSA")

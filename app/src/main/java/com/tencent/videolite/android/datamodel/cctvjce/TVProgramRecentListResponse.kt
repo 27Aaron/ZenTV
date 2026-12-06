@@ -1,6 +1,5 @@
 package com.tencent.videolite.android.datamodel.cctvjce
 
-import com.qq.taf.jce.JceFieldReader
 import com.qq.taf.jce.JceInputStream
 import com.qq.taf.jce.JceOutputStream
 import com.qq.taf.jce.JceStruct
@@ -17,8 +16,8 @@ class TVProgramRecentListResponse : JceStruct() {
         errMsg = input.readString(1, false)
         programInfos = input.readMap(
             2, false,
-            JceFieldReader { it.readString(0, true) ?: "" },
-            JceFieldReader { it.readList(1, true) { s -> s.readStruct(0) { TVProgramInfo() } } ?: emptyList() },
+            { it.readString(0, true) ?: "" },
+            { it.readList(1, true) { s -> s.readStruct(0) { TVProgramInfo() } } ?: emptyList() },
         )
         intervalSec = input.readLong(3, false)
     }

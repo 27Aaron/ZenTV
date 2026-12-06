@@ -31,6 +31,7 @@ class CKeyFacade {
         @JvmStatic var strSoName = "ckeygenerator"
 
         @JvmStatic
+        @Suppress("FunctionName")
         external fun GenCKey(
             j: Long,
             i: Int,
@@ -95,5 +96,6 @@ class CKeyFacade {
         }
     }
 
+    @Suppress("FunctionName")
     external fun CkeyMoudleInit(str: String, str2: String, str3: String, context: Context)
 }

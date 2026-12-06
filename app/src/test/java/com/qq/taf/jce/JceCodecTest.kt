@@ -332,7 +332,7 @@ class JceCodecTest {
         expectDecodeError(ByteArray(0)) { it.readInt(0, true) }
         expectDecodeError(ByteArray(0)) { it.readString(0, true) }
         expectDecodeError(ByteArray(0)) { it.readStruct(0) { Point() } }
-        expectDecodeError(ByteArray(0)) { it.readList(0, true) { it.readInt(0, true) } }
+        expectDecodeError(ByteArray(0)) { input -> input.readList(0, true) { it.readInt(0, true) } }
     }
 
     @Test
@@ -484,14 +484,14 @@ class JceCodecTest {
         // STRING4，长度写的是 2^31 - 1
         expectDecodeError(bytes(0x07, 0x7F, 0x7F, 0x7F, 0x7F)) { it.readString(0, true) }
         // LIST，长度是 -1
-        expectDecodeError(bytes(0x09, 0x00, 0xFF)) { it.readList(0, true) { it.readInt(0, true) } }
+        expectDecodeError(bytes(0x09, 0x00, 0xFF)) { input -> input.readList(0, true) { it.readInt(0, true) } }
         // LIST，长度是 2^31 - 1
-        expectDecodeError(bytes(0x09, 0x02, 0x7F, 0x7F, 0x7F, 0x7F)) { it.readList(0, true) { it.readInt(0, true) } }
+        expectDecodeError(bytes(0x09, 0x02, 0x7F, 0x7F, 0x7F, 0x7F)) { input -> input.readList(0, true) { it.readInt(0, true) } }
         // SIMPLE_LIST 的长度比剩下的字节多
         expectDecodeError(bytes(0x0D, 0x00, 0x00, 0x05, 0x01, 0x02)) { it.readBytes(0, true) }
         // MAP 的长度是负的
-        expectDecodeError(bytes(0x08, 0x00, 0xFF)) {
-            it.readMap(0, true, { it.readInt(0, true) }, { it.readInt(1, true) })
+        expectDecodeError(bytes(0x08, 0x00, 0xFF)) { input ->
+            input.readMap(0, true, { it.readInt(0, true) }, { it.readInt(1, true) })
         }
     }
 

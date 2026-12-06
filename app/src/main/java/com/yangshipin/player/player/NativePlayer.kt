@@ -132,7 +132,7 @@ class NativePlayer(
     private val stallCheckRunnable = Runnable {
         if (!isAppliedCurrent()) return@Runnable
         if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return@Runnable
-        Log.w(TAG, "still buffering after ${WATCHDOG_TIMEOUT_MS} ms, treat as stream lost")
+        Log.w(TAG, "still buffering after $WATCHDOG_TIMEOUT_MS ms, treat as stream lost")
         cancelWatchdogs()
         listener.onStreamLost()
     }
@@ -147,7 +147,7 @@ class NativePlayer(
         if (player.playbackState == Player.STATE_READY && retryWithAnotherDecoder(videoDecoder, videoMimeType)) {
             return@Runnable
         }
-        Log.w(TAG, "no first frame within ${WATCHDOG_TIMEOUT_MS} ms, treat as stream failure")
+        Log.w(TAG, "no first frame within $WATCHDOG_TIMEOUT_MS ms, treat as stream failure")
         cancelWatchdogs()
         listener.onError("没有画面")
     }
@@ -281,7 +281,7 @@ class NativePlayer(
             .build()
             .also {
                 it.setVideoTextureView(textureView)
-                it.setPlayWhenReady(true)
+                it.playWhenReady = true
                 it.addListener(playerListener)
                 it.addAnalyticsListener(decoderListener)
             }
@@ -441,7 +441,7 @@ class NativePlayer(
     private fun jumpToLiveEdgeIfNeeded(pausedMs: Long) {
         if (pausedMs <= LIVE_EDGE_SEEK_AFTER_MS || !isAppliedCurrent()) return
         if (player.playbackState == Player.STATE_IDLE) return
-        Log.d(TAG, "paused for ${pausedMs} ms, jump to live edge")
+        Log.d(TAG, "paused for $pausedMs ms, jump to live edge")
         liveEdgeJumpAt = SystemClock.uptimeMillis()
         player.seekToDefaultPosition()
     }

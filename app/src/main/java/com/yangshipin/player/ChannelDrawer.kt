@@ -37,7 +37,7 @@ import java.util.TimeZone
  */
 class ChannelDrawer(
     private val context: Context,
-    private val channels: List<Channel>,
+    channels: List<Channel>,
     private val pids: List<String>,
     private val onChannelSelected: (Channel) -> Unit,
     private val onQualitySelected: (YspClient.Definition) -> Unit,

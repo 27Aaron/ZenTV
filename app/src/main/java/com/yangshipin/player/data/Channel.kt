@@ -160,8 +160,8 @@ object Channels {
 
     private fun isDigits(s: String): Boolean {
         if (s.isEmpty()) return false
-        for (i in 0 until s.length) {
-            if (s[i] !in '0'..'9') return false
+        for (c in s) {
+            if (c !in '0'..'9') return false
         }
         return true
     }

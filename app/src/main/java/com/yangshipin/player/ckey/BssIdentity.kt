@@ -99,8 +99,7 @@ object BssIdentity {
 
     /** 拿到 Unsafe 和它的读写方法。返回 false 表示拿不到，下次 [apply] 会再试 */
     private fun initUnsafe(): Boolean {
-        if (unsafe != null) return true
-        return try {
+        return unsafe != null || try {
             val cls = Class.forName("sun.misc.Unsafe")
             val field: Field = try {
                 cls.getDeclaredField("theUnsafe")
