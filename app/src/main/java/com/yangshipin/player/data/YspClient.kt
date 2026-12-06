@@ -56,11 +56,15 @@ class YspClient {
         /** estid 注册失败时的兜底值 */
         private const val ESTID =
             "zg+Ym3rNTnD6DWvhotvhotA5HWm3HtShIhHiHWHhDVeVyxYbTsD6Htm5Itmeot1iHai="
-    }
 
-    @Volatile
-    var serverOffsetSec: Long = 0
-        private set
+        /**
+         * 服务器时间和本地时钟的差（秒）。
+         * 取流时校准，节目单对齐服务器时间也用它。
+         */
+        @Volatile
+        var serverOffsetSec: Long = 0L
+            private set
+    }
 
     /** 校准服务器时间。取流用的 fntick 必须跟服务器对齐。 */
     fun serverTime(): Long {

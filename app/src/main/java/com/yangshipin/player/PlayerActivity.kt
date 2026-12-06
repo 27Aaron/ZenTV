@@ -25,6 +25,7 @@ import android.window.OnBackInvokedDispatcher
 import com.yangshipin.player.ckey.CKey
 import com.yangshipin.player.data.Channel
 import com.yangshipin.player.data.Channels
+import com.yangshipin.player.data.ProgramGuide
 import com.yangshipin.player.data.YspClient
 import com.yangshipin.player.player.NativePlayer
 import kotlin.math.abs
@@ -105,8 +106,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             },
             onQualitySelected = { fn -> applyQuality(fn) },
         )
+        ProgramGuide.onUpdated = { channelDrawer.refreshPrograms() }
         setContentView(buildContentView())
         hideSystemBars()
+
+        // 节目单不影响播放，后台慢慢取
+        ProgramGuide.refresh(this, channels.map { it.pid })
 
         val first = channels.getOrNull(channelIndex)
         if (first != null) {
@@ -423,6 +428,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun onResume() {
         super.onResume()
         player.resume()
+        // 回到前台，节目单多半已经过期
+        ProgramGuide.refresh(this, channels.map { it.pid })
     }
 
     override fun onDestroy() {
@@ -430,6 +437,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             backInvokedCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
             backInvokedCallback = null
         }
+        ProgramGuide.onUpdated = null
         handler.removeCallbacksAndMessages(null)
         channelDrawer.destroy()
         player.release()

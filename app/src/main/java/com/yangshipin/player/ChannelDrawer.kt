@@ -6,6 +6,10 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -17,8 +21,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.yangshipin.player.data.Channel
 import com.yangshipin.player.data.Channels
+import com.yangshipin.player.data.ProgramGuide
 import com.yangshipin.player.data.YspClient
 import com.yangshipin.player.player.AudioCapability
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * 播放页左侧半透明选台侧边栏。
@@ -35,6 +42,11 @@ class ChannelDrawer(
 
     private val groups: List<String> = Channels.groups(channels)
     private val channelsByGroup: Map<String, List<Channel>> = channels.groupBy { it.group }
+    private val channelsByPid: Map<String, Channel> = channels.associateBy { it.pid }
+    private val pids: List<String> = channels.map { it.pid }
+
+    /** 当前分组里每个频道的条目，节目单更新时只改文字，不重建列表 */
+    private val itemViews = HashMap<String, TextView>()
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoCloseRunnable = Runnable { close() }
@@ -165,7 +177,18 @@ class ChannelDrawer(
 
         root.visibility = View.VISIBLE
         renderActiveGroup()
+        // 节目单最多 3 分钟一档，打开的时候顺手看看要不要重新取
+        ProgramGuide.refresh(context, pids)
         scheduleAutoClose()
+    }
+
+    /** 节目单到了，只改文字，焦点和滚动位置不动 */
+    fun refreshPrograms() {
+        if (!isOpen) return
+        itemViews.forEach { (pid, view) ->
+            val channel = channelsByPid[pid] ?: return@forEach
+            view.text = buildChannelLabel(channel, pid == playingPid)
+        }
     }
 
     fun close() {
@@ -245,6 +268,7 @@ class ChannelDrawer(
         }
 
         channelListContainer.removeAllViews()
+        itemViews.clear()
         if (activeGroupIndex == qualityIndex) {
             renderQualityList()
             return
@@ -258,6 +282,7 @@ class ChannelDrawer(
             val isCurrent = channel.pid == playingPid
             val itemView = createChannelItem(channel, isCurrent)
             if (isCurrent) focusTarget = itemView
+            itemViews[channel.pid] = itemView
             channelListContainer.addView(itemView)
         }
 
@@ -325,7 +350,7 @@ class ChannelDrawer(
 
     private fun createChannelItem(channel: Channel, isCurrent: Boolean): TextView {
         return TextView(context).apply {
-            text = if (isCurrent) "▶ ${channel.name}" else channel.name
+            text = buildChannelLabel(channel, isCurrent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
             setTextColor(if (isCurrent) 0xFFFFD54F.toInt() else Color.WHITE)
             gravity = Gravity.CENTER_VERTICAL
@@ -342,6 +367,49 @@ class ChannelDrawer(
                 onChannelSelected(channel)
             }
         }
+    }
+
+    /**
+     * 频道名下面加一行正在播出的节目，正在看的那个频道再多一行下一档。
+     * 一个 TextView 里用 Spannable 拼，视图数量不变。
+     */
+    private fun buildChannelLabel(channel: Channel, isCurrent: Boolean): CharSequence {
+        val now = ProgramGuide.nowSec()
+        val current = ProgramGuide.current(channel.pid, now)
+        val next = ProgramGuide.next(channel.pid, now)
+        val text = SpannableStringBuilder(if (isCurrent) "▶ ${channel.name}" else channel.name)
+        if (current != null) {
+            text.append('\n')
+            val start = text.length
+            text.append("正在播：${current.title}")
+            text.setSpan(
+                ForegroundColorSpan(0xCCFFFFFF.toInt()),
+                start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            text.setSpan(RelativeSizeSpan(0.58f), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (isCurrent && next != null) {
+            text.append('\n')
+            val start = text.length
+            text.append("下一档 ${formatClock(next.startAt)} ${next.title}")
+            text.setSpan(
+                ForegroundColorSpan(0x99FFFFFF.toInt()),
+                start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            text.setSpan(RelativeSizeSpan(0.55f), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return text
+    }
+
+    private fun formatClock(epochSec: Long): String {
+        val calendar = Calendar.getInstance()
+        calendar.timeInMillis = epochSec * 1000
+        return String.format(
+            Locale.US,
+            "%02d:%02d",
+            calendar.get(Calendar.HOUR_OF_DAY),
+            calendar.get(Calendar.MINUTE),
+        )
     }
 
     /** 画质条目，显示名直接用服务端给的 fnname */
