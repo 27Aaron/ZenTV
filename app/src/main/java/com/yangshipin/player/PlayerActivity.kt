@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.Network
@@ -23,6 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -52,8 +54,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var programOverlay: ProgramOverlay
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
-    private lateinit var status: TextView
+    private lateinit var statusTitle: TextView
+    private lateinit var statusSubtitle: TextView
     private lateinit var channelCard: TextView
+    private lateinit var shrunkCoverBackground: GradientDrawable
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable {
@@ -66,7 +70,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         retryScheduled = false
         val channel = channels.getOrNull(channelIndex) ?: return@Runnable
         Log.d(TAG, "delayed auto-retry (#${retryBackoff.failureStreak}) ${channel.name}")
-        loadChannel(channel, hint = "正在重新连接 ${channel.name}…")
+        loadChannel(channel, title = "正在重新连接 ${channel.name}", subtitle = "请稍候…")
     }
 
     /**
@@ -175,7 +179,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         setContentView(buildContentView(initialName))
         hideSystemBars()
 
-        channels.getOrNull(channelIndex)?.let { loadChannel(it, hint = loadingText(initialName)) }
+        channels.getOrNull(channelIndex)?.let {
+            loadChannel(it, title = loadingTitle(initialName), subtitle = LOADING_SUBTITLE)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -214,19 +220,62 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         rootView = root
 
-        status = TextView(this).apply {
-            setTextColor(Color.rgb(200, 200, 200))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
+        shrunkCoverBackground = GradientDrawable().apply {
+            setColor(SHRUNK_COVER_COLOR)
+            cornerRadius = dp(SHRUNK_VIDEO_RADIUS_DP).toFloat()
+        }
+
+        val statusAccent = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(BRAND_RED)
+                cornerRadius = dp(2).toFloat()
+            }
+        }
+
+        statusTitle = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_TITLE_FULL_SP)
+            setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-            text = loadingText(initialName)
+            text = loadingTitle(initialName)
+        }
+
+        statusSubtitle = TextView(this).apply {
+            setTextColor(GRAY_SUB)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_FULL_SP)
+            gravity = Gravity.CENTER
+            text = LOADING_SUBTITLE
+        }
+
+        val coverContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            addView(
+                statusAccent,
+                LinearLayout.LayoutParams(dp(24), dp(3).coerceAtLeast(3)),
+            )
+            addView(
+                statusTitle,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(14) },
+            )
+            addView(
+                statusSubtitle,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(8) },
+            )
         }
 
         cover = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             isClickable = false
             addView(
-                status,
+                coverContent,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -237,11 +286,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
         channelCard = TextView(this).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTelevision) 20f else 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTelevision) 18f else 16f)
             gravity = Gravity.CENTER
-            setPadding(dp(24), dp(11), dp(24), dp(11))
+            setPadding(dp(22), dp(10), dp(22), dp(10))
             background = GradientDrawable().apply {
-                setColor(0xCC000000.toInt())
+                setColor(0xE6000000.toInt())
+                setStroke(dp(1).coerceAtLeast(1), 0xFF262626.toInt())
                 cornerRadius = dp(20).toFloat()
             }
             visibility = View.GONE
@@ -440,7 +490,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         retryBackoff.reset()
         channelIndex = targetIdx
         Log.d(TAG, "drawer preview -> ${channel.name}")
-        if (channelDrawer.isOpen && isPlaying) {
+        if (channelDrawer.isOpen) {
             programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
         }
         pendingDrawerSwitchChannel = channel
@@ -553,17 +603,29 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.switchQuality(fn)
     }
 
-    private fun loadChannel(channel: Channel, hint: String = loadingText(channel.name)) {
+    private fun setCoverMessage(title: String, subtitle: String = "") {
+        statusTitle.text = title
+        if (subtitle.isNotEmpty()) {
+            statusSubtitle.text = subtitle
+            statusSubtitle.visibility = View.VISIBLE
+        } else {
+            statusSubtitle.visibility = View.GONE
+        }
+    }
+
+    private fun loadChannel(
+        channel: Channel,
+        title: String = loadingTitle(channel.name),
+        subtitle: String = LOADING_SUBTITLE,
+    ) {
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()
         isPlaying = false
         showedInitialOverlay = false
-        updateVideoBounds(shrunk = false)
-        channelDrawer.setVideoShrunkMode(false)
-        programOverlay.hide(immediate = true)
-        status.text = hint
+        setCoverMessage(title, subtitle)
         cover.visibility = View.VISIBLE
+        syncPreviewLayout(channel)
         val reason = CKey.unavailableReason()
         if (reason != null) {
             showEngineUnavailable(reason)
@@ -578,45 +640,47 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         isPlaying = false
-        updateVideoBounds(shrunk = false)
-        channelDrawer.setVideoShrunkMode(false)
-        programOverlay.hide(immediate = true)
+        currentQualityName = ""
+        programOverlay.updateQuality("")
         player.stop()
-        status.text = "节目看不了：这台设备上的播放组件没加载起来\n关掉应用重新打开试试"
+        setCoverMessage("播放组件未能加载", "请关闭应用后重新打开试试")
         cover.visibility = View.VISIBLE
+        syncPreviewLayout(channels.getOrNull(channelIndex))
     }
 
     private fun onDrawerVisibilityChanged(open: Boolean) {
         if (!open) flushPendingDrawerSwitch()
         val channel = channels.getOrNull(channelIndex)
-        if (open && isPlaying && channel != null) {
+        if (open && channel != null) {
             hideCardIf(CardKind.TRANSIENT)
-            channelDrawer.setVideoShrunkMode(true)
-            updateVideoBounds(shrunk = true)
+            updatePreviewBounds(shrunk = true)
             programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
         } else {
-            channelDrawer.setVideoShrunkMode(false)
-            updateVideoBounds(shrunk = false)
+            updatePreviewBounds(shrunk = false)
             programOverlay.setDocked(false, 0, null)
         }
     }
 
-    /** 侧边栏打开时把正在播放的画面等比缩到右侧中央（上下给台名时钟和进度条留出空间），关掉时复原全屏 */
-    private fun updateVideoBounds(shrunk: Boolean) {
-        val lp = player.view.layoutParams as? FrameLayout.LayoutParams ?: return
+    /** 根据侧边栏是否展开，同步右侧视频/状态遮罩的区域以及浮层停靠状态 */
+    private fun syncPreviewLayout(channel: Channel?) {
+        if (channelDrawer.isOpen && channel != null) {
+            updatePreviewBounds(shrunk = true)
+            programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
+        } else {
+            updatePreviewBounds(shrunk = false)
+            if (!isPlaying) programOverlay.hide(immediate = true)
+        }
+    }
+
+    /** 侧边栏打开时把视频和不可播/加载遮罩一起等比缩到右侧中央，关掉时复原全屏 */
+    private fun updatePreviewBounds(shrunk: Boolean) {
         if (!shrunk) {
-            if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
-                lp.height != ViewGroup.LayoutParams.MATCH_PARENT ||
-                lp.leftMargin != 0 ||
-                lp.topMargin != 0
-            ) {
-                lp.width = ViewGroup.LayoutParams.MATCH_PARENT
-                lp.height = ViewGroup.LayoutParams.MATCH_PARENT
-                lp.leftMargin = 0
-                lp.topMargin = 0
-                player.view.layoutParams = lp
-            }
+            applyFullScreenBounds(player.view)
+            applyFullScreenBounds(cover)
             player.setVideoCornerRadius(0f)
+            cover.setBackgroundColor(Color.BLACK)
+            statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_TITLE_FULL_SP)
+            statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_FULL_SP)
             return
         }
         val totalW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
@@ -631,6 +695,31 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             bottomReserved = dp(SHRUNK_VIDEO_BOTTOM_RESERVE_DP),
             aspectRatio = player.videoAspectRatio,
         ) ?: return
+        applyRectBounds(player.view, rect)
+        applyRectBounds(cover, rect)
+        player.setVideoCornerRadius(dp(SHRUNK_VIDEO_RADIUS_DP).toFloat())
+        cover.background = shrunkCoverBackground
+        statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_TITLE_SHRUNK_SP)
+        statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_SHRUNK_SP)
+    }
+
+    private fun applyFullScreenBounds(target: View) {
+        val lp = target.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
+            lp.height != ViewGroup.LayoutParams.MATCH_PARENT ||
+            lp.leftMargin != 0 ||
+            lp.topMargin != 0
+        ) {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+            lp.leftMargin = 0
+            lp.topMargin = 0
+            target.layoutParams = lp
+        }
+    }
+
+    private fun applyRectBounds(target: View, rect: VideoRect) {
+        val lp = target.layoutParams as? FrameLayout.LayoutParams ?: return
         if (lp.width != rect.width ||
             lp.height != rect.height ||
             lp.leftMargin != rect.left ||
@@ -640,9 +729,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             lp.height = rect.height
             lp.leftMargin = rect.left
             lp.topMargin = rect.top
-            player.view.layoutParams = lp
+            target.layoutParams = lp
         }
-        player.setVideoCornerRadius(dp(SHRUNK_VIDEO_RADIUS_DP).toFloat())
     }
 
     private fun showProgramOverlay(
@@ -676,6 +764,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         durationMs: Long = CHANNEL_CARD_DURATION_MS,
     ) {
         if (!channelDrawer.isOpen) programOverlay.hide(immediate = true)
+        (channelCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val targetLeft = if (channelDrawer.isOpen) channelDrawer.panelWidth / 2 else 0
+            if (lp.leftMargin != targetLeft) {
+                lp.leftMargin = targetLeft
+                channelCard.layoutParams = lp
+            }
+        }
         handler.removeCallbacks(hideCardRunnable)
         cardKind = kind
         channelCard.text = text
@@ -743,8 +838,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (channel != null) {
             if (channelDrawer.isOpen) {
                 showedInitialOverlay = true
-                channelDrawer.setVideoShrunkMode(true)
-                updateVideoBounds(shrunk = true)
+                updatePreviewBounds(shrunk = true)
                 programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
             } else if (!showedInitialOverlay || wasSlowSwitch) {
                 showedInitialOverlay = true
@@ -795,16 +889,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (isFinishing || isDestroyed) return
         val channel = channels.getOrNull(channelIndex) ?: return
         Log.d(TAG, "error on ${channel.name}: $reason")
-        failCurrent(channel, "节目暂时看不了，正在重试 ${channel.name}…")
+        failCurrent(channel, reason, "正在重新连接 ${channel.name}")
     }
 
     override fun onStreamLost() {
         if (isFinishing || isDestroyed) return
         val channel = channels.getOrNull(channelIndex) ?: return
-        failCurrent(channel, "信号不太好，正在重新连接 ${channel.name}…")
+        failCurrent(channel, "", "信号不太好，正在重新连接 ${channel.name}")
     }
 
-    private fun failCurrent(channel: Channel, hint: String) {
+    private fun failCurrent(channel: Channel, reason: String, retryTitle: String) {
         // 后台初始化 cKey 引擎彻底失败时，不进入重试退避，直接提示原因
         CKey.unavailableReason()?.let {
             qualityState.clearPendingSwitch()
@@ -812,14 +906,34 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         val decision = qualityState.onFailure(isPlaying)
-        if (decision == null) {
-            recover(channel, hint)
+        if (decision != null) {
+            Log.w(TAG, "quality ${player.defn} doesn't work ($reason), back to ${decision.targetFn}")
+            revertQuality(channel, decision)
+            // 必须在 revertQuality（内部调用 cancelSwitchHint）之后弹提示，避免被慢换台卡片清理顺手抹掉
+            showChannelCard("这个画质暂时看不了，已切回原来的画质", CardKind.TRANSIENT, 4000)
             return
         }
-        Log.w(TAG, "quality ${player.defn} doesn't work ($hint), back to ${decision.targetFn}")
-        revertQuality(channel, decision)
-        // 必须在 revertQuality（内部调用 cancelSwitchHint）之后弹提示，避免被慢换台卡片清理顺手抹掉
-        showChannelCard("这个画质暂时看不了，已切回原来的画质", CardKind.TRANSIENT, 4000)
+        if (isCopyrightRestricted(reason)) {
+            showCopyrightRestricted(channel)
+            return
+        }
+        recover(channel, retryTitle)
+    }
+
+    /** 服务端因版权/停播拒绝下发直播信号：直接展示官方停播文案，隔 60 秒后台静默重查一次 */
+    private fun showCopyrightRestricted(channel: Channel) {
+        cancelDelayedRetry()
+        cancelSwitchHint()
+        clearStickyCard()
+        player.stop()
+        isPlaying = false
+        currentQualityName = ""
+        programOverlay.updateQuality("")
+        setCoverMessage(COPYRIGHT_TITLE, COPYRIGHT_SUBTITLE)
+        cover.visibility = View.VISIBLE
+        syncPreviewLayout(channel)
+        retryScheduled = true
+        handler.postDelayed(delayedRetryRunnable, RetryBackoff.MAX_DELAY_MS)
     }
 
     private fun revertQuality(channel: Channel, decision: QualityState.RevertDecision) {
@@ -835,24 +949,24 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    private fun recover(channel: Channel, hint: String) {
+    private fun recover(channel: Channel, retryTitle: String) {
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()
         val delayMs = retryBackoff.onFailure(SystemClock.elapsedRealtime())
         if (delayMs == 0L) {
             Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name}")
-            loadChannel(channel, hint)
+            loadChannel(channel, title = retryTitle, subtitle = "请稍候…")
             return
         }
         Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name} in $delayMs ms")
         player.stop()
         isPlaying = false
-        updateVideoBounds(shrunk = false)
-        channelDrawer.setVideoShrunkMode(false)
-        programOverlay.hide(immediate = true)
-        status.text = giveUpText()
+        currentQualityName = ""
+        programOverlay.updateQuality("")
+        setCoverMessage(GIVE_UP_TITLE, giveUpSubtitle())
         cover.visibility = View.VISIBLE
+        syncPreviewLayout(channel)
         retryScheduled = true
         handler.postDelayed(delayedRetryRunnable, delayMs)
     }
@@ -914,7 +1028,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         channelDrawer.close(immediate = true)
-        updateVideoBounds(shrunk = false)
+        updatePreviewBounds(shrunk = false)
         programOverlay.hide(immediate = true)
         reloadOnStart = true
         player.stop()
@@ -933,12 +1047,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         super.onDestroy()
     }
 
-    private fun loadingText(name: String): String =
-        if (name.isEmpty()) "正在打开…" else "正在打开 $name…"
+    private fun loadingTitle(name: String): String =
+        if (name.isEmpty()) "正在打开" else name
 
-    private fun giveUpText(): String {
-        val howToSwitch = if (isTelevision) "按上下键" else "轻点屏幕"
-        return "节目暂时看不了，稍后会自动重连\n也可以${howToSwitch}换个频道"
+    private fun giveUpSubtitle(): String {
+        val howToSwitch = if (isTelevision) "按上下键或确定键" else "轻点屏幕"
+        return "稍后会自动重连，也可以${howToSwitch}观看其他精彩节目"
     }
 
     private fun pausedText(): String =
@@ -961,9 +1075,29 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val SHRUNK_VIDEO_TOP_RESERVE_DP = 52
         private const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 94
         private const val SHRUNK_VIDEO_RADIUS_DP = 10
+
+        private const val BRAND_RED = 0xFFFF4D4F.toInt()
+        private const val GRAY_SUB = 0xFF8C8C8C.toInt()
+        private const val SHRUNK_COVER_COLOR = 0xFF121212.toInt()
+        private const val COVER_TITLE_FULL_SP = 22f
+        private const val COVER_SUB_FULL_SP = 15f
+        private const val COVER_TITLE_SHRUNK_SP = 17f
+        private const val COVER_SUB_SHRUNK_SP = 13f
+
+        private const val LOADING_SUBTITLE = "正在加载直播信号…"
+        private const val COPYRIGHT_TITLE = "应版权方要求，暂停提供直播信号"
+        private const val COPYRIGHT_SUBTITLE = "请点击观看其他精彩节目"
+        private const val GIVE_UP_TITLE = "直播信号暂时中断"
         private const val STALLED_TEXT = "网络较慢，正在缓冲…"
         private const val PAUSED_TEXT_TV = "画面暂停了，按任意键继续"
         private const val PAUSED_TEXT_TOUCH = "画面暂停了，点一下屏幕继续"
+
+        /** 判断取流错误是否属于服务端因版权/停播拒绝下发直播信号（网络本身正常） */
+        internal fun isCopyrightRestricted(reason: String): Boolean {
+            if (reason.isBlank()) return false
+            if (reason.contains("版权") || reason.contains("受限") || reason.contains("停播")) return true
+            return reason.startsWith("iretcode=") || reason.contains("liveinfo 无播放地址")
+        }
 
         /** 计算右侧缩小预览画面的居中位置和尺寸，保持视频原始比例不裁切、不与上下信息条重叠 */
         internal fun computeShrunkVideoRect(

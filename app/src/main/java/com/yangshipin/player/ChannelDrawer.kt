@@ -333,11 +333,6 @@ class ChannelDrawer(
         }
     }
 
-    /** 正在播放的视频缩小到右侧展示时，右侧点击区域保持透明不压暗画面；未播放时铺一层半透黑底 */
-    fun setVideoShrunkMode(shrunk: Boolean) {
-        root.setBackgroundColor(if (shrunk) Color.TRANSPARENT else FALLBACK_BACKDROP_COLOR)
-    }
-
     fun open(currentChannel: Channel?) {
         playingPid = currentChannel?.pid
         val groupIdx = currentChannel?.let { groups.indexOf(it.group) } ?: 0
@@ -982,8 +977,8 @@ class ChannelDrawer(
     private fun createEmptyQualityTip(): TextView {
         return TextView(context).apply {
             text = "暂时没有可选的画质"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            setTextColor(GRAY_SUB)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(GRAY_MUTED)
             gravity = Gravity.CENTER
             setPadding(context.dp(12), context.dp(24), context.dp(12), context.dp(24))
         }
@@ -1136,7 +1131,6 @@ class ChannelDrawer(
         private const val GRAY_SUB = 0xFFB5B5B5.toInt()
         private const val GRAY_MUTED = 0xFF707070.toInt()
         private const val THUMB_PLACEHOLDER_COLOR = 0xFF181818.toInt()
-        private const val FALLBACK_BACKDROP_COLOR = 0x99000000.toInt()
 
         private const val ROW_H_DP = 84
         private const val ROW_COMPACT_H_DP = 66

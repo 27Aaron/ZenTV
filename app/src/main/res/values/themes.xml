@@ -2,7 +2,7 @@
 <resources>
     <style name="Base.Theme.Player" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#000000</item>
-        <item name="android:colorAccent">#E53935</item>
+        <item name="android:colorAccent">#FF4D4F</item>
     </style>
 
     <!-- Android 11 及以前用这个 -->

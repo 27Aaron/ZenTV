@@ -97,4 +97,17 @@ class SnapshotAndLayoutTest {
             ),
         )
     }
+
+    @Test
+    fun copyrightRestrictedClassifierDistinguishesServerRefusalFromNetworkErrors() {
+        assertTrue(PlayerActivity.isCopyrightRestricted("iretcode=-1 liveinfo 无播放地址"))
+        assertTrue(PlayerActivity.isCopyrightRestricted("iretcode=1001 应版权方要求暂停直播"))
+        assertTrue(PlayerActivity.isCopyrightRestricted("因版权受限无法观看"))
+        assertTrue(PlayerActivity.isCopyrightRestricted("频道停播中"))
+
+        assertFalse(PlayerActivity.isCopyrightRestricted(""))
+        assertFalse(PlayerActivity.isCopyrightRestricted("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"))
+        assertFalse(PlayerActivity.isCopyrightRestricted("ERROR_CODE_IO_BAD_HTTP_STATUS"))
+        assertFalse(PlayerActivity.isCopyrightRestricted("SocketTimeoutException"))
+    }
 }
