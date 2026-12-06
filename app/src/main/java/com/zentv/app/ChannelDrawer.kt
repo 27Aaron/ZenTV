@@ -540,8 +540,8 @@ class ChannelDrawer(
 
     private fun rowHeightPx(): Int = context.dp(if (isCompactPanel()) ROW_COMPACT_H_DP else ROW_H_DP)
 
-    /** 屏幕尺寸变化（横竖屏过渡、折叠屏展开）时重算面板宽度和滚轮槽位尺寸 */
-    private fun updateLayoutForScreenWidth() {
+    /** 屏幕尺寸变化（横竖屏过渡、折叠屏展开、分屏）时重算面板宽度和滚轮槽位尺寸 */
+    fun updateLayoutForScreenWidth() {
         val screenWidth = context.resources.displayMetrics.widthPixels
         if (screenWidth == lastScreenWidth) return
         lastScreenWidth = screenWidth

@@ -226,6 +226,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun buildContentView(initialName: String): View {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         rootView = root
+        // configChanges 让页面不重建，尺寸变了只能自己重算：侧边栏宽度、右侧缩小预览、停靠浮层
+        root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val width = right - left
+            val height = bottom - top
+            val sizeChanged = width != oldRight - oldLeft || height != oldBottom - oldTop
+            if (sizeChanged && width > 0 && height > 0) onRootSizeChanged()
+        }
 
         shrunkCoverBackground = GradientDrawable().apply {
             setColor(SHRUNK_COVER_COLOR)
@@ -695,6 +702,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         } else {
             updatePreviewBounds(shrunk = false)
             if (!isPlaying) programOverlay.hide(immediate = true)
+        }
+    }
+
+    /** 根布局尺寸变化（分屏、投屏分辨率切换、折叠屏展开）：重排侧边栏、右侧预览和停靠浮层 */
+    private fun onRootSizeChanged() {
+        channelDrawer.updateLayoutForScreenWidth()
+        if (channelDrawer.isOpen) {
+            updatePreviewBounds(shrunk = true)
+            programOverlay.setDocked(true, channelDrawer.panelWidth, channels.getOrNull(channelIndex))
+        } else {
+            updatePreviewBounds(shrunk = false)
         }
     }
 
