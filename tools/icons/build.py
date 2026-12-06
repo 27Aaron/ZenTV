@@ -58,6 +58,9 @@ STORE_BANNER_PX = (1280, 720)
 # 底色：自适应图标的背景层、旧版图标和横幅的底板，纯黑
 BACKGROUND_RGB = (0, 0, 0)
 
+# 品牌红：母版是柔和彩虹色，跟界面严格的黑/红/白/灰不是一套；生成时统一压成这个红
+BRAND_RGB = (255, 77, 79)
+
 # res 下的位图存什么格式，--png 改成 png
 FORMAT = "webp"
 
@@ -73,7 +76,9 @@ MASTER_LOGO_PX = 660
 def load_master():
     rgba = np.asarray(Image.open(MASTER).convert("RGBA")).astype(np.float32) / 255
     alpha = rgba[..., 3]
-    return rgba[..., :3] * alpha[..., None], alpha
+    premul = rgba[..., :3] * alpha[..., None]
+    # 颜色统一成品牌红，形状和抗锯齿边全部由 alpha 保留
+    return alpha[..., None] * (np.asarray(BRAND_RGB, np.float32) / 255), alpha
 
 
 def extract(source):
