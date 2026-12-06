@@ -44,10 +44,19 @@ android {
         }
     }
 
+    testOptions {
+        unitTests {
+            // 被测代码顺手写的日志，在电脑上没有安卓系统来接，让它返回默认值，不抛「没有模拟」的异常
+            isReturnDefaultValues = true
+        }
+    }
 }
 
 // 只依赖 ExoPlayer，直接拉 DLNA 通道的普通 TS 流。
 dependencies {
     implementation("androidx.media3:media3-exoplayer:1.3.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
+
+    // 只给电脑上跑的单元测试用（JCE 编解码），不进安装包
+    testImplementation("junit:junit:4.13.2")
 }

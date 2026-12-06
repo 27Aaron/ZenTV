@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  lint 的例外。每一条都写清楚为什么：以后哪一条的理由不成立了，就把那一条删掉。
+  只列这个应用里改不了、或者有意为之的；其余的 lint 报什么都照常改代码。
+-->
+<lint>
+    <!-- 这个应用只出 ARM 版（cKey 引擎的 .so 只有 ARM 的），不用管 ChromeOS 的 x86 -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+
+    <!-- 只有中文一种语言，界面上的话都直接写在代码里 -->
+    <issue id="SetTextI18n" severity="ignore" />
+
+    <!-- 身份和 cKey 这几处是按对面的协议照着做的，换写法就不是同一个身份了 -->
+    <issue id="DiscouragedPrivateApi">
+        <ignore path="src/main/java/com/yangshipin/player/ckey/BssIdentity.kt" />
+    </issue>
+    <issue id="QueryPermissionsNeeded">
+        <ignore path="src/main/java/com/yangshipin/player/ckey/IdentityPm.kt" />
+    </issue>
+    <!-- 那里标的故意是 @TargetApi：它们是覆写系统方法的桩，调用方就是系统自己，只有新系统才调得到，
+         不存在「调用方要先查系统版本」这回事 -->
+    <issue id="UseRequiresApi">
+        <ignore path="src/main/java/com/yangshipin/player/ckey/IdentityPm.kt" />
+    </issue>
+    <issue id="HardwareIds">
+        <ignore path="src/main/java/com/tencent/qqlive/tvkplayer/vinfo/ckey/CKeyGuard.kt" />
+    </issue>
+    <issue id="StaticFieldLeak">
+        <!-- 这个静态字段的名字和类型是 JNI 那边写死的；放进去的是包着 Application 的身份上下文，不是页面 -->
+        <ignore path="src/main/java/com/tencent/qqlive/tvkplayer/vinfo/ckey/CKeyFacade.kt" />
+    </issue>
+
+    <!-- 这几个清单属性本来就是给新系统看的，老系统不认、直接忽略，正是想要的效果 -->
+    <issue id="UnusedAttribute">
+        <ignore path="src/main/AndroidManifest.xml" regexp="enableOnBackInvokedCallback|networkSecurityConfig|dataExtractionRules" />
+    </issue>
+
+    <!-- 清单里 allowBackup="false" 已经把 Android 11 及以下的备份关干净了，不需要再配一份 fullBackupContent -->
+    <issue id="DataExtractionRules">
+        <ignore path="src/main/AndroidManifest.xml" regexp="fullBackupContent" />
+    </issue>
+
+    <!-- 手机和电视一样固定横屏，是定下来的做法，理由写在清单里。
+         Android 16 起大屏（平板、折叠屏展开）会无视这条限制，跟着设备转，那边本来就该自适应 -->
+    <issue id="DiscouragedApi">
+        <ignore path="src/main/AndroidManifest.xml" regexp="Fixed screen orientations" />
+    </issue>
+
+    <!-- 选台条目在抬手之前先自己把焦点拿了，为的是这一下照常算点击。点击仍由 TextView 自己发，
+         不用在这里再写一遍 performClick -->
+    <issue id="ClickableViewAccessibility">
+        <ignore path="src/main/java/com/yangshipin/player/ChannelDrawer.kt" />
+    </issue>
+</lint>

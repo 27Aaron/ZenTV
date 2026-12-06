@@ -12,8 +12,10 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <!-- 什么都不备份、不搬走：allowBackup 管老系统，dataExtractionRules 管 Android 12 起的换机搬运 -->
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@mipmap/tv_banner"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
