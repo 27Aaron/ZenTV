@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 自适应图标的背景层：纯黑，跟旧版图标的底板、电视横幅的底色是同一个 -->
+    <color name="ic_launcher_background">#000000</color>
+</resources>

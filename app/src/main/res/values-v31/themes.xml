@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Android 12 起，应用画出第一帧之前系统先垫一张启动图：应用图标摆在正中。
+      底色不指定的话是白的：手机上一打开先白一下，再变黑，再出画面，很晃眼。
+      指定成黑的，跟页面的底色连成一片；图标黑色的底板也融在里面，启动图上只剩 TV 两个字。
+    -->
+    <style name="Theme.Player" parent="Base.Theme.Player">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+    </style>
+</resources>

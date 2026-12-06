@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  应用图标，Android 8.0 起：黑色背景 + TV 字标前景，圆形还是方圆由桌面自己裁。
+  前景层 108dp 见方，系统只露出中间 72dp，字标在正中的安全区里（直径 66dp 的圆）。
+  位图都是 tools/icons/build.py 从 design/tv-logo.png 生成的（WebP），不要手改；
+  Android 7.1 及以前不用这个文件，用的是各密度目录下的 ic_launcher。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <!-- Android 13 起的「主题图标」用这一层：系统只取形状、自己上色。电视不支持主题图标，会忽略它 -->
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>
