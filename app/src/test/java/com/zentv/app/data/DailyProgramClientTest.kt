@@ -26,6 +26,15 @@ class DailyProgramClientTest {
     }
 
     @Test
+    fun dateYmdAlwaysReturnsTheLocalBeijingDay() {
+        // 深夜仍是当天，rollover 只发生在 targetDateYmd 的 18 点分支
+        assertEquals("20261206", DailyProgramClient.dateYmd(beijingEpoch(2026, 12, 6, 23, 16)))
+        assertEquals("20261207", DailyProgramClient.dateYmd(beijingEpoch(2026, 12, 7, 0, 2)))
+        assertEquals("20261231", DailyProgramClient.dateYmd(beijingEpoch(2026, 12, 31, 23, 30)))
+        assertEquals("20280228", DailyProgramClient.dateYmd(beijingEpoch(2028, 2, 28, 22, 0)))
+    }
+
+    @Test
     fun parseProtobufDecodesSortsAndValidatesBounds() {
         val item2 = encodeItem("第二档", startAt = 1796576760L, endAt = 1796582160L, duration = 0L)
         val item1 = encodeItem("第一档", startAt = 1796573100L, endAt = 1796576760L, duration = 3660L)

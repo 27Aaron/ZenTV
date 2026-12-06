@@ -29,23 +29,34 @@ internal object DailyProgramClient {
     }
 
     /**
+     * 北京时间当天日期 `YYYYMMDD`。用来判断单日节目单缓存是不是已经跨日过期。
+     */
+    internal fun dateYmd(nowSec: Long): String = formatYmd(beijingCalendar(nowSec))
+
+    /**
      * 计算应兜底查询的北京时间日期 `YYYYMMDD`：
      * 18:00–23:59 缺下一档说明今日已到尾声，查次日；00:00–17:59 缺节目说明当日尚未同步，查当日。
      */
     internal fun targetDateYmd(nowSec: Long): String {
-        val cal = Calendar.getInstance(TimeZone.getTimeZone(BEIJING_TZ), Locale.US)
-        cal.timeInMillis = nowSec * 1000L
+        val cal = beijingCalendar(nowSec)
         if (cal.get(Calendar.HOUR_OF_DAY) >= 18) {
             cal.add(Calendar.DAY_OF_MONTH, 1)
         }
-        return String.format(
-            Locale.US,
-            "%04d%02d%02d",
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH) + 1,
-            cal.get(Calendar.DAY_OF_MONTH),
-        )
+        return formatYmd(cal)
     }
+
+    private fun beijingCalendar(nowSec: Long): Calendar =
+        Calendar.getInstance(TimeZone.getTimeZone(BEIJING_TZ), Locale.US).apply {
+            timeInMillis = nowSec * 1000L
+        }
+
+    private fun formatYmd(cal: Calendar): String = String.format(
+        Locale.US,
+        "%04d%02d%02d",
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.DAY_OF_MONTH),
+    )
 
     /**
      * 解码单日节目单 Protobuf（全边界校验，恶意或截断报文安全抛 [IllegalStateException]）：

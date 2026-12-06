@@ -104,6 +104,12 @@ class DataAndEpgPropertyTest {
         assertEquals(1800L, ProgramGuide.clampTtl(1800))
         assertEquals(ProgramGuide.DEFAULT_TTL_SEC, ProgramGuide.clampTtl(1801))
 
+        // 单日节目单缓存只允许今天和兜底目标日留下
+        assertTrue(ProgramGuide.isDailyDateAllowed("20261206", "20261206", "20261207"))
+        assertTrue(ProgramGuide.isDailyDateAllowed("20261207", "20261206", "20261207"))
+        assertFalse(ProgramGuide.isDailyDateAllowed("20261205", "20261206", "20261207"))
+        assertFalse(ProgramGuide.isDailyDateAllowed("", "20261206", "20261207"))
+
         // 随机节目表属性测试
         val rng = Random(0xE960001L)
         repeat(300) {

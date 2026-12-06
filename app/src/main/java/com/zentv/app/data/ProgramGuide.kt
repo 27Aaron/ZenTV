@@ -99,11 +99,40 @@ object ProgramGuide {
             ?: dailyPrograms[pid]?.let { pickNext(it.programs, nowSec) }
 
     /**
+     * 清掉已经跨日的单日节目单缓存和失败记录：
+     * 只保留今天和兜底目标日（18 点后是明天，否则是今天）的条目。
+     * 长期不关机的盒子不会因为每天跨日而越积越多。
+     */
+    internal fun pruneDailyCache(nowSec: Long = nowSec()) {
+        val today = DailyProgramClient.dateYmd(nowSec)
+        val target = DailyProgramClient.targetDateYmd(nowSec)
+        for (pid in dailyPrograms.keys.toList()) {
+            val cache = dailyPrograms[pid] ?: continue
+            if (!isDailyDateAllowed(cache.dateYmd, today, target)) {
+                dailyPrograms.remove(pid, cache)
+            }
+        }
+        synchronized(dailyInFlight) {
+            val stale = dailyFailedAt.keys.filterNot {
+                isDailyDateAllowed(it.substringAfter(':'), today, target)
+            }
+            stale.forEach { dailyFailedAt.remove(it) }
+        }
+    }
+
+    internal fun isDailyDateAllowed(
+        dateYmd: String,
+        todayYmd: String,
+        targetYmd: String,
+    ): Boolean = dateYmd == todayYmd || dateYmd == targetYmd
+
+    /**
      * 当前频道临近跨日没有「下一档」时，按需在后台拉取该频道的次日（或当日）全天节目单；
      * 白天主列表已有下一档时完全不发请求，命中同日期缓存也不重复拉取。
      */
     fun ensureNextProgram(pid: String, nowSec: Long = nowSec()) {
         if (pid.isEmpty()) return
+        pruneDailyCache(nowSec)
         // 主节目单还在首次拉取途中时不抢跑，避免白天多发单日请求
         if (programs.isEmpty() && failedAtMs < 0L) return
         if (next(pid, nowSec) != null) return
@@ -193,12 +222,14 @@ object ProgramGuide {
             refreshExecutor.execute {
                 try {
                     val guide = ProgramClient(guid(appCtx)).fetch(pidsSnapshot)
+                    val nowSec = nowSec()
                     synchronized(this) {
                         programs = guide.programs
                         ttlSec = clampTtl(guide.intervalSec)
                         fetchedAtMs = SystemClock.elapsedRealtime()
                         failedAtMs = -1L
                     }
+                    pruneDailyCache(nowSec)
                     handler.post { onUpdated?.invoke() }
                 } catch (t: Throwable) {
                     synchronized(this) {
