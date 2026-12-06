@@ -226,7 +226,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(11), dp(24), dp(11))
             background = GradientDrawable().apply {
-                setColor(0xC80A0D12.toInt())
+                setColor(0xCC000000.toInt())
                 cornerRadius = dp(20).toFloat()
             }
             visibility = View.GONE

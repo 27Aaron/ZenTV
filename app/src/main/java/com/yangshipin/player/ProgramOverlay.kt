@@ -631,42 +631,42 @@ class ProgramOverlay(private val context: Context) {
         private const val SHADOW_DY = 1.5f
         private const val SHADOW_COLOR = 0xD9000000.toInt()
 
-        // 8 段缓动羽化曲线（底色为冷深灰 #0A0D12，融进画面时不发闷）
+        // 8 段缓动羽化曲线（纯黑 #000000，严格对齐黑/红/白/灰四色体系）
         private val SCRIM_STOPS = floatArrayOf(0f, 0.14f, 0.28f, 0.44f, 0.60f, 0.76f, 0.90f, 1f)
         private val TOP_SCRIM_COLORS = intArrayOf(
-            0xC70A0D12.toInt(),
-            0xA80A0D12.toInt(),
-            0x7D0A0D12,
-            0x520A0D12,
-            0x2E0A0D12,
-            0x140A0D12,
-            0x050A0D12,
-            0x000A0D12,
+            0xC7000000.toInt(),
+            0xA8000000.toInt(),
+            0x7D000000,
+            0x52000000,
+            0x2E000000,
+            0x14000000,
+            0x05000000,
+            0x00000000,
         )
         private val BOTTOM_SCRIM_COLORS = intArrayOf(
-            0xDB0A0D12.toInt(),
-            0xBF0A0D12.toInt(),
-            0x940A0D12.toInt(),
-            0x660A0D12,
-            0x3B0A0D12,
-            0x1A0A0D12,
-            0x070A0D12,
-            0x000A0D12,
+            0xDB000000.toInt(),
+            0xBF000000.toInt(),
+            0x94000000.toInt(),
+            0x66000000,
+            0x3B000000,
+            0x1A000000,
+            0x07000000,
+            0x00000000,
         )
 
-        private const val CLOCK_COLOR = 0xF5FFFFFF.toInt()
-        private const val BADGE_TEXT_COLOR = 0xF0FFFFFF.toInt()
-        private const val QUALITY_BADGE_FILL = 0x30FFFFFF
-        private const val STATUS_BADGE_TEXT = 0xFFFFD54F.toInt()
-        private const val STATUS_BADGE_FILL = 0x33FFD54F
+        private const val CLOCK_COLOR = Color.WHITE
+        private const val BADGE_TEXT_COLOR = Color.WHITE
+        private const val QUALITY_BADGE_FILL = 0x33FFFFFF
+        private const val STATUS_BADGE_TEXT = 0xFFFF4D4F.toInt()
+        private const val STATUS_BADGE_FILL = 0x26FF4D4F
 
-        private const val TIME_TEXT_COLOR = 0xEEFFFFFF.toInt()
-        private const val NEXT_TAG_COLOR = 0x9EFFFFFF.toInt()
-        private const val NEXT_TITLE_COLOR = 0xDCFFFFFF.toInt()
+        private const val TIME_TEXT_COLOR = 0xFFCCCCCC.toInt()
+        private const val NEXT_TAG_COLOR = 0xFF8C8C8C.toInt()
+        private const val NEXT_TITLE_COLOR = 0xFFC8C8C8.toInt()
 
-        private const val TRACK_COLOR = 0x42FFFFFF
-        private const val FILL_START_COLOR = 0xFFD32F2F.toInt()
-        private const val FILL_END_COLOR = 0xFFFF5252.toInt()
+        private const val TRACK_COLOR = 0x3DFFFFFF
+        private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
+        private const val FILL_END_COLOR = 0xFFFF4D4F.toInt()
 
         /** 当前节目的播出进度（0f..1f）。时长无效返回 0f，节目延时宽限期内稳定停在 1f。 */
         internal fun computeProgress(startAt: Long, durationSec: Long, nowSec: Long): Float {
