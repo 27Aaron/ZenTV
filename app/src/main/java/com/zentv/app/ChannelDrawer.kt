@@ -592,10 +592,10 @@ class ChannelDrawer(
                     row.thumbContainer.layoutParams = lp
                 }
             }
-            row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 15f else 16.5f)
+            row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 17.5f)
             row.nameView.maxWidth = titleTextWidth
-            row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 12.5f)
-            row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 10.5f else 11.5f)
+            row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12.5f else 13f)
+            row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
         }
     }
 
@@ -1240,8 +1240,8 @@ class ChannelDrawer(
         private const val BRAND_RED = 0xFFFF4D4F.toInt()
         private const val BRAND_RED_SUB = 0xCCFF4D4F.toInt()
         private const val BRAND_RED_MUTED = 0x88FF4D4F.toInt()
-        private const val GRAY_SUB = 0xFFB5B5B5.toInt()
-        private const val GRAY_MUTED = 0xFF707070.toInt()
+        private const val GRAY_SUB = 0xFFC9C9C9.toInt()
+        private const val GRAY_MUTED = 0xFF9A9A9A.toInt()
         private const val THUMB_PLACEHOLDER_COLOR = 0xFF181818.toInt()
 
         private const val ROW_H_DP = 84
@@ -1261,7 +1261,7 @@ class ChannelDrawer(
         private const val BARS_CYCLE_MS = 900L
         private val BAR_PHASE_OFFSETS = doubleArrayOf(0.0, 2.1, 4.2)
 
-        private const val TAB_TEXT_SP = 16f
+        private const val TAB_TEXT_SP = 17f
         private const val TAB_INDICATOR_W_DP = 14
         private const val TAB_INDICATOR_H_DP = 2
 

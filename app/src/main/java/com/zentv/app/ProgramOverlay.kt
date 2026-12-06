@@ -673,8 +673,8 @@ class ProgramOverlay(private val context: Context) {
         private const val BADGE_TEXT_SP = 11.5f
         private const val PROGRAM_TEXT_SP = 20f
         private const val PROGRAM_COMPACT_TEXT_SP = 18f
-        private const val TIME_TEXT_SP = 14f
-        private const val NEXT_TEXT_SP = 14f
+        private const val TIME_TEXT_SP = 15f
+        private const val NEXT_TEXT_SP = 15f
 
         private const val SHADOW_RADIUS = 8f
         private const val SHADOW_DY = 1.5f

@@ -1159,7 +1159,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val SHRUNK_VIDEO_RADIUS_DP = 10
 
         private const val BRAND_RED = 0xFFFF4D4F.toInt()
-        private const val GRAY_SUB = 0xFF8C8C8C.toInt()
+        private const val GRAY_SUB = 0xFFB5B5B5.toInt()
         private const val SHRUNK_COVER_COLOR = 0xFF121212.toInt()
         private const val COVER_TITLE_FULL_SP = 22f
         private const val COVER_SUB_FULL_SP = 15f
