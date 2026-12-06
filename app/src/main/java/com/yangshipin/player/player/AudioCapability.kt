@@ -17,10 +17,7 @@ object AudioCapability {
     /** 纯音频的档位，没有画面 */
     private const val FN_AUDIO = "audio"
 
-    fun supportsAv3a(): Boolean = false
-
     /** 这一档在这台设备上放得出来吗：侧边栏只列放得出来的，播放前也拿它把关 */
     fun isPlayable(definition: YspClient.Definition): Boolean =
-        definition.fn != FN_AUDIO &&
-            (definition.acode != AC_AV3A || supportsAv3a())
+        definition.fn != FN_AUDIO && definition.acode != AC_AV3A
 }

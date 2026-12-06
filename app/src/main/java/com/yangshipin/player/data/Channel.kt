@@ -152,9 +152,7 @@ object Channels {
     internal fun parseChannel(item: JSONObject): Channel? {
         val name = item.optNonNullString("name").trim()
         val pid = item.optNonNullString("pid").trim()
-        // 旧数据里的字段名，是同一个值
         val cnlid = item.optNonNullString("cnlid").trim()
-            .ifBlank { item.optNonNullString("streamId").trim() }
         val group = item.optNonNullString("group").trim().ifBlank { DEFAULT_GROUP }
         if (name.isEmpty() || !isDigits(pid) || !isDigits(cnlid)) return null
         return Channel(name, pid, cnlid, group)
