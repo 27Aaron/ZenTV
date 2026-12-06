@@ -21,9 +21,9 @@ import java.util.zip.GZIPOutputStream
  *
  * 偏移和 .so 版本绑定，换版本要同步改。
  *
- * 这个类的公开方法可能在主线程（[init]）和取流线程（[generate]）上同时被调，取流还可能并发，
- * 所以对 `libckeygenerator.so` 的调用用对象锁串起来；[registerEst] 与 [revoi] 调的是 `libckguard.so`，
- * 共用独立锁避免互相干扰或挡住 cKey 生成。
+ * 启动时主线程只调 [prepare] 记下身份上下文（零磁盘/JNI 阻塞），真正的 `.so` 加载与引擎初始化
+ * 在后台取流线程的 [ensureReady] 中完成；初始化完成后再拉起后台设备指纹注册，保证 `sGuardInit`
+ * 严格早于 `registerEstId`。
  */
 object CKey {
 
@@ -43,8 +43,8 @@ object CKey {
     private const val VSKEY =
         "009DF0A7B3CAEF867BF84AC4FAF092CCA3D302A8467C451604C53A0691DA6CA9DFE6C44FB39195BDBC5484AB5CDA4AC0DB336340F3294F8A1FA1F1A688D99328C6D4FA7BAE387B575E76439B81B8AF364AD54F14"
 
-    /** DLNA 通道的 flags，与普通网页通道不同 */
-    val DLNA_FLAGS = intArrayOf(1, 0, 0)
+    /** DLNA 通道的 flags，与普通网页通道不同（私有不可变，防止外部误改） */
+    private val DLNA_FLAGS = intArrayOf(1, 0, 0)
 
     /** 引擎偶尔给出一个短串（内部状态没就绪），隔一会儿重试，最多这么多次 */
     private const val GENERATE_ATTEMPTS = 12
@@ -54,10 +54,6 @@ object CKey {
     /** 引擎写进 files/est 的文件名 */
     private const val EST_FILE = "est"
 
-    /**
-     * 传给引擎的 Context，报的是登记的身份。除了 [init] 之外都只读它，
-     * 不另外收着 Context，免得把页面攥住不放。
-     */
     @Volatile
     private var appContext: Context? = null
 
@@ -84,7 +80,7 @@ object CKey {
     @Volatile
     private var cachedEstId: String? = null
 
-    /** 同一个进程里只让一个线程去注册，防止 Activity 重建反复起线程 */
+    /** 同一个进程里只让一个线程去注册，防止重复起线程 */
     private val estStarted = AtomicBoolean(false)
     private val estLock = Any()
 
@@ -97,23 +93,18 @@ object CKey {
     fun unavailableReason(): String? = loadError
 
     /**
-     * 初始化 cKey 引擎，必须在第一次 [generate] 之前调。
-     * 传进来的 Context 不会被攥住：引擎只用得到 Application 那一层的信息。
-     *
-     * 碰上一时的问题（内存不够之类）没初始化成的话，[generate] 会自己再试一次；
-     * 彻底起不来了看 [unavailableReason]。
+     * 轻量登记身份上下文（主线程可安全调用，不做任何磁盘 I/O 或 `.so` 加载，避免冷启动卡顿/ANR）。
      */
     @Synchronized
-    fun init(context: Context) {
-        if (inited || loadError != null) return
-        // 引擎从 Context 读身份，包名要对上，否则服务端给的 CDN 链是死链
-        appContext = IdentityContext(context.applicationContext ?: context)
-        initEngine()
+    fun prepare(context: Context) {
+        if (appContext == null) {
+            appContext = IdentityContext(context.applicationContext ?: context)
+        }
     }
 
-    /** 引擎就位了没有：加载 .so、填参数、初始化。没成的话下次再调还会再试 */
+    /** 确保引擎已初始化就位（含 guid 读取、.so 加载、BssIdentity 修正）；应在后台线程调用。 */
     @Synchronized
-    private fun initEngine(): Boolean {
+    fun ensureReady(): Boolean {
         if (inited) return true
         if (loadError != null) return false
         val identity = appContext ?: return false
@@ -139,18 +130,16 @@ object CKey {
             CKeyFacade.mBeaconID = staGuid
             CKeyFacade.mContext = identity
 
-            // 引擎那条 guard 路要校验 APK 签名，用不上；初始化它只是让各个出口都就位
             CKeyGuard.init(identity, versionName())
-
             CKeyFacade().CkeyMoudleInit(staGuid, deviceGuid, VSKEY, identity)
-            // 初始化会把身份字段写成它自己读到的值，这里扳回来一次；之后每次生成前还会再对一遍
             if (!BssIdentity.apply()) Log.w(TAG, "identity fields not in place after init")
             val version = runCatching { CKeyFacade.getCKeyVersion() }.getOrNull() ?: ""
             inited = true
             Log.i(TAG, "CkeyMoudleInit ok, version=$version")
+            // sGuardInit 已完成，再拉起后台设备指纹注册，保证严格时序且不阻塞首帧
+            registerEstAsync(identity)
             return true
         } catch (t: Throwable) {
-            // 引擎没初始化成功，之后不能再往里调：记下来，界面上直接说明原因，不白白重试
             loadError = t.toString()
             Log.e(TAG, "CkeyMoudleInit failed", t)
             return false
@@ -171,16 +160,11 @@ object CKey {
             Log.e(TAG, "load libckeygenerator failed", t)
             false
         } catch (t: Throwable) {
-            // 多半是内存不够之类的一时半会儿的问题，下次再试
             Log.e(TAG, "load libckeygenerator failed, will retry", t)
             false
         }
     }
 
-    /**
-     * libckeygenerator.so 依赖 libstdc++.so，新一点的系统不再自带，缺了它加载不起来。
-     * 先加载包里的 libstdcxxstub.so（soname 为 libstdc++.so），让链接器解析到桩上。
-     */
     private fun ensureLibStdCxx() {
         try {
             System.loadLibrary("stdcxxstub")
@@ -190,21 +174,19 @@ object CKey {
     }
 
     /**
-     * 生成 cKey。
-     *
-     * @param fntick 服务器时间（秒），取流参数 fntick 用的是同一个值
-     * @param vid 频道的 cnlid
+     * 生成 cKey。重试等待期间检查 [isStale]，已被新换台顶掉时立刻退出，不占锁空等。
      */
     @Synchronized
-    fun generate(fntick: Long, vid: String, flags: IntArray = DLNA_FLAGS): String {
-        if (!initEngine()) return ""
+    fun generate(fntick: Long, vid: String, isStale: () -> Boolean = { false }): String {
+        if (!ensureReady()) return ""
         repeat(GENERATE_ATTEMPTS) { attempt ->
-            val ckey = call(fntick, vid, flags)
+            if (isStale()) return ""
+            val ckey = call(fntick, vid)
             if (ckey.length >= MIN_CKEY_LENGTH) {
                 Log.i(TAG, "GenCKey length=" + ckey.length)
                 return ckey
             }
-            if (attempt == GENERATE_ATTEMPTS - 1) return ""
+            if (attempt == GENERATE_ATTEMPTS - 1 || isStale()) return ""
             try {
                 Thread.sleep(GENERATE_RETRY_MS)
             } catch (_: InterruptedException) {
@@ -215,7 +197,7 @@ object CKey {
         return ""
     }
 
-    private fun call(fntick: Long, vid: String, flags: IntArray): String {
+    private fun call(fntick: Long, vid: String): String {
         if (!BssIdentity.apply()) Log.w(TAG, "identity fields not in place, the cKey may be rejected")
         return try {
             CKeyFacade.getCKey(
@@ -225,8 +207,8 @@ object CKey {
                 APP_VER,
                 PLATFORM.toString(),
                 SDTFROM,
-                flags.copyOf(),
-                flags.size,
+                DLNA_FLAGS.copyOf(),
+                DLNA_FLAGS.size,
                 guard(fntick),
             )
         } catch (t: Throwable) {
@@ -235,22 +217,12 @@ object CKey {
         }
     }
 
-    /**
-     * guard 用纯 Kotlin 重算，key 是服务方登记的包名，服务端才认。
-     * 时间戳跟 cKey 用同一个服务器时间：老盒子开机后系统时间常常是错的，拿本地时间算出来的 guard 会被当成过期的。
-     */
     private fun guard(ts: Long): String {
         if (appContext == null) return ""
         return CKeyGuard.genGuard(ts, IdentityContext.SERVICE_PKG)
     }
 
-    /**
-     * 注册设备指纹，拿到 estid。失败不影响播放，取流参数里有兜底值。
-     *
-     * 引擎是在调用线程上直接连服务器的（连接本身没有超时），所以放到后台线程上跑，见 [registerEstAsync]。
-     */
-    fun registerEst(context: Context) {
-        val ctx = appContext ?: context.applicationContext ?: context
+    private fun registerEst(ctx: Context) {
         try {
             synchronized(estLock) {
                 val file = File(ctx.filesDir, EST_FILE)
@@ -258,7 +230,6 @@ object CKey {
                 val info = deviceInfo(ctx).toByteArray(Charsets.UTF_8)
                 val bos = ByteArrayOutputStream()
                 GZIPOutputStream(bos).use { it.write(info) }
-                // 引擎先清空文件再写：写到临时文件再原子改名，读的一方不会读到半截
                 val tmp = File(ctx.filesDir, "$EST_FILE.tmp")
                 val code = CKeyGuard.registerEst(versionName(), bos.toByteArray(), tmp.absolutePath)
                 val done = tmp.length() > 0 && tmp.renameTo(file)
@@ -270,17 +241,14 @@ object CKey {
         }
     }
 
-    /** 在后台线程上注册设备指纹，整个进程生命周期只跑一次 */
-    fun registerEstAsync(context: Context) {
+    private fun registerEstAsync(ctx: Context) {
         if (!estStarted.compareAndSet(false, true)) return
-        val appCtx = context.applicationContext ?: context
         try {
             Thread({
                 try {
-                    registerEst(appCtx)
+                    registerEst(ctx)
                 } finally {
-                    val done = File(appCtx.filesDir, EST_FILE).exists()
-                    if (!done) estStarted.set(false)
+                    if (!File(ctx.filesDir, EST_FILE).exists()) estStarted.set(false)
                 }
             }, "ysp-est").apply {
                 isDaemon = true
@@ -315,7 +283,6 @@ object CKey {
         }
     }
 
-    /** 本应用的版本名。两次初始化各要一次，查过就记下来 */
     private fun versionName(): String {
         cachedVersionName?.let { return it }
         val context = appContext ?: return ""

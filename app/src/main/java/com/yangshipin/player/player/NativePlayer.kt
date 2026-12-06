@@ -24,7 +24,9 @@ import com.yangshipin.player.data.Channel
 import com.yangshipin.player.data.Http
 import com.yangshipin.player.data.YspClient
 import java.util.concurrent.CancellationException
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * 播放器：ExoPlayer 直接拉 DLNA 通道的 m3u8（普通 TS，直接解）。
@@ -72,8 +74,6 @@ class NativePlayer(
     var defn: String = DEFAULT_DEFN
         private set
 
-    private val client = YspClient()
-
     private val codecSelector = VendorCodecSelector()
 
     private val textureView = TextureView(context)
@@ -84,10 +84,16 @@ class NativePlayer(
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** 复用少量后台线程做取流，避免快速连按换台时无限创建 OS 线程 */
-    private val resolveExecutor = Executors.newCachedThreadPool { r ->
+    /** 最多 2 条后台取流线程且空闲 30 秒回收，避免连按换台无限起线程和并发连接 */
+    private val resolveExecutor = ThreadPoolExecutor(
+        2,
+        2,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(),
+    ) { r ->
         Thread(r, "ysp-resolve").apply { isDaemon = true }
-    }
+    }.apply { allowCoreThreadTimeOut(true) }
 
     private val generation = StreamGeneration()
 
@@ -322,7 +328,7 @@ class NativePlayer(
         resolveExecutor.execute {
             if (released || !generation.isResolveCurrent(gen)) return@execute
             try {
-                val info = client.resolve(channel, targetDefn) {
+                val info = YspClient.resolve(channel, targetDefn) {
                     released || !generation.isResolveCurrent(gen)
                 }
                 mainHandler.post {

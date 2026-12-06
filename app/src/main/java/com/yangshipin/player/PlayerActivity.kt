@@ -112,8 +112,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         registerBackCallback()
 
-        CKey.init(applicationContext)
-        CKey.registerEstAsync(applicationContext)
+        // 主线程只登记身份上下文，.so 加载与初始化推迟到后台取流线程，避免冷启动卡顿/ANR
+        CKey.prepare(applicationContext)
 
         channels = Channels.all(this)
         channelPids = channels.map { it.pid }
@@ -433,12 +433,21 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cover.visibility = View.VISIBLE
         val reason = CKey.unavailableReason()
         if (reason != null) {
-            Log.e(TAG, "can't play, cKey engine unavailable: $reason")
-            player.stop()
-            status.text = "节目看不了：这台设备上的播放组件没加载起来\n关掉应用重新打开试试"
+            showEngineUnavailable(reason)
             return
         }
         player.load(channel)
+    }
+
+    private fun showEngineUnavailable(reason: String) {
+        Log.e(TAG, "can't play, cKey engine unavailable: $reason")
+        cancelDelayedRetry()
+        cancelSwitchHint()
+        clearStickyCard()
+        isPlaying = false
+        player.stop()
+        status.text = "节目看不了：这台设备上的播放组件没加载起来\n关掉应用重新打开试试"
+        cover.visibility = View.VISIBLE
     }
 
     /** 右下角的频道卡片。[durationMs] 不大于 0 就一直留着，直到下次调用或者出画面 */
@@ -560,6 +569,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun failCurrent(channel: Channel, hint: String) {
+        // 后台初始化 cKey 引擎彻底失败时，不进入重试退避，直接提示原因
+        CKey.unavailableReason()?.let {
+            qualityState.clearPendingSwitch()
+            showEngineUnavailable(it)
+            return
+        }
         val decision = qualityState.onFailure(isPlaying)
         if (decision == null) {
             recover(channel, hint)
