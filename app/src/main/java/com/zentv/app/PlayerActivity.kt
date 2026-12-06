@@ -55,7 +55,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var channels: List<Channel>
     private lateinit var channelPids: List<String>
     private lateinit var player: NativePlayer
-    private lateinit var channelDrawer: ChannelDrawer
+    /** 侧边栏首次要打开时才建，启动时不占这份视图和缩略图开销 */
+    private var channelDrawer: ChannelDrawer? = null
+    private lateinit var drawerHost: FrameLayout
+    private val drawerOpen: Boolean get() = channelDrawer?.isOpen == true
     private lateinit var programOverlay: ProgramOverlay
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
@@ -108,7 +111,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 节目单到了刷新侧边栏和播放页浮层。存成变量，销毁时只清掉自己挂的那个 */
     private val guideListener: () -> Unit = {
-        channelDrawer.refreshPrograms()
+        channelDrawer?.refreshPrograms()
         programOverlay.refresh()
     }
 
@@ -130,6 +133,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var slowSwitchShown = false
     private var showedInitialOverlay = false
     private var lastDefinitions: List<YspClient.Definition> = emptyList()
+    private var lastActualFn: String = ""
     private var currentQualityName: String = ""
     private var cardKind: CardKind = CardKind.NONE
 
@@ -172,16 +176,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setDefn(initialDefn)
 
         programOverlay = ProgramOverlay(this)
-        channelDrawer = ChannelDrawer(
-            this,
-            channels,
-            channelPids,
-            onChannelSelected = { selected -> selectChannelFromDrawer(selected) },
-            onChannelPreview = { preview -> previewChannelInDrawer(preview) },
-            onQualitySelected = { def -> selectQualityFromDrawer(def) },
-            onQualityPreview = { def -> previewQualityInDrawer(def) },
-            onVisibilityChanged = { open -> onDrawerVisibilityChanged(open) },
-        )
         ProgramGuide.onUpdated = guideListener
         setContentView(buildContentView(initialName))
         hideSystemBars()
@@ -189,6 +183,25 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channels.getOrNull(channelIndex)?.let {
             loadChannel(it, title = loadingTitle(initialName), subtitle = LOADING_SUBTITLE)
         }
+    }
+
+    /** 侧边栏第一次要打开时才创建，把 7 行滚轮视图和缩略图绑定推迟到用户真的按了确定键 */
+    private fun ensureChannelDrawer(): ChannelDrawer {
+        channelDrawer?.let { return it }
+        val created = ChannelDrawer(
+            this,
+            channels,
+            channelPids,
+            onChannelSelected = { selectChannelFromDrawer(it) },
+            onChannelPreview = { previewChannelInDrawer(it) },
+            onQualitySelected = { selectQualityFromDrawer(it) },
+            onQualityPreview = { previewQualityInDrawer(it) },
+            onVisibilityChanged = { onDrawerVisibilityChanged(it) },
+        )
+        created.setDefinitions(lastDefinitions, lastActualFn)
+        drawerHost.addView(created.view, fullScreenParams())
+        channelDrawer = created
+        return created
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -206,7 +219,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (pid.isEmpty()) return
         val target = Channels.indexOfPid(channels, pid)
         if (target < 0) return
-        if (channelDrawer.isOpen) channelDrawer.close()
+        if (channelDrawer?.isOpen == true) channelDrawer?.close()
         // 页面还在后台（即将走 onStart）时只切索引，交由 onStart 统一起播，避免双发取流
         if (reloadOnStart) {
             channelIndex = target
@@ -314,7 +327,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         root.addView(player.view, fullScreenParams())
         root.addView(cover, fullScreenParams())
         root.addView(createTouchOverlay(), fullScreenParams())
-        root.addView(channelDrawer.view, fullScreenParams())
+        drawerHost = FrameLayout(this)
+        root.addView(drawerHost, fullScreenParams())
         root.addView(programOverlay.view, fullScreenParams())
         root.addView(
             channelCard,
@@ -383,7 +397,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         return View(this).apply {
             isFocusable = false
             isClickable = true
-            setOnClickListener { channelDrawer.open(channels.getOrNull(channelIndex)) }
+            setOnClickListener { ensureChannelDrawer().open(channels.getOrNull(channelIndex)) }
             setOnTouchListener { v, event ->
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                     resumedOnDown = resumeIfPaused()
@@ -407,8 +421,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // 画面被别的应用暂停时，按任意键只用来继续播放，不顺手把按键当成换台或开侧边栏
         if (event.action == KeyEvent.ACTION_DOWN && resumeIfPaused()) return true
-        if (channelDrawer.isOpen) {
-            return channelDrawer.handleKeyEvent(event) || super.dispatchKeyEvent(event)
+        if (drawerOpen) {
+            return channelDrawer!!.handleKeyEvent(event) || super.dispatchKeyEvent(event)
         }
 
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -419,7 +433,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 KeyEvent.KEYCODE_MENU,
                 -> {
                     if (event.repeatCount == 0) {
-                        channelDrawer.open(channels.getOrNull(channelIndex))
+                        ensureChannelDrawer().open(channels.getOrNull(channelIndex))
                     }
                     return true
                 }
@@ -467,8 +481,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun handleBackNavigation() {
-        if (channelDrawer.isOpen) {
-            channelDrawer.close()
+        if (drawerOpen) {
+            channelDrawer?.close()
             lastBackPressAt = -BACK_EXIT_WINDOW_MS
             return
         }
@@ -504,8 +518,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         retryBackoff.reset()
         channelIndex = targetIdx
         Log.d(TAG, "drawer preview -> ${channel.name}")
-        if (channelDrawer.isOpen) {
-            programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
+        if (drawerOpen) {
+            programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
         }
         pendingDrawerSwitchChannel = channel
         handler.removeCallbacks(drawerSwitchRunnable)
@@ -687,7 +701,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (open && channel != null) {
             hideCardIf(CardKind.TRANSIENT)
             updatePreviewBounds(shrunk = true)
-            programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
+            programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
         } else {
             updatePreviewBounds(shrunk = false)
             programOverlay.setDocked(false, 0, null)
@@ -696,9 +710,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 根据侧边栏是否展开，同步右侧视频/状态遮罩的区域以及浮层停靠状态 */
     private fun syncPreviewLayout(channel: Channel?) {
-        if (channelDrawer.isOpen && channel != null) {
+        if (drawerOpen && channel != null) {
             updatePreviewBounds(shrunk = true)
-            programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
+            programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
         } else {
             updatePreviewBounds(shrunk = false)
             if (!isPlaying) programOverlay.hide(immediate = true)
@@ -707,10 +721,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 根布局尺寸变化（分屏、投屏分辨率切换、折叠屏展开）：重排侧边栏、右侧预览和停靠浮层 */
     private fun onRootSizeChanged() {
-        channelDrawer.updateLayoutForScreenWidth()
-        if (channelDrawer.isOpen) {
+        channelDrawer?.updateLayoutForScreenWidth()
+        if (drawerOpen) {
             updatePreviewBounds(shrunk = true)
-            programOverlay.setDocked(true, channelDrawer.panelWidth, channels.getOrNull(channelIndex))
+            programOverlay.setDocked(true, channelDrawer!!.panelWidth, channels.getOrNull(channelIndex))
         } else {
             updatePreviewBounds(shrunk = false)
         }
@@ -732,7 +746,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val rect = computeShrunkVideoRect(
             totalWidth = totalW,
             totalHeight = totalH,
-            leftInset = channelDrawer.panelWidth,
+            leftInset = channelDrawer?.panelWidth ?: 0,
             leftPadding = dp(SHRUNK_VIDEO_LEFT_PAD_DP),
             rightPadding = dp(SHRUNK_VIDEO_RIGHT_PAD_DP),
             topReserved = dp(SHRUNK_VIDEO_TOP_RESERVE_DP),
@@ -781,7 +795,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channel: Channel,
         durationMs: Long = ProgramOverlay.DEFAULT_DURATION_MS,
     ) {
-        if (channelDrawer.isOpen) return
+        if (drawerOpen) return
         hideCardIf(CardKind.TRANSIENT)
         programOverlay.show(
             channel = channel,
@@ -791,7 +805,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun toggleProgramOverlay() {
-        if (!isPlaying || channelDrawer.isOpen) return
+        if (!isPlaying || drawerOpen) return
         if (programOverlay.isShown) {
             programOverlay.hide()
         } else {
@@ -807,9 +821,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         kind: CardKind = CardKind.TRANSIENT,
         durationMs: Long = CHANNEL_CARD_DURATION_MS,
     ) {
-        if (!channelDrawer.isOpen) programOverlay.hide(immediate = true)
+        if (!drawerOpen) programOverlay.hide(immediate = true)
         (channelCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            val targetLeft = if (channelDrawer.isOpen) channelDrawer.panelWidth / 2 else 0
+            val targetLeft = if (drawerOpen) (channelDrawer?.panelWidth ?: 0) / 2 else 0
             if (lp.leftMargin != targetLeft) {
                 lp.leftMargin = targetLeft
                 channelCard.layoutParams = lp
@@ -846,9 +860,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun onDefinitions(definitions: List<YspClient.Definition>, currentFn: String) {
         if (isFinishing || isDestroyed) return
         lastDefinitions = definitions
+        lastActualFn = currentFn
         currentQualityName = definitions.firstOrNull { it.fn == currentFn }?.name.orEmpty()
         qualityState.onDefinitions(currentFn)
-        channelDrawer.setDefinitions(definitions, currentFn)
+        channelDrawer?.setDefinitions(definitions, currentFn)
         programOverlay.updateQuality(currentQualityName)
 
         val applied = definitions.firstOrNull { it.fn == currentFn }
@@ -880,10 +895,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
 
         if (channel != null) {
-            if (channelDrawer.isOpen) {
+            if (drawerOpen) {
                 showedInitialOverlay = true
                 updatePreviewBounds(shrunk = true)
-                programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
+                programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
             } else if (!showedInitialOverlay || wasSlowSwitch) {
                 showedInitialOverlay = true
                 showProgramOverlay(channel)
@@ -1057,14 +1072,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             SnapshotLoader.trim()
-            if (!channelDrawer.isOpen) channelDrawer.clearSnapshots()
+            if (!drawerOpen) channelDrawer?.clearSnapshots()
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         SnapshotLoader.trim()
-        if (!channelDrawer.isOpen) channelDrawer.clearSnapshots()
+        if (!drawerOpen) channelDrawer?.clearSnapshots()
     }
 
     override fun onResume() {
@@ -1087,8 +1102,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()
-        channelDrawer.close(immediate = true)
-        channelDrawer.clearSnapshots()
+        channelDrawer?.let {
+            it.close(immediate = true)
+            it.clearSnapshots()
+        }
         SnapshotLoader.trim()
         stopLoadingPulse()
         updatePreviewBounds(shrunk = false)
@@ -1106,7 +1123,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacksAndMessages(null)
         stopLoadingPulse()
         programOverlay.destroy()
-        channelDrawer.destroy()
+        channelDrawer?.destroy()
         player.release()
         super.onDestroy()
     }
