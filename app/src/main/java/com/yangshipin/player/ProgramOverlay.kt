@@ -468,6 +468,7 @@ class ProgramOverlay(private val context: Context) {
 
         val current = ProgramGuide.current(channel.pid, now)
         val next = ProgramGuide.next(channel.pid, now)
+        if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
         renderPrograms(current, next, now, tzOffsetMs)
     }
 

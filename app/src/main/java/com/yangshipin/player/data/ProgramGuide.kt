@@ -7,6 +7,10 @@ import android.os.SystemClock
 import android.util.Log
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * 节目单缓存：一次请求覆盖全部频道，按服务端给的刷新间隔（`intervalSec`，现在是 3 分钟）缓存。
@@ -25,16 +29,36 @@ object ProgramGuide {
 
     /** 取不到之后隔这么久再试，接口失效时不至于每开一次侧边栏都请求一遍 */
     internal const val RETRY_BACKOFF_MS = 30_000L
+    private const val DAILY_RETRY_BACKOFF_MS = 60_000L
 
     /** 没有节目正好落在「现在」时，最多把这么多秒之前结束的那档当成正在播 */
     internal const val ENDED_GRACE_SEC = 600L
 
     private const val GUID_LENGTH = 32
 
+    private class DailyCache(val dateYmd: String, val programs: List<Program>)
+
     private val handler by lazy { Handler(Looper.getMainLooper()) }
 
     @Volatile
     private var programs: Map<String, List<Program>> = emptyMap()
+
+    /** 按需拉取的次日/当日全天节目单兜底缓存：pid → (dateYmd, 节目列表) */
+    private val dailyPrograms = ConcurrentHashMap<String, DailyCache>()
+    private val dailyInFlight = HashSet<String>()
+    private val dailyFailedAt = HashMap<String, Long>()
+
+    private val dailyExecutor by lazy {
+        ThreadPoolExecutor(
+            1,
+            2,
+            15L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+        ) { r ->
+            Thread(r, "ysp-epg-day").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+    }
 
     @Volatile
     private var cachedGuid: String? = null
@@ -51,13 +75,54 @@ object ProgramGuide {
     /** 服务器时间（秒），和节目单里的时间戳同一套时钟 */
     fun nowSec(): Long = YspClient.serverNowSec()
 
-    /** 正在播出的那档 */
+    /** 正在播出的那档（主列表没有时，回退看已缓存的单日全天兜底） */
     fun current(pid: String, nowSec: Long = nowSec()): Program? =
         pickCurrent(programs[pid].orEmpty(), nowSec)
+            ?: dailyPrograms[pid]?.let { pickCurrent(it.programs, nowSec) }
 
-    /** 下一档 */
+    /** 下一档（临近午夜主列表没有下一档时，自动回退看已拉取的次日节目单） */
     fun next(pid: String, nowSec: Long = nowSec()): Program? =
         pickNext(programs[pid].orEmpty(), nowSec)
+            ?: dailyPrograms[pid]?.let { pickNext(it.programs, nowSec) }
+
+    /**
+     * 当前频道临近跨日没有「下一档」时，按需在后台拉取该频道的次日（或当日）全天节目单；
+     * 白天主列表已有下一档时完全不发请求，命中同日期缓存也不重复拉取。
+     */
+    fun ensureNextProgram(pid: String, nowSec: Long = nowSec()) {
+        if (pid.isEmpty()) return
+        // 主节目单还在首次拉取途中时不抢跑，避免白天多发单日请求
+        if (programs.isEmpty() && failedAtMs < 0L) return
+        if (next(pid, nowSec) != null) return
+        val dateYmd = DailyProgramClient.targetDateYmd(nowSec)
+        if (dailyPrograms[pid]?.dateYmd == dateYmd) return
+        val key = "$pid:$dateYmd"
+        val nowMs = SystemClock.elapsedRealtime()
+        synchronized(dailyInFlight) {
+            if (key in dailyInFlight) return
+            val failedAt = dailyFailedAt[key]
+            if (failedAt != null && nowMs - failedAt < DAILY_RETRY_BACKOFF_MS) return
+            dailyInFlight.add(key)
+        }
+        dailyExecutor.execute {
+            try {
+                val list = DailyProgramClient.fetch(pid, dateYmd)
+                if (list.isNotEmpty()) {
+                    dailyPrograms[pid] = DailyCache(dateYmd, list)
+                    synchronized(dailyInFlight) { dailyFailedAt.remove(key) }
+                    Log.d(TAG, "补齐跨日节目单 pid=$pid date=$dateYmd (${list.size} 档)")
+                    handler.post { onUpdated?.invoke() }
+                } else {
+                    synchronized(dailyInFlight) { dailyFailedAt[key] = SystemClock.elapsedRealtime() }
+                }
+            } catch (t: Throwable) {
+                synchronized(dailyInFlight) { dailyFailedAt[key] = SystemClock.elapsedRealtime() }
+                Log.w(TAG, "次日节目单取不到 pid=$pid date=$dateYmd: $t")
+            } finally {
+                synchronized(dailyInFlight) { dailyInFlight.remove(key) }
+            }
+        }
+    }
 
     internal fun clampTtl(intervalSec: Long): Long =
         intervalSec.takeIf { it in MIN_TTL_SEC..MAX_TTL_SEC } ?: DEFAULT_TTL_SEC
