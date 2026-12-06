@@ -22,9 +22,6 @@
     <issue id="UseRequiresApi">
         <ignore path="src/main/java/com/yangshipin/player/ckey/IdentityPm.kt" />
     </issue>
-    <issue id="HardwareIds">
-        <ignore path="src/main/java/com/tencent/qqlive/tvkplayer/vinfo/ckey/CKeyGuard.kt" />
-    </issue>
     <issue id="StaticFieldLeak">
         <!-- 这个静态字段的名字和类型是 JNI 那边写死的；放进去的是包着 Application 的身份上下文，不是页面 -->
         <ignore path="src/main/java/com/tencent/qqlive/tvkplayer/vinfo/ckey/CKeyFacade.kt" />

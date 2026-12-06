@@ -10,8 +10,7 @@ import android.util.Log
  * 引擎侧还会查找 `com/tencent/qqlive/tvkplayer/vinfo/ckey/comm/` 下的 Java 类，
  * 见同目录 [comm] 包。
  *
- * guard 有两条路：引擎里的 `sGuard` 要校验 APK 签名，用不了；
- * 这里走纯 Kotlin 的 [GuardCodec]，引擎的结果只留作对照。
+ * guard 直接走纯 Kotlin 的 [GuardCodec]，不再读取硬件/Android ID 做无用对照。
  */
 class CKeyGuard {
 
@@ -21,10 +20,6 @@ class CKeyGuard {
         /** 加载状态：0 未试，1 成功，-1 永久失败（避免每次换台重复调 System.loadLibrary） */
         @Volatile
         private var loadState = 0
-
-        /** 引擎那条路的 guard 长度缓存；-1 表示还没算过 */
-        @Volatile
-        private var nativeLen = -1
 
         val INSTANCE = CKeyGuard()
 
@@ -49,7 +44,7 @@ class CKeyGuard {
             }
         }
 
-        /** 初始化引擎的 guard 上下文（只为让那条路可用，不影响主流程） */
+        /** 初始化引擎的 guard 上下文（给 revoi / registerEst 用） */
         fun init(context: Context, versionName: String) {
             if (!ensureLoaded()) return
             try {
@@ -57,9 +52,6 @@ class CKeyGuard {
                 Log.i(TAG, "sGuardInit ok, version=" + (INSTANCE.sVersion() ?: ""))
             } catch (t: Throwable) {
                 Log.e(TAG, "sGuardInit failed", t)
-            }
-            if (Log.isLoggable(TAG, Log.DEBUG)) {
-                nativeGuardLength(context, System.currentTimeMillis() / 1000, androidId(context), versionName)
             }
         }
 
@@ -71,20 +63,6 @@ class CKeyGuard {
                 Log.e(TAG, "genGuard failed", t)
                 ""
             }
-        }
-
-        /** 引擎那条路的 guard 长度，只在第一次调用时真算一遍，用来跟 Kotlin 版做对照 */
-        private fun nativeGuardLength(context: Context, ts: Long, androidId: String, appVer: String): Int {
-            val cached = nativeLen
-            if (cached >= 0) return cached
-            val len = try {
-                INSTANCE.sGuard(context.applicationContext, ts, androidId, appVer)?.size ?: 0
-            } catch (_: Throwable) {
-                0
-            }
-            nativeLen = len
-            Log.d(TAG, "native guard length=$len (仅对照，实际用的是 Kotlin 版)")
-            return len
         }
 
         /** revoi 换算，换台请求要带。引擎不可用就回空串，调用方不带这个参数 */
@@ -112,9 +90,6 @@ class CKeyGuard {
                 -1
             }
         }
-
-        private fun androidId(context: Context): String =
-            android.provider.Settings.Secure.getString(context.contentResolver, "android_id") ?: ""
     }
 
     private external fun registerEstId(
@@ -123,13 +98,6 @@ class CKeyGuard {
         gzip: ByteArray,
         estPath: String,
     ): Int
-
-    private external fun sGuard(
-        context: Context,
-        timeSec: Long,
-        androidId: String,
-        appVer: String,
-    ): ByteArray?
 
     private external fun sGuardInit(context: Context, androidId: String, extra: String)
 
