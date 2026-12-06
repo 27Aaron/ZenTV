@@ -2,59 +2,27 @@ package com.tencent.qqlive.tvkplayer.vinfo.ckey.comm
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
-import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
 
-/** 压缩解压工具，供 [VsUtils] 调用。 */
+/** 解压工具，供 [VsUtils] 调用。限制最大解压尺寸，防止恶意压缩包耗尽内存。 */
 class CompressUtil {
 
     companion object {
-        @JvmStatic
-        fun compress(i: Int, bArr: ByteArray): ByteArray? = when (i) {
-            1 -> zip(bArr)
-            2 -> gzip(bArr)
-            else -> null
-        }
+        private const val MAX_DECOMPRESSED_BYTES = 2 shl 20
 
         @JvmStatic
-        fun gzip(bArr: ByteArray): ByteArray? {
-            val bos = ByteArrayOutputStream()
-            GZIPOutputStream(bos).use { it.write(bArr) }
-            return bos.toByteArray()
-        }
-
-        @JvmStatic
-        fun unGzip(bArr: ByteArray): ByteArray? {
-            val bis = ByteArrayInputStream(bArr)
-            GZIPInputStream(bis).use { gis ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(1024)
-                while (true) {
-                    val n = gis.read(buf)
-                    if (n == -1) break
-                    out.write(buf, 0, n)
-                }
-                return out.toByteArray()
-            }
-        }
+        fun unGzip(bArr: ByteArray): ByteArray =
+            GZIPInputStream(ByteArrayInputStream(bArr)).use { readBounded(it) }
 
         @JvmStatic
         fun unZip(bArr: ByteArray): ByteArray? {
-            val bis = ByteArrayInputStream(bArr)
-            ZipInputStream(bis).use { zis ->
+            ZipInputStream(ByteArrayInputStream(bArr)).use { zis ->
                 var result: ByteArray? = null
                 while (zis.nextEntry != null) {
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(1024)
-                    while (true) {
-                        val n = zis.read(buf)
-                        if (n == -1) break
-                        out.write(buf, 0, n)
-                    }
-                    result = out.toByteArray()
+                    result = readBounded(zis)
                 }
                 return result
             }
@@ -67,17 +35,18 @@ class CompressUtil {
             else -> null
         }
 
-        @JvmStatic
-        fun zip(bArr: ByteArray): ByteArray? {
-            val bos = ByteArrayOutputStream()
-            ZipOutputStream(bos).use { zos ->
-                val entry = ZipEntry("zip")
-                entry.size = bArr.size.toLong()
-                zos.putNextEntry(entry)
-                zos.write(bArr)
-                zos.closeEntry()
+        private fun readBounded(input: InputStream): ByteArray {
+            val out = ByteArrayOutputStream(1024)
+            val buf = ByteArray(4096)
+            while (true) {
+                val n = input.read(buf)
+                if (n == -1) break
+                if (out.size() + n > MAX_DECOMPRESSED_BYTES) {
+                    throw IOException("decompressed payload exceeds limit")
+                }
+                out.write(buf, 0, n)
             }
-            return bos.toByteArray()
+            return out.toByteArray()
         }
     }
 }

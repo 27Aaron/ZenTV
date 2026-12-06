@@ -18,33 +18,34 @@ class CKeyGuard {
     companion object {
         private const val TAG = "CKeyGuard"
 
+        /** 加载状态：0 未试，1 成功，-1 永久失败（避免每次换台重复调 System.loadLibrary） */
         @Volatile
-        var isInit = false
+        private var loadState = 0
 
         /** 引擎那条路的 guard 长度缓存；-1 表示还没算过 */
         @Volatile
         private var nativeLen = -1
 
-        @Volatile
-        var bLoadSucc = true
-
-        @Volatile
-        var mSoVersion = ""
-
-        var strSoName = "ckguard"
-
         val INSTANCE = CKeyGuard()
 
         /** 加载 libckguard；失败只影响引擎那条路，纯 Kotlin 的 guard 不受影响 */
         fun ensureLoaded(): Boolean {
-            return try {
-                System.loadLibrary("ckguard")
-                bLoadSucc = true
-                true
-            } catch (t: Throwable) {
-                Log.e(TAG, "load libckguard failed", t)
-                bLoadSucc = false
-                false
+            val state = loadState
+            if (state != 0) return state > 0
+            return synchronized(this) {
+                if (loadState != 0) return@synchronized loadState > 0
+                try {
+                    System.loadLibrary("ckguard")
+                    loadState = 1
+                    true
+                } catch (t: LinkageError) {
+                    Log.e(TAG, "load libckguard failed", t)
+                    loadState = -1
+                    false
+                } catch (t: Throwable) {
+                    Log.e(TAG, "load libckguard failed", t)
+                    false
+                }
             }
         }
 
@@ -53,28 +54,17 @@ class CKeyGuard {
             if (!ensureLoaded()) return
             try {
                 INSTANCE.sGuardInit(context.applicationContext, "ffff", versionName)
-                isInit = true
-                Log.i(TAG, "sGuardInit ok, version=" + INSTANCE.sVersion())
+                Log.i(TAG, "sGuardInit ok, version=" + (INSTANCE.sVersion() ?: ""))
             } catch (t: Throwable) {
                 Log.e(TAG, "sGuardInit failed", t)
             }
-            // 引擎那条路的结果只留作对照：平时不算，开了调试日志（adb shell setprop log.tag.CKeyGuard DEBUG）才算一次
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 nativeGuardLength(context, System.currentTimeMillis() / 1000, androidId(context), versionName)
             }
         }
 
-        /**
-         * 生成 guard，时间戳取手机本地时间。
-         *
-         * [originPkg] 传服务方登记的包名，用作 guard 的 key。
-         * 取流不要走这个重载：老盒子开机后系统时间常常是错的，要用带服务器时间的那个 [genGuard]。
-         */
-        fun genGuard(context: Context, appVer: String, originPkg: String): String =
-            genGuard(System.currentTimeMillis() / 1000, appVer, originPkg)
-
         /** 生成 guard。[ts] 是 Unix 秒，跟取流参数里的 fntick 用同一个值 */
-        fun genGuard(ts: Long, appVer: String, originPkg: String): String {
+        fun genGuard(ts: Long, originPkg: String): String {
             return try {
                 GuardCodec.encode(ts, "", originPkg, originPkg, "1100", kotlin.random.Random.Default)
             } catch (t: Throwable) {
@@ -88,8 +78,8 @@ class CKeyGuard {
             val cached = nativeLen
             if (cached >= 0) return cached
             val len = try {
-                INSTANCE.sGuard(context.applicationContext, ts, androidId, appVer).size
-            } catch (t: Throwable) {
+                INSTANCE.sGuard(context.applicationContext, ts, androidId, appVer)?.size ?: 0
+            } catch (_: Throwable) {
                 0
             }
             nativeLen = len
@@ -113,7 +103,7 @@ class CKeyGuard {
          *
          * 引擎在调用线程上直接连服务器，连接本身没有超时，别在主线程上调。
          */
-        fun registerEst(context: Context, versionName: String, gzip: ByteArray, estPath: String): Int {
+        fun registerEst(versionName: String, gzip: ByteArray, estPath: String): Int {
             if (!ensureLoaded()) return -1
             return try {
                 INSTANCE.registerEstId(versionName, "", gzip, estPath)
@@ -139,11 +129,11 @@ class CKeyGuard {
         timeSec: Long,
         androidId: String,
         appVer: String,
-    ): ByteArray
+    ): ByteArray?
 
     private external fun sGuardInit(context: Context, androidId: String, extra: String)
 
-    private external fun sRevoi(context: Context, code: String): String
+    private external fun sRevoi(context: Context, code: String): String?
 
-    private external fun sVersion(): String
+    private external fun sVersion(): String?
 }

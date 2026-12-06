@@ -35,10 +35,5 @@ class VsReporter {
         ) {
             Log.d(TAG, "reportRevoi sLog=$str sResult=$str2 sType=$str5")
         }
-
-        @JvmStatic
-        fun reportRegisterEst(context: Context?, num: Int?, str: String?, str2: String?) {
-            Log.d(TAG, "reportRegisterEst code=$num")
-        }
     }
 }

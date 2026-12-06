@@ -44,12 +44,12 @@ class CKeyFacade {
             i2: Int,
             str7: String,
             str8: String,
-        ): ByteArray
+        ): ByteArray?
 
         @JvmStatic
-        external fun getCKeyVersion(): String
+        external fun getCKeyVersion(): String?
 
-        /** 引擎内部把 appVer 拆成数字，"V8.26.1034.0171" → 26 */
+        /** 把 sdtfrom（如 "v5028"）去掉首字符后按位偏移成引擎需要的 fd 字段 */
         private fun getfd(str: String?): String {
             if (str == null || str.length <= 2) return "ffff"
             val chars = str.substring(1).toCharArray()
@@ -73,23 +73,21 @@ class CKeyFacade {
         ): String {
             return try {
                 mBsGuid = str
-                String(
-                    GenCKey(
-                        j,
-                        str4.toInt(),
-                        str3,
-                        str2,
-                        getfd(str5),
-                        mVsKey,
-                        str,
-                        mGuid,
-                        iArr,
-                        i,
-                        str6,
-                        "",
-                    ),
-                    Charsets.UTF_8,
-                )
+                val raw = GenCKey(
+                    j,
+                    str4.toInt(),
+                    str3,
+                    str2,
+                    getfd(str5),
+                    mVsKey,
+                    str,
+                    mGuid,
+                    iArr,
+                    i,
+                    str6,
+                    "",
+                ) ?: return ""
+                String(raw, Charsets.UTF_8)
             } catch (t: Throwable) {
                 Log.e("CKeyFacade", "getCKey failed", t)
                 ""

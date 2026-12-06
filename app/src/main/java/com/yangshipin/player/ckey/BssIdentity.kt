@@ -73,8 +73,10 @@ object BssIdentity {
     // Unsafe 和下面几个读写方法只在 apply() 的锁里面读写
     private var getByte: Method? = null
     private var putByte: Method? = null
+    private var getLong: Method? = null
     private var getInt: Method? = null
     private var putInt: Method? = null
+    private var is64Bit: Boolean = false
 
     /** Unsafe 对象；还没拿到就是 null */
     private var unsafe: Any? = null
@@ -82,16 +84,18 @@ object BssIdentity {
     /** 已经写过一次。之后还对不上，就不是初始化那一下造成的 */
     private var patched = false
 
-    private fun is64BitProcess(): Boolean =
-        if (Build.VERSION.SDK_INT >= 23) {
-            Process.is64Bit()
-        } else {
-            (System.getProperty("os.arch") ?: "").contains("64")
-        }
+    private fun detect64Bit(cls: Class<*>, instance: Any): Boolean {
+        if (Build.VERSION.SDK_INT >= 23) return Process.is64Bit()
+        // Android 5.x 上 System.getProperty("os.arch") 反映的是内核架构，32 位进程跑在 64 位内核上会误报 64 位导致 SIGSEGV；
+        // 用 Unsafe.addressSize()（直接看本进程指针宽度）最可靠
+        val addrSize = runCatching { cls.getMethod("addressSize").invoke(instance) as Int }.getOrNull()
+        if (addrSize == 8 || addrSize == 4) return addrSize == 8
+        return (System.getProperty("os.arch") ?: "").contains("64")
+    }
 
-    private fun bssOffset(): Long = if (is64BitProcess()) BSS_OFFSET_ARM64 else BSS_OFFSET_ARMV7
+    private fun bssOffset(): Long = if (is64Bit) BSS_OFFSET_ARM64 else BSS_OFFSET_ARMV7
 
-    private fun slots(): List<Pair<Long, String>> = if (is64BitProcess()) SLOTS_ARM64 else SLOTS_ARMV7
+    private fun slots(): List<Pair<Long, String>> = if (is64Bit) SLOTS_ARM64 else SLOTS_ARMV7
 
     /** 拿到 Unsafe 和它的读写方法。返回 false 表示拿不到，下次 [apply] 会再试 */
     private fun initUnsafe(): Boolean {
@@ -100,17 +104,18 @@ object BssIdentity {
             val cls = Class.forName("sun.misc.Unsafe")
             val field: Field = try {
                 cls.getDeclaredField("theUnsafe")
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 cls.getDeclaredField("theInstance")
             }
             field.isAccessible = true
-            val instance = field.get(null)
+            val instance = field.get(null) ?: return false
             val gb = runCatching { cls.getMethod("getByte", Long::class.java) }.getOrNull()
             val pb = runCatching { cls.getMethod("putByte", Long::class.java, Byte::class.java) }.getOrNull()
+            val gl = runCatching { cls.getMethod("getLong", Long::class.java) }.getOrNull()
             var gi: Method? = null
             var pi: Method? = null
             if (gb == null || pb == null) {
-                // Android 5.x 上 Unsafe 没有 byte 版接口，退回 int 版
+                // Android 5.x 上 Unsafe 没有 byte 版接口，退回对齐后的 int 版
                 gi = runCatching { cls.getMethod("getInt", Any::class.java, Long::class.java) }.getOrNull()
                 pi = runCatching { cls.getMethod("putInt", Any::class.java, Long::class.java, Int::class.java) }.getOrNull()
                 if (gi == null || pi == null) {
@@ -119,8 +124,10 @@ object BssIdentity {
                 }
                 Log.i(TAG, "Unsafe 没有 byte 接口，退回 int 版")
             }
+            is64Bit = detect64Bit(cls, instance)
             getByte = gb
             putByte = pb
+            getLong = gl
             getInt = gi
             putInt = pi
             unsafe = instance
@@ -136,12 +143,7 @@ object BssIdentity {
         cachedModuleBase?.let { return it }
         return try {
             BufferedReader(InputStreamReader(FileInputStream(File("/proc/self/maps")))).use { reader ->
-                var line: String? = null
-                while (reader.readLine().also { line = it } != null) {
-                    val l = line!!
-                    if (l.contains("libckeygenerator.so") && l.contains(" 00000000 ")) break
-                }
-                val base = line?.substringBefore('-')?.toLongOrNull(16)
+                val base = parseModuleBase(reader.lineSequence())
                 if (base != null) cachedModuleBase = base
                 base
             }
@@ -149,6 +151,15 @@ object BssIdentity {
             Log.e(TAG, "读 /proc/self/maps 失败", t)
             null
         }
+    }
+
+    internal fun parseModuleBase(lines: Sequence<String>): Long? {
+        for (line in lines) {
+            if (line.endsWith("/libckeygenerator.so") && line.contains(" 00000000 ")) {
+                return line.substringBefore('-').toULongOrNull(16)?.toLong()
+            }
+        }
+        return null
     }
 
     /**
@@ -161,14 +172,17 @@ object BssIdentity {
         val base = moduleBase() ?: return false
         val bss = base + bssOffset()
         return try {
-            if (verify(bss)) return true
-            // 刚初始化完那一次对不上是正常的：初始化按它自己读到的身份写过一遍。之后再对不上，说明引擎又动了这些位置
-            if (patched) Log.w(TAG, "identity fields were rewritten by the engine, patching again")
+            var anyPatched = false
             for ((offset, value) in slots()) {
                 if (!slotMatches(bss, offset, value)) {
+                    if (patched && !anyPatched) {
+                        Log.w(TAG, "identity fields were rewritten by the engine, patching again")
+                    }
                     writeSlot(bss + offset, value)
+                    anyPatched = true
                 }
             }
+            if (!anyPatched) return true
             patched = true
             verify(bss)
         } catch (t: Throwable) {
@@ -179,7 +193,7 @@ object BssIdentity {
 
     private fun verify(bss: Long): Boolean = try {
         slots().all { (offset, value) -> slotMatches(bss, offset, value) }
-    } catch (t: Throwable) {
+    } catch (_: Throwable) {
         false
     }
 
@@ -188,26 +202,30 @@ object BssIdentity {
         val addr = bss + offset
         val gb = getByte
         if (gb != null) {
-            for (i in value.indices) {
-                val b = gb.invoke(unsafe, addr + i) as Byte
-                if (b.toInt() != value[i].code) return false
+            val total = value.length + 1
+            var i = 0
+            val gl = getLong
+            // 用 getLong 一次校验 8 字节，把每次生成 cKey 的反射调用次数从 162 次降到 ~24 次
+            if (gl != null) {
+                while (i + 8 <= total) {
+                    val word = gl.invoke(unsafe, addr + i) as Long
+                    for (k in 0 until 8) {
+                        val expected = if (i + k < value.length) value[i + k].code else 0
+                        if (((word ushr (k * 8)) and 0xFFL).toInt() != expected) return false
+                    }
+                    i += 8
+                }
             }
-            // 末尾必须是 NUL，否则读到的字符串会带上后面的残留
-            val term = gb.invoke(unsafe, addr + value.length) as Byte
-            return term.toInt() == 0
+            while (i < total) {
+                val b = (gb.invoke(unsafe, addr + i) as Byte).toInt() and 0xFF
+                val expected = if (i < value.length) value[i].code else 0
+                if (b != expected) return false
+                i++
+            }
+            return true
         }
         val gi = getInt ?: return false
-        for (start in 0 until value.length step 4) {
-            val word = gi.invoke(unsafe, null, addr + start) as Int
-            val n = minOf(4, value.length - start)
-            for (i in 0 until n) {
-                if (readByte(word, i) != value[start + i].code) return false
-            }
-            // 字符串在这一格里就结束了的话，NUL 就在它后面那个字节
-            if (n < 4 && readByte(word, n) != 0) return false
-        }
-        // 字符串正好占满整数格：NUL 落在下一格的第一个字节
-        return value.length % 4 != 0 || readByte(gi.invoke(unsafe, null, addr + value.length) as Int, 0) == 0
+        return slotMatchesWords(addr, value) { alignedAddr -> gi.invoke(unsafe, null, alignedAddr) as Int }
     }
 
     private fun writeSlot(addr: Long, value: String) {
@@ -221,21 +239,65 @@ object BssIdentity {
         }
         val pi = putInt ?: throw IllegalStateException("Unsafe byte and int writers unavailable")
         val gi = getInt ?: throw IllegalStateException("Unsafe byte and int writers unavailable")
-        // int 版一次只能动 4 个字节。只改字符串占的那几个字节和结尾的 NUL，
-        // 同一格里剩下的字节保持原样：那一格多半还挨着别的字段，不能顺手清掉
-        for (start in 0 until value.length step 4) {
-            val n = minOf(4, value.length - start)
-            var word = gi.invoke(unsafe, null, addr + start) as Int
-            for (i in 0 until n) {
-                word = writeByte(word, i, value[start + i].code)
+        writeSlotWords(
+            addr = addr,
+            value = value,
+            readWord = { alignedAddr -> gi.invoke(unsafe, null, alignedAddr) as Int },
+            writeWord = { alignedAddr, word -> pi.invoke(unsafe, null, alignedAddr, word) },
+        )
+    }
+
+    /**
+     * 4 字节对齐的 int 版读取校验：支持任意非对齐偏移（例如 ARM64 上的 14401），
+     * 每次只访问 4 字节对齐地址，逐字节比对字符串和结尾 NUL。
+     */
+    internal fun slotMatchesWords(
+        addr: Long,
+        value: String,
+        readWord: (Long) -> Int,
+    ): Boolean {
+        val total = value.length + 1
+        var cur = addr
+        var i = 0
+        while (i < total) {
+            val aligned = cur and -4L
+            val startInWord = (cur and 3L).toInt()
+            val word = readWord(aligned)
+            val take = minOf(4 - startInWord, total - i)
+            for (k in 0 until take) {
+                val expected = if (i + k < value.length) value[i + k].code else 0
+                if (readByte(word, startInWord + k) != expected) return false
             }
-            if (n < 4) word = writeByte(word, n, 0)
-            pi.invoke(unsafe, null, addr + start, word)
+            cur += take
+            i += take
         }
-        if (value.length % 4 == 0) {
-            // 字符串正好占满整数格：NUL 落在下一格的第一个字节
-            val word = gi.invoke(unsafe, null, addr + value.length) as Int
-            pi.invoke(unsafe, null, addr + value.length, writeByte(word, 0, 0))
+        return true
+    }
+
+    /**
+     * 4 字节对齐的 int 版写槽：只改字符串和结尾 NUL 占的字节，同一 4 字节字里其余相邻字节原样保留。
+     */
+    internal fun writeSlotWords(
+        addr: Long,
+        value: String,
+        readWord: (Long) -> Int,
+        writeWord: (Long, Int) -> Unit,
+    ) {
+        val total = value.length + 1
+        var cur = addr
+        var i = 0
+        while (i < total) {
+            val aligned = cur and -4L
+            val startInWord = (cur and 3L).toInt()
+            var word = readWord(aligned)
+            val take = minOf(4 - startInWord, total - i)
+            for (k in 0 until take) {
+                val b = if (i + k < value.length) value[i + k].code else 0
+                word = writeByte(word, startInWord + k, b)
+            }
+            writeWord(aligned, word)
+            cur += take
+            i += take
         }
     }
 
@@ -244,5 +306,5 @@ object BssIdentity {
 
     /** 把 int 里第 [index] 个字节换成 [byte]，别的不动 */
     private fun writeByte(word: Int, index: Int, byte: Int): Int =
-    (word and (0xFF shl (8 * index)).inv()) or ((byte and 0xFF) shl (8 * index))
+        (word and (0xFF shl (8 * index)).inv()) or ((byte and 0xFF) shl (8 * index))
 }

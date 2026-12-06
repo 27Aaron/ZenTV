@@ -1,69 +1,51 @@
 package com.tencent.qqlive.tvkplayer.vinfo.ckey
 
-import java.io.ByteArrayOutputStream
 import kotlin.random.Random
 
 /**
  * guard 编码器（纯 Kotlin 实现，不依赖 .so）。
  *
  * 引擎里的 `sGuard` 要校验 APK 签名，用不了；这里按协议用 TEA 变体实现，
- * 输出同样格式的 16 进制串。
+ * 输出同样格式的 16 进制串。全程用原语数组就地运算，零装箱分配。
  */
 class GuardCodec {
 
     companion object {
         private val MASK = byteArrayOf(-77, -55, 83, -96, 105, 19, -83, 77)
-
         private const val HEX = "0123456789ABCDEF"
 
-        private fun u32(v: Long): Long = v and 0xFFFFFFFFL
+        private const val DELTA = -1640531527 // 0x9E3779B9
+        private const val K0 = 286113473
+        private const val K1 = 203679698
+        private const val K2 = -446030675
+        private const val K3 = 1762979611
 
-        /** TEA 变体：16 轮，delta = -1640531527 */
-        private fun encryptWords(l0: Long, r0: Long): Pair<Long, Long> {
-            var l = u32(l0)
-            var r = u32(r0)
-            var sum = u32(-1640531527L)
-            for (i in 0 until 16) {
-                val j = 16L
-                l = u32(
-                    l + ((u32(j * r + 286113473) xor u32(r + sum)) xor u32((r shr 5) + 203679698)),
-                )
-                r = u32(
-                    r + ((u32(j * l - 446030675) xor u32(sum + l)) xor u32((l shr 5) + 1762979611)),
-                )
-                sum = u32(sum - 1640531527L)
-            }
-            return l to r
+        private fun beInt(b: ByteArray, off: Int): Int =
+            ((b[off].toInt() and 0xFF) shl 24) or
+                ((b[off + 1].toInt() and 0xFF) shl 16) or
+                ((b[off + 2].toInt() and 0xFF) shl 8) or
+                (b[off + 3].toInt() and 0xFF)
+
+        private fun putBeInt(b: ByteArray, off: Int, v: Int) {
+            b[off] = (v ushr 24).toByte()
+            b[off + 1] = (v ushr 16).toByte()
+            b[off + 2] = (v ushr 8).toByte()
+            b[off + 3] = v.toByte()
         }
 
-        private fun beU32(b: ByteArray, off: Int): Long =
-            ((b[off + 3].toLong() and 255) or
-                ((b[off].toLong() and 255) shl 24) or
-                ((b[off + 1].toLong() and 255) shl 16) or
-                ((b[off + 2].toLong() and 255) shl 8))
-
-        private fun putBeU32(b: ByteArray, off: Int, v: Long) {
-            b[off] = ((v shr 24) and 255).toByte()
-            b[off + 1] = ((v shr 16) and 255).toByte()
-            b[off + 2] = ((v shr 8) and 255).toByte()
-            b[off + 3] = (v and 255).toByte()
-        }
-
-        private fun encryptBlock(block: ByteArray): ByteArray {
-            val (l, r) = encryptWords(beU32(block, 0), beU32(block, 4))
-            val out = ByteArray(8)
-            putBeU32(out, 0, l)
-            putBeU32(out, 4, r)
-            return out
+        private fun putBeU16(b: ByteArray, off: Int, v: Int) {
+            require(v in 0..0xFFFF) { "u16 overflow: $v" }
+            b[off] = (v ushr 8).toByte()
+            b[off + 1] = v.toByte()
         }
 
         /** frame 的 131 滚动散列，截 31 位 */
-        private fun hash131(data: ByteArray): Long {
-            var h = 0L
+        private fun hash131(data: ByteArray): Int {
+            var h = 0
             for (b in data) {
-                h = u32((b.toLong() and 255) + 131L * h)
+                h = (b.toInt() and 0xFF) + 131 * h
             }
-            return h and 0x7FFFFFFFL
+            return h and 0x7FFFFFFF
         }
 
         private fun tail5(s: String): ByteArray {
@@ -71,24 +53,28 @@ class GuardCodec {
             return if (bytes.size <= 5) bytes else bytes.copyOfRange(bytes.size - 5, bytes.size)
         }
 
-        private fun buildFrame(ts: Long, androidId: String, key1: String, key2: String, challenge: String): ByteArray {
-            val parts = listOf(
-                tail5(androidId),
-                tail5(key1),
-                tail5(key2),
-                challenge.toByteArray(Charsets.UTF_8),
-            )
-            val inner = ByteArrayOutputStreamBE().apply {
-                u32(ts)
-                for (p in parts) {
-                    u16(p.size)
-                    bytes(p)
-                }
-            }.toByteArray()
-            return ByteArrayOutputStreamBE().apply {
-                u16(inner.size)
-                bytes(inner)
-            }.toByteArray()
+        internal fun buildFrame(
+            ts: Long,
+            androidId: String,
+            key1: String,
+            key2: String,
+            challenge: String,
+        ): ByteArray {
+            val p0 = tail5(androidId)
+            val p1 = tail5(key1)
+            val p2 = tail5(key2)
+            val p3 = challenge.toByteArray(Charsets.UTF_8)
+            val innerSize = 4 + (2 + p0.size) + (2 + p1.size) + (2 + p2.size) + (2 + p3.size)
+            val frame = ByteArray(2 + innerSize)
+            putBeU16(frame, 0, innerSize)
+            putBeInt(frame, 2, ts.toInt())
+            var off = 6
+            for (p in arrayOf(p0, p1, p2, p3)) {
+                putBeU16(frame, off, p.size)
+                System.arraycopy(p, 0, frame, off + 2, p.size)
+                off += 2 + p.size
+            }
+            return frame
         }
 
         fun encode(
@@ -102,88 +88,60 @@ class GuardCodec {
             val frame = buildFrame(ts, androidId, key1, key2, challenge)
             val pad = (8 - ((frame.size + 2) % 8)) % 8
             val rnd = ByteArray(pad + 3)
-            for (i in rnd.indices) rnd[i] = rng.nextInt(256).toByte()
+            rng.nextBytes(rnd)
             return encodeWith(frame, pad, rnd)
         }
 
-        fun encodeFixed(
-            ts: Long,
-            androidId: String,
-            key1: String,
-            key2: String,
-            challenge: String,
-            fill: Int,
-        ): String {
-            val frame = buildFrame(ts, androidId, key1, key2, challenge)
-            val pad = (8 - ((frame.size + 2) % 8)) % 8
-            val rnd = ByteArray(pad + 3)
-            for (i in rnd.indices) rnd[i] = (fill and 255).toByte()
-            return encodeWith(frame, pad, rnd)
-        }
+        internal fun encodeWith(frame: ByteArray, pad: Int, rnd: ByteArray): String {
+            require(pad in 0..7) { "pad out of range: $pad" }
+            require(rnd.size == pad + 3) { "rnd size ${rnd.size} != ${pad + 3}" }
 
-        fun encodeWith(frame: ByteArray, pad: Int, rnd: ByteArray): String {
-            val head = ByteArrayOutputStreamBE().apply {
-                this.byte(pad or (rnd[0].toInt() and 248))
-                for (i in 1 until rnd.size) this.byte(rnd[i].toInt())
-                bytes(frame)
-            }.toByteArray()
+            val headSize = rnd.size + frame.size
+            val tailZeros = 8 - (headSize % 8) // 1..8，与原协议一致
+            val cipherLen = headSize + tailZeros
+            // 一次性分配：密文区 + 4 字节 hash，原地加密 + 异或掩码
+            val body = ByteArray(cipherLen + 4)
+            body[0] = (pad or (rnd[0].toInt() and 0xF8)).toByte()
+            System.arraycopy(rnd, 1, body, 1, rnd.size - 1)
+            System.arraycopy(frame, 0, body, rnd.size, frame.size)
 
-            val padded = if (head.size % 8 == 0) head + ByteArray(8) else head + ByteArray(8 - (head.size % 8))
-
-            var prev = ByteArray(8)
-            var prev2 = ByteArray(8)
-            val cipher = ByteArrayOutputStreamBE()
-            var i = 0
-            while (i < padded.size) {
-                val block = padded.copyOfRange(i, i + 8)
-                val mixed = ByteArray(8) { k -> (block[k].toInt() xor prev[k].toInt()).toByte() }
-                val enc = encryptBlock(mixed)
-                val out = ByteArray(8) { k -> (enc[k].toInt() xor prev2[k].toInt()).toByte() }
-                cipher.bytes(out)
-                prev = out
-                prev2 = mixed
-                i += 8
+            var prevL = 0
+            var prevR = 0
+            var prevMixedL = 0
+            var prevMixedR = 0
+            var pos = 0
+            while (pos < cipherLen) {
+                val mixedL = beInt(body, pos) xor prevL
+                val mixedR = beInt(body, pos + 4) xor prevR
+                // TEA 变体：16 轮，32 位无符号等价原语运算
+                var l = mixedL
+                var r = mixedR
+                var sum = DELTA
+                repeat(16) {
+                    l += (((r shl 4) + K0) xor (r + sum)) xor ((r ushr 5) + K1)
+                    r += (((l shl 4) + K2) xor (sum + l)) xor ((l ushr 5) + K3)
+                    sum += DELTA
+                }
+                val outL = l xor prevMixedL
+                val outR = r xor prevMixedR
+                putBeInt(body, pos, outL)
+                putBeInt(body, pos + 4, outR)
+                prevL = outL
+                prevR = outR
+                prevMixedL = mixedL
+                prevMixedR = mixedR
+                pos += 8
             }
 
-            val hash = ByteArray(4)
-            putBeU32(hash, 0, hash131(frame))
-            val body = cipher.toByteArray() + hash
+            putBeInt(body, cipherLen, hash131(frame))
 
-            val masked = ByteArray(body.size) { i -> (body[i].toInt() xor MASK[i and 7].toInt()).toByte() }
-            val hex = CharArray(masked.size * 2)
-            for (i in masked.indices) {
-                val v = masked[i].toInt() and 255
+            val hex = CharArray(body.size * 2)
+            for (i in body.indices) {
+                val v = (body[i].toInt() xor MASK[i and 7].toInt()) and 0xFF
                 hex[i * 2] = HEX[v ushr 4]
                 hex[i * 2 + 1] = HEX[v and 15]
             }
             return String(hex)
         }
-    }
-
-    /** 大端字节流 */
-    private class ByteArrayOutputStreamBE {
-        private val buf = ByteArrayOutputStream()
-
-        fun byte(v: Int) {
-            buf.write(v and 255)
-        }
-
-        fun u16(v: Int) {
-            buf.write((v shr 8) and 255)
-            buf.write(v and 255)
-        }
-
-        fun u32(v: Long) {
-            buf.write(((v shr 24) and 255).toInt())
-            buf.write(((v shr 16) and 255).toInt())
-            buf.write(((v shr 8) and 255).toInt())
-            buf.write((v and 255).toInt())
-        }
-
-        fun bytes(b: ByteArray) {
-            buf.write(b)
-        }
-
-        fun toByteArray(): ByteArray = buf.toByteArray()
     }
 }
