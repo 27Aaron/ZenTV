@@ -221,6 +221,7 @@ class ProgramOverlay(private val context: Context) {
         nextProgramView = TextView(context).apply {
             setTextColor(NEXT_TITLE_COLOR)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, NEXT_TEXT_SP)
+            minLines = 1
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
@@ -501,7 +502,15 @@ class ProgramOverlay(private val context: Context) {
                 }
             }
         } else {
-            nextProgramView.visibility = View.GONE
+            // 没有下一档时占位留白而不 GONE，避免切台时节目名与进度条上下跳动
+            nextProgramView.visibility = if (current != null) View.INVISIBLE else View.GONE
+            (nextProgramView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val expectedTop = context.dp(9)
+                if (current != null && lp.topMargin != expectedTop) {
+                    lp.topMargin = expectedTop
+                    nextProgramView.layoutParams = lp
+                }
+            }
         }
     }
 
