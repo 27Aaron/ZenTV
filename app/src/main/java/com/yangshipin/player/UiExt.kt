@@ -7,15 +7,10 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 
-/**
- * 常用界面小工具，避免在多个 Activity 里重复写。
- */
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
 
-/**
- * 隐藏状态栏和底部导航栏，让手机和电视盒子都能真正全屏看电视。
- */
+/** 全屏沉浸式，手机和电视盒子通用。 */
 fun Activity.hideSystemBars() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         window.insetsController?.apply {

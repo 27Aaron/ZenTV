@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  央视频的直播 CDN（liveinfo / hlslive-tx-cdn）下发的是 http:// 明文地址，
+  且没有 https 变体可用，所以只对这几个域放开明文流量。
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">ysp.cctv.cn</domain>
+        <domain includeSubdomains="true">yangshipin.cn</domain>
+    </domain-config>
+</network-security-config>

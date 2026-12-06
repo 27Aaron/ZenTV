@@ -22,18 +22,20 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.yangshipin.player.ckey.CKey
 import com.yangshipin.player.data.Channel
 import com.yangshipin.player.data.Channels
+import com.yangshipin.player.player.NativePlayer
 import kotlin.math.abs
 
 /**
- * 播放页：负责全屏窗口、加载遮罩、右下角频道提示和遥控器换台按键。
- * 底层网页加载、脚本注入和 JS 桥接全部交给 [YspWebPlayer] 处理。
+ * 播放页：全屏窗口、加载遮罩、右下角频道提示、遥控器换台按键。
+ * 底层播放交给 [NativePlayer]。
  */
-class PlayerActivity : Activity(), YspWebPlayer.Listener {
+class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private lateinit var channels: List<Channel>
-    private lateinit var player: YspWebPlayer
+    private lateinit var player: NativePlayer
     private lateinit var channelDrawer: ChannelDrawer
     private lateinit var cover: FrameLayout
     private lateinit var status: TextView
@@ -44,15 +46,16 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
     private val delayedRetryRunnable = Runnable {
         val channel = channels.getOrNull(channelIndex) ?: return@Runnable
         Log.d(TAG, "delayed auto-retry ${channel.name}")
-        loadChannelPage(channel, hint = "正在重新连接 ${channel.name}…")
+        loadChannel(channel, hint = "正在重新连接 ${channel.name}…")
     }
 
     /**
-     * 网页播放器默认拉 fhd（1080P，单个分片约 2.5MB），老设备上首片下载和软解都吃力。
-     * 默认降到 shd（720P）：换台更快、解码压力减半；频道没有 shd 时自动回落 fhd。
+     * 画质：默认 shd(720P)，老设备解码压力小一半，换台也快。
+     * 可选项由服务端按频道下发。
      */
     private val preferredDefn: String by lazy {
-        YspWebPlayer.normalizeDefn(intent.getStringExtra(EXTRA_DEFN))
+        val raw = intent.getStringExtra(EXTRA_DEFN).orEmpty().lowercase()
+        if (raw.isNotBlank()) raw else NativePlayer.DEFAULT_DEFN
     }
 
     private var initialName: String = ""
@@ -67,6 +70,10 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         registerBackCallback()
+
+        // cKey 引擎要先初始化，native 要从这里拿 vsKey、包名、guid
+        CKey.init(this)
+        CKey.registerEst(this)
 
         channels = Channels.all(this)
         val requestedPid = intent.getStringExtra(EXTRA_PID).orEmpty()
@@ -83,17 +90,28 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
             Channels.saveLastPid(this, startPid)
         }
 
-        player = YspWebPlayer(this, preferredDefn, this)
-        channelDrawer = ChannelDrawer(this, channels) { selected ->
-            val targetIdx = Channels.indexOfPid(channels, selected.pid)
-            if (targetIdx >= 0 && (targetIdx != channelIndex || !isPlaying)) {
-                switchToIndex(targetIdx)
-            }
-        }
+        player = NativePlayer(this, this)
+        player.setDefn(preferredDefn)
+
+        channelDrawer = ChannelDrawer(
+            this,
+            channels,
+            onChannelSelected = { selected ->
+                val targetIdx = Channels.indexOfPid(channels, selected.pid)
+                if (targetIdx >= 0 && (targetIdx != channelIndex || !isPlaying)) {
+                    switchToIndex(targetIdx)
+                }
+            },
+        )
         setContentView(buildContentView())
         hideSystemBars()
 
-        player.load(startPid)
+        val first = channels.getOrNull(channelIndex)
+        if (first != null) {
+            loadChannel(first)
+        } else {
+            status.text = "没有找到频道"
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -180,8 +198,8 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
     }
 
     /**
-     * 触屏设备（手机/平板）手势层：轻点屏幕呼出选台侧边栏，上下滑快速换台；
-     * 所有触摸事件都在这里消化，不透传给底层网页。
+     * 触屏设备（手机/平板）手势层：轻点呼出选台侧边栏，上下滑换台。
+     * 触摸事件都在这里消化，不透传给播放器。
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun createTouchOverlay(): View {
@@ -252,7 +270,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
                 else -> 0
             }
             if (delta != 0) {
-                // 忽略长按连发，避免老人按久了一秒内连续截屏换台把老设备卡住
+                // 忽略长按连发，避免老人按久了一秒内连续换台把老设备卡住
                 if (event.repeatCount == 0) {
                     switchChannel(delta)
                 }
@@ -312,21 +330,18 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         showChannelCard(channel.name)
 
         if (!isPlaying) {
-            loadChannelPage(channel)
+            loadChannel(channel)
             return
         }
-        player.switchChannel(channel.pid) {
-            loadChannelPage(channel)
-        }
+        player.switch(channel)
     }
 
-    private fun loadChannelPage(channel: Channel, hint: String = loadingText(channel.name)) {
+    private fun loadChannel(channel: Channel, hint: String = loadingText(channel.name)) {
         handler.removeCallbacks(delayedRetryRunnable)
         isPlaying = false
         status.text = hint
         cover.visibility = View.VISIBLE
-        player.view.visibility = View.INVISIBLE
-        player.load(channel.pid)
+        player.load(channel)
     }
 
     private fun showChannelCard(text: String, durationMs: Long = CHANNEL_CARD_DURATION_MS) {
@@ -342,39 +357,28 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         consecutiveRecoveryCount = 0
         isPlaying = true
         cover.visibility = View.GONE
-        player.view.visibility = View.VISIBLE
     }
 
     override fun onStalled(reason: String) {
         if (isFinishing || isDestroyed) return
+        status.text = "网络较慢，正在连接…"
+    }
+
+    override fun onError(reason: String) {
+        if (isFinishing || isDestroyed) return
         val channel = channels.getOrNull(channelIndex)
         if (channel != null && consecutiveRecoveryCount < 1) {
             consecutiveRecoveryCount++
-            Log.d(TAG, "initial load stalled, auto-retry ${channel.name}")
-            loadChannelPage(channel, hint = "网络较慢，正在重试 ${channel.name}…")
+            Log.d(TAG, "play error ($reason), auto-retry ${channel.name}")
+            loadChannel(channel, hint = "节目暂时看不了，正在重试 ${channel.name}…")
             return
         }
         status.text = "节目暂时看不了，请按确定键或轻点屏幕切换其他频道"
     }
 
     /**
-     * 页内换台失败（取流超时）时整页重载目标频道。
-     * 重载走的是初始播放流程，慢一点但能自愈；老人不需要再做任何操作。
-     */
-    override fun onSwitchFailed() {
-        if (isFinishing || isDestroyed) return
-        val channel = channels.getOrNull(channelIndex)
-        if (channel == null) {
-            showChannelCard("换台没成功，请再按一次")
-            return
-        }
-        Log.d(TAG, "switch failed, reload ${channel.name}")
-        loadChannelPage(channel)
-    }
-
-    /**
-     * 播放中途断流且原地重拉无效时触发：先立即重载，连续多次失败后拉长重试间隔，
-     * 避免断网时反复刷新网页消耗老设备电量和 CPU。
+     * 播放中途断流：先立即重载，连续多次失败后拉长重试间隔，
+     * 避免断网时反复重连消耗老设备电量和 CPU。
      */
     override fun onStreamLost() {
         if (isFinishing || isDestroyed) return
@@ -386,13 +390,12 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
 
         if (consecutiveRecoveryCount <= MAX_IMMEDIATE_RECOVERIES) {
             Log.d(TAG, "stream lost (#$consecutiveRecoveryCount), reload ${channel.name}")
-            loadChannelPage(channel, hint = "画面卡住了，正在重新连接 ${channel.name}…")
+            loadChannel(channel, hint = "画面卡住了，正在重新连接 ${channel.name}…")
         } else {
             Log.d(TAG, "stream lost repeatedly (#$consecutiveRecoveryCount), backoff retry")
             isPlaying = false
             status.text = "网络好像断了，稍后自动重连…"
             cover.visibility = View.VISIBLE
-            player.view.visibility = View.INVISIBLE
             handler.removeCallbacks(delayedRetryRunnable)
             handler.postDelayed(delayedRetryRunnable, BACKOFF_RETRY_DELAY_MS)
         }
@@ -415,7 +418,7 @@ class PlayerActivity : Activity(), YspWebPlayer.Listener {
         }
         handler.removeCallbacksAndMessages(null)
         channelDrawer.destroy()
-        player.destroy()
+        player.release()
         super.onDestroy()
     }
 

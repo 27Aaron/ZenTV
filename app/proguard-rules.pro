@@ -1,9 +1,3 @@
-# 保留 @JavascriptInterface 标注的方法与注解，防止 Release 包 R8 混淆后网页 JS 无法回调原生层
--keepattributes *Annotation*
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
-
 # cKey 的 JNI 桥：native 按类名+方法名查找符号，改名会导致 UnsatisfiedLinkError。
 -keep class com.tencent.qqlive.tvkplayer.vinfo.ckey.** { *; }
 
