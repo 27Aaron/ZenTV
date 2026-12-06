@@ -25,6 +25,7 @@ import android.window.OnBackInvokedDispatcher
 import com.yangshipin.player.ckey.CKey
 import com.yangshipin.player.data.Channel
 import com.yangshipin.player.data.Channels
+import com.yangshipin.player.data.YspClient
 import com.yangshipin.player.player.NativePlayer
 import kotlin.math.abs
 
@@ -102,6 +103,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     switchToIndex(targetIdx)
                 }
             },
+            onQualitySelected = { fn -> applyQuality(fn) },
         )
         setContentView(buildContentView())
         hideSystemBars()
@@ -349,6 +351,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelCard.text = text
         channelCard.visibility = View.VISIBLE
         handler.postDelayed(hideCardRunnable, durationMs)
+    }
+
+    override fun onDefinitions(definitions: List<YspClient.Definition>, currentFn: String) {
+        if (isFinishing || isDestroyed) return
+        channelDrawer.setDefinitions(definitions, currentFn)
+    }
+
+    /** 切换画质：重新取流 */
+    private fun applyQuality(fn: String) {
+        if (fn == player.defn) return
+        Log.d(TAG, "quality -> $fn")
+        player.switchQuality(fn)
     }
 
     override fun onPlaying() {

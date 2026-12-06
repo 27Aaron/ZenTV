@@ -17,17 +17,20 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.yangshipin.player.data.Channel
 import com.yangshipin.player.data.Channels
+import com.yangshipin.player.data.YspClient
+import com.yangshipin.player.player.AudioCapability
 
 /**
  * 播放页左侧半透明选台侧边栏。
  *
- * 遥控器按确定键/菜单键呼出，左右键切分组（央视 / 卫视 / 国际），
+ * 遥控器按确定键/菜单键呼出，左右键切分组（央视 / 卫视 / 国际 / 画质），
  * 上下键移动焦点，确定键立即换台，返回键或 8 秒无操作自动收起。
  */
 class ChannelDrawer(
     private val context: Context,
     private val channels: List<Channel>,
     private val onChannelSelected: (Channel) -> Unit,
+    private val onQualitySelected: (String) -> Unit,
 ) {
 
     private val groups: List<String> = Channels.groups(channels)
@@ -44,6 +47,13 @@ class ChannelDrawer(
 
     private var activeGroupIndex = 0
     private var playingPid: String? = null
+
+    /** 当前频道的画质清单，服务端下发，随频道变化 */
+    private var definitions: List<YspClient.Definition> = emptyList()
+    private var currentFn: String = ""
+
+    /** 画质页排在分组标签最后 */
+    private val qualityIndex: Int get() = groups.size
 
     val view: View
         get() = root
@@ -79,6 +89,9 @@ class ChannelDrawer(
             groupTabViews.add(tab)
             groupTabsRow.addView(tab)
         }
+        val qualityTab = createGroupTab("画质", qualityIndex)
+        groupTabViews.add(qualityTab)
+        groupTabsRow.addView(qualityTab)
         panel.addView(
             groupTabsRow,
             LinearLayout.LayoutParams(
@@ -164,6 +177,27 @@ class ChannelDrawer(
         handler.removeCallbacksAndMessages(null)
     }
 
+    fun setDefinitions(list: List<YspClient.Definition>, current: String) {
+        definitions = list
+        currentFn = current
+        if (isOpen && activeGroupIndex == qualityIndex) {
+            renderActiveGroup()
+        }
+    }
+
+    /**
+     * 挑出要显示的档位：纯音轨没有画面，放不出声音的那档选了也没用，都不摆。
+     */
+    private fun visibleDefinitions(): List<YspClient.Definition> {
+        return definitions.filter { def ->
+            when {
+                def.fn == "audio" -> false
+                def.acode == AudioCapability.AC_AV3A && !AudioCapability.supportsAv3a() -> false
+                else -> true
+            }
+        }
+    }
+
     /**
      * 侧边栏打开时优先处理按键：左右切分组、返回/菜单关闭；
      * 上下键与确定键交回系统焦点处理（同时重置自动收起计时）。
@@ -191,8 +225,8 @@ class ChannelDrawer(
     }
 
     private fun switchGroup(delta: Int) {
-        if (groups.size <= 1) return
-        activeGroupIndex = (activeGroupIndex + delta + groups.size) % groups.size
+        if (groupTabViews.size <= 1) return
+        activeGroupIndex = (activeGroupIndex + delta + groupTabViews.size) % groupTabViews.size
         renderActiveGroup()
     }
 
@@ -211,6 +245,11 @@ class ChannelDrawer(
         }
 
         channelListContainer.removeAllViews()
+        if (activeGroupIndex == qualityIndex) {
+            renderQualityList()
+            return
+        }
+
         val groupName = groups.getOrNull(activeGroupIndex) ?: return
         val groupChannels = channelsByGroup[groupName].orEmpty()
 
@@ -218,6 +257,36 @@ class ChannelDrawer(
         groupChannels.forEach { channel ->
             val isCurrent = channel.pid == playingPid
             val itemView = createChannelItem(channel, isCurrent)
+            if (isCurrent) focusTarget = itemView
+            channelListContainer.addView(itemView)
+        }
+
+        val target = focusTarget ?: channelListContainer.getChildAt(0)
+        target?.post {
+            target.requestFocus()
+            val scrollY = (target.top - channelScroll.height / 3).coerceAtLeast(0)
+            channelScroll.scrollTo(0, scrollY)
+        }
+    }
+
+    private fun renderQualityList() {
+        val visible = visibleDefinitions()
+        if (visible.isEmpty()) {
+            val tip = TextView(context).apply {
+                text = "暂时没有可选的画质"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setTextColor(0x99FFFFFF.toInt())
+                gravity = Gravity.CENTER
+                setPadding(context.dp(12), context.dp(24), context.dp(12), context.dp(24))
+            }
+            channelListContainer.addView(tip)
+            return
+        }
+
+        var focusTarget: View? = null
+        visible.forEach { def ->
+            val isCurrent = def.fn == currentFn
+            val itemView = createQualityItem(def, isCurrent)
             if (isCurrent) focusTarget = itemView
             channelListContainer.addView(itemView)
         }
@@ -271,6 +340,28 @@ class ChannelDrawer(
             setOnClickListener {
                 close()
                 onChannelSelected(channel)
+            }
+        }
+    }
+
+    /** 画质条目，显示名直接用服务端给的 fnname */
+    private fun createQualityItem(def: YspClient.Definition, isCurrent: Boolean): TextView {
+        return TextView(context).apply {
+            text = if (isCurrent) "▶ ${def.name}" else def.name
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(if (isCurrent) 0xFFFFD54F.toInt() else Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isFocusableInTouchMode = false
+            setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(14))
+            background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = context.dp(8) }
+            setOnClickListener {
+                close()
+                onQualitySelected(def.fn)
             }
         }
     }

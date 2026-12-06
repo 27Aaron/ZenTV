@@ -40,6 +40,9 @@ class NativePlayer(
 
         /** 播放中途断流 */
         fun onStreamLost()
+
+        /** 服务端下发了该频道的画质清单 */
+        fun onDefinitions(definitions: List<YspClient.Definition>, currentFn: String)
     }
 
     /** 当前画质档位，取流参数 defn 的取值 */
@@ -151,6 +154,7 @@ class NativePlayer(
                     return@Thread
                 }
                 lastUrl = info.url
+                mainHandler.post { listener.onDefinitions(info.definitions, info.defn) }
                 applyUrl(info.url)
             } catch (t: Throwable) {
                 Log.e(TAG, "resolve failed for ${channel.name}", t)
@@ -205,6 +209,16 @@ class NativePlayer(
     /** 起始画质，取流前设置 */
     fun setDefn(fn: String) {
         defn = fn
+    }
+
+    /** 换画质：重新取流，复用同一个播放器实例 */
+    fun switchQuality(fn: String) {
+        if (fn == defn) return
+        defn = fn
+        val channel = currentChannel ?: return
+        val generation = ++playbackGeneration
+        lastUrl = null
+        resolveAsync(channel, generation)
     }
 
     companion object {

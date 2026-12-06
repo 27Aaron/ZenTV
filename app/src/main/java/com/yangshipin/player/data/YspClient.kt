@@ -19,6 +19,22 @@ class YspClient {
         val defn: String,
         val code: Int,
         val msg: String,
+        val definitions: List<Definition> = emptyList(),
+    )
+
+    /**
+     * 服务端下发的画质档位。
+     *
+     * @param fn 取流参数 defn 的取值
+     * @param name 显示名，就是官方界面上的那句话
+     * @param id 该档位的流 id
+     * @param acode 音轨编码，16 是 AVS Audio Vivid 3A
+     */
+    data class Definition(
+        val fn: String,
+        val name: String,
+        val id: Long,
+        val acode: Int,
     )
 
     companion object {
@@ -94,8 +110,35 @@ class YspClient {
             if (revoi.length >= 32) playurl += "&revoi=$revoi&encrypt=0"
         }
         val actualDefn = obj.optString("defn").ifBlank { normalized }
+        val definitions = parseDefinitions(obj)
         Log.i(TAG, "resolve ch=${channel.name} defn=$actualDefn url=$playurl")
-        return PlayInfo(playurl, actualDefn, iretcode, errinfo)
+        return PlayInfo(playurl, actualDefn, iretcode, errinfo, definitions)
+    }
+
+    /**
+     * 解析服务端下发的画质清单。
+     *
+     * formats 里每条对应一路流，`fn` 就是取流参数 defn 的取值，`id` 是该路的流 id，
+     * `fnname` 是官方界面上显示的那句话。
+     */
+    private fun parseDefinitions(obj: JSONObject): List<Definition> {
+        val arr = obj.optJSONArray("formats") ?: return emptyList()
+        val result = ArrayList<Definition>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val fn = o.optString("fn")
+            if (fn.isBlank()) continue
+            val name = o.optString("fnname").trim().ifBlank { fn.uppercase(java.util.Locale.US) }
+            result.add(
+                Definition(
+                    fn = fn,
+                    name = name,
+                    id = o.optLong("id"),
+                    acode = o.optInt("acode"),
+                )
+            )
+        }
+        return result
     }
 
     private fun buildUrl(c: Channel, defn: String, ts: Long, ckey: String, flowId: String): String {
