@@ -33,7 +33,7 @@ AGP 9 内置 Kotlin 编译，不要再引入 `org.jetbrains.kotlin.android` 插�
 - `data/YspClient.kt`：请求 `liveinfo.ysp.cctv.cn`（**DLNA 通道**）拿播放地址，37 个参数，参数值原样拼进 query 不做 URL 编码。
 - `data/ProgramClient.kt`：节目单的 JCE 请求和解包；`data/ProgramGuide.kt`：节目单缓存和「现在/下一档」的判断。细节见下面「节目单」一节。
 - `com/qq/taf/jce/`：JCE 报文的编解码（`JceInputStream` / `JceOutputStream` / `JceStruct`）；`com/tencent/videolite/android/datamodel/cctvjce/`：节目单用到的报文结构。
-- `ckey/`：cKey 生成与身份处理（`CKey.kt` / `BssIdentity.kt` / `IdentityContext.kt` / `IdentityPm.java`）。细节见下面「身份」一节。
+- `ckey/`：cKey 生成与身份处理（`CKey.kt` / `BssIdentity.kt` / `IdentityContext.kt` / `IdentityPm.kt`）。细节见下面「身份」一节。
 - `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；`player/VendorCodecSelector.kt` 硬解优先；`player/AudioCapability.kt` 判断某一档的音轨放不放得出来。
 - `com/tencent/qqlive/tvkplayer/vinfo/ckey/`：cKey 的 JNI 桥和 guard 的 Kotlin 实现（`CKeyFacade` / `CKeyGuard` / `GuardCodec` / `comm/`）。**这些类名和 native 侧一一对应，不能改名**，见 `app/proguard-rules.pro`。
 
