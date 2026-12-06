@@ -25,6 +25,7 @@ object Channels {
     internal const val PREFS_NAME = "ysp_prefs"
 
     private const val KEY_LAST_PID = "last_pid"
+    private const val KEY_LAST_DEFN = "last_defn"
 
     /** 清单里没写分组时归到这一组 */
     private const val DEFAULT_GROUP = "其他"
@@ -83,6 +84,27 @@ object Channels {
         val list = all(context)
         val pid = lastPid(context)
         return list.firstOrNull { it.pid == pid } ?: list.first()
+    }
+
+    /**
+     * 上次选的画质档位，没选过就是默认档。
+     *
+     * 画质清单是服务端按频道下发的，这里存的档位别的频道不一定有；
+     * 请求一个没有的档位，服务端不报错，会自己回退到有的档位。
+     */
+    fun lastDefn(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_DEFN, null)
+            ?: YspClient.DEFAULT_DEFN
+
+    fun saveLastDefn(context: Context, fn: String) {
+        if (fn.isEmpty() || fn == lastDefn(context)) return
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_DEFN, fn)
+            .apply()
     }
 
     private fun loadFromAssets(context: Context): List<Channel> {
