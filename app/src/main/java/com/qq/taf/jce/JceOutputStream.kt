@@ -1,7 +1,6 @@
 package com.qq.taf.jce
 
 import java.nio.ByteBuffer
-import java.nio.charset.Charset
 
 /**
  * JCE 报文写入器。
@@ -12,20 +11,7 @@ import java.nio.charset.Charset
  */
 class JceOutputStream(capacity: Int = 128) {
 
-    private var buffer: ByteBuffer = ByteBuffer.allocate(capacity)
-
-    /** 字符串编码，默认 UTF-8（央视频的接口用的就是它）。 */
-    var serverEncoding: String = "UTF-8"
-        set(value) {
-            field = value
-            charset = try {
-                Charset.forName(value)
-            } catch (e: IllegalArgumentException) {
-                Charsets.UTF_8
-            }
-        }
-
-    private var charset: Charset = Charsets.UTF_8
+    private var buffer: ByteBuffer = ByteBuffer.allocate(capacity.coerceAtLeast(16))
 
     fun toByteArray(): ByteArray {
         val out = ByteArray(buffer.position())
@@ -90,7 +76,7 @@ class JceOutputStream(capacity: Int = 128) {
     }
 
     fun writeString(value: String, tag: Int) {
-        val bytes = value.toByteArray(charset)
+        val bytes = value.toByteArray(Charsets.UTF_8)
         reserve(bytes.size + 10)
         if (bytes.size > 255) {
             writeHead(TYPE_STRING4, tag)
@@ -103,7 +89,7 @@ class JceOutputStream(capacity: Int = 128) {
     }
 
     fun writeBytes(value: ByteArray, tag: Int) {
-        reserve(value.size + 8)
+        reserve(value.size + 10)
         writeHead(TYPE_SIMPLE_LIST, tag)
         writeHead(TYPE_BYTE, 0)
         writeInt(value.size, 0)
@@ -169,7 +155,11 @@ class JceOutputStream(capacity: Int = 128) {
 
     private fun reserve(size: Int) {
         if (buffer.remaining() < size) {
-            val grown = ByteBuffer.allocate((buffer.capacity() + size) * 2)
+            val needed = buffer.position().toLong() + size
+            val grownSize = maxOf(needed, (buffer.capacity().toLong() + size) * 2L)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+            if (grownSize < needed) throw JceEncodeException("buffer overflow: $needed")
+            val grown = ByteBuffer.allocate(grownSize.toInt())
             grown.put(buffer.array(), 0, buffer.position())
             buffer = grown
         }

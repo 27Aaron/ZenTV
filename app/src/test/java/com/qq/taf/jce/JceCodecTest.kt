@@ -414,8 +414,6 @@ class JceCodecTest {
             appId = "1200013"
             guid = "0123456789abcdef0123456789abcdef"
             qua = QUA().apply { clientKey = "key" }
-            token = emptyList()
-            extentAccountList = emptyList()
             oemPlatform = 0
         }
         val request = TVProgramRecentListRequest().apply { tvpids = listOf("600001859", "600001801") }
@@ -539,6 +537,137 @@ class JceCodecTest {
             JceOutputStream().writeInt(1, -1)
             fail("应该抛 JceEncodeException")
         } catch (e: JceEncodeException) {
+        }
+    }
+
+    // ---- 新增：反例回归与随机属性测试 ----
+
+    @Test
+    fun skippingTruncatedFixedWidthFieldsThrowsJceDecodeException() {
+        // 之前 skip() 缺少边界检查，跳过被截断的定长字段会抛 IllegalArgumentException 而非 JceDecodeException
+        val truncatedFixedTypes = listOf(
+            bytes(TYPE_BYTE),
+            bytes(TYPE_SHORT, 0x01),
+            bytes(TYPE_INT, 0x01, 0x02),
+            bytes(TYPE_LONG, 0x01, 0x02, 0x03, 0x04),
+            bytes(TYPE_FLOAT, 0x01),
+            bytes(TYPE_DOUBLE, 0x01, 0x02, 0x03),
+        )
+        for (raw in truncatedFixedTypes) {
+            expectDecodeError(raw) { it.readInt(1, false) }
+        }
+    }
+
+    @Test
+    fun deeplyNestedListAndMapSkipsDoNotOverflowStack() {
+        // 之前 skipField(TYPE_LIST / TYPE_MAP) 未计入 MAX_DEPTH，30KB 恶意报文即可触发 StackOverflowError
+        val nestedList = ByteArray(30_000) { i ->
+            when (i % 3) {
+                0 -> TYPE_LIST.toByte()
+                1 -> TYPE_BYTE.toByte()
+                else -> 1
+            }
+        }
+        expectDecodeError(nestedList) { it.readInt(1, false) }
+
+        val nestedMap = ByteArray(40_000) { i ->
+            when (i % 4) {
+                0 -> TYPE_MAP.toByte()
+                1 -> TYPE_BYTE.toByte()
+                2 -> 1
+                else -> TYPE_ZERO.toByte()
+            }
+        }
+        expectDecodeError(nestedMap) { it.readInt(1, false) }
+    }
+
+    @Test
+    fun structEndInsideSkippedCollectionIsRejected() {
+        // 之前 skipField(TYPE_STRUCT_END) 直接返回 Unit，导致列表吞掉外层结构体的结束标记
+        val crafted = bytes(
+            TYPE_STRUCT_BEGIN,
+            TYPE_LIST, TYPE_BYTE, 0x02, TYPE_ZERO, TYPE_STRUCT_END,
+            0x10, 0x2A, // 本应属于外层的 tag 1
+        )
+        expectDecodeError(crafted) { it.readStruct(0) { FirstOnly() } }
+    }
+
+    @Test
+    fun truncatedTwoByteHeaderIsRejectedEvenForOptionalField() {
+        // 之前 peekHead 看到 0xF0 缺第二字节时返回 null，被静默当成「字段不存在」
+        expectDecodeError(bytes(0xF0)) { it.readInt(15, false) }
+    }
+
+    @Test
+    fun tagAbove255IsRejectedWhenWriting() {
+        try {
+            JceOutputStream().writeInt(1, 256)
+            fail("tag >= 256 应该抛 JceEncodeException")
+        } catch (_: JceEncodeException) {
+        }
+    }
+
+    @Test
+    fun propertyRandomAndMutatedBytesNeverThrowUnexpectedExceptions() {
+        // 总安全属性：任意随机字节流或被变异的合法报文，只能正常返回或抛 JceDecodeException，
+        // 绝不能抛 IllegalArgumentException / BufferUnderflowException / IndexOutOfBounds / StackOverflow / OOM
+        val rng = java.util.Random(0xC0DEC2026L)
+        val valid = encode(sample())
+        repeat(1000) { trial ->
+            val payload = if (trial % 2 == 0) {
+                ByteArray(rng.nextInt(128)) { rng.nextInt(256).toByte() }
+            } else {
+                val copy = valid.copyOf(rng.nextInt(valid.size + 1))
+                repeat(rng.nextInt(5)) {
+                    if (copy.isNotEmpty()) copy[rng.nextInt(copy.size)] = rng.nextInt(256).toByte()
+                }
+                copy
+            }
+            val decoders: List<(JceInputStream) -> Unit> = listOf(
+                { Everything().readFrom(it) },
+                { ResponseCommand().readFrom(it) },
+                { TVProgramRecentListResponse().readFrom(it) },
+                { it.readInt(rng.nextInt(256), false) },
+                { it.readString(rng.nextInt(256), false) },
+            )
+            for (decode in decoders) {
+                try {
+                    decode(JceInputStream(payload))
+                } catch (_: JceDecodeException) {
+                    // 合法拒收
+                } catch (t: Throwable) {
+                    fail("trial=$trial threw ${t.javaClass.name}: ${t.message}")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun propertyRoundTripAllTagsAndBoundaryValues() {
+        val rng = java.util.Random(0xBEEF1234L)
+        val edgeInts = intArrayOf(Int.MIN_VALUE, -32769, -32768, -129, -128, -1, 0, 1, 127, 128, 32767, 32768, Int.MAX_VALUE)
+        val edgeLongs = longArrayOf(Long.MIN_VALUE, Int.MIN_VALUE.toLong() - 1, 0L, Int.MAX_VALUE.toLong() + 1, Long.MAX_VALUE)
+        repeat(300) {
+            val tagInt = rng.nextInt(256)
+            val tagLong = (tagInt + 1).coerceAtMost(255)
+            val iv = edgeInts[rng.nextInt(edgeInts.size)]
+            val lv = edgeLongs[rng.nextInt(edgeLongs.size)]
+            val str = buildString {
+                repeat(rng.nextInt(40)) {
+                    append(if (rng.nextBoolean()) ('a' + rng.nextInt(26)) else ('一'.code + rng.nextInt(100)).toChar())
+                }
+            }
+            val os = JceOutputStream(16)
+            os.writeInt(iv, tagInt)
+            if (tagLong > tagInt) os.writeLong(lv, tagLong)
+            val wire = os.toByteArray()
+            val input = JceInputStream(wire)
+            assertEquals(iv, input.readInt(tagInt, true))
+            if (tagLong > tagInt) assertEquals(lv, input.readLong(tagLong, true))
+
+            val osStr = JceOutputStream(16)
+            osStr.writeString(str, tagInt)
+            assertEquals(str, JceInputStream(osStr.toByteArray()).readString(tagInt, true))
         }
     }
 

@@ -4,7 +4,7 @@ import com.qq.taf.jce.JceInputStream
 import com.qq.taf.jce.JceOutputStream
 import com.qq.taf.jce.JceStruct
 
-/** 客户端环境信息。 */
+/** 客户端环境信息（只保留线上会序列化出来的字段；原空结构体字段 15/19 始终缺省）。 */
 class QUA : JceStruct() {
     var versionName: String = ""
     var versionCode: String = ""
@@ -21,11 +21,9 @@ class QUA : JceStruct() {
     var idfa: String? = ""
     var omgId: String? = ""
     var extent: String? = ""
-    var extentData: ExtentData? = null
     var clientKey: String? = ""
     var mac: String? = ""
     var serverid: String? = ""
-    var coordinates: Coordinates? = null
     var deviceId: String? = ""
     var deviceModel: String? = ""
     var deviceType: Int = 0
@@ -53,11 +51,9 @@ class QUA : JceStruct() {
         idfa = input.readString(12, false)
         omgId = input.readString(13, false)
         extent = input.readString(14, false)
-        extentData = input.readStructOrNull(15) { ExtentData() }
         clientKey = input.readString(16, false)
         mac = input.readString(17, false)
         serverid = input.readString(18, false)
-        coordinates = input.readStructOrNull(19) { Coordinates() }
         deviceId = input.readString(20, false)
         deviceModel = input.readString(21, false)
         deviceType = input.readInt(22, false)
@@ -86,11 +82,9 @@ class QUA : JceStruct() {
         idfa?.let { output.writeString(it, 12) }
         omgId?.let { output.writeString(it, 13) }
         extent?.let { output.writeString(it, 14) }
-        extentData?.let { output.writeStruct(it, 15) }
         clientKey?.let { output.writeString(it, 16) }
         mac?.let { output.writeString(it, 17) }
         serverid?.let { output.writeString(it, 18) }
-        coordinates?.let { output.writeStruct(it, 19) }
         deviceId?.let { output.writeString(it, 20) }
         deviceModel?.let { output.writeString(it, 21) }
         output.writeInt(deviceType, 22)

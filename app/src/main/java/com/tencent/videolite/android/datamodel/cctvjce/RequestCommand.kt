@@ -8,17 +8,14 @@ import com.qq.taf.jce.JceStruct
 class RequestCommand : JceStruct() {
     var head: RequestHead = RequestHead()
     var body: ByteArray? = null
-    var businessHead: BusinessHead? = null
 
     override fun readFrom(input: JceInputStream) {
         head = input.readStruct(0) { RequestHead() }
         body = input.readBytes(1, false)
-        businessHead = input.readStructOrNull(2) { BusinessHead() }
     }
 
     override fun writeTo(output: JceOutputStream) {
         output.writeStruct(head, 0)
         body?.let { output.writeBytes(it, 1) }
-        businessHead?.let { output.writeStruct(it, 2) }
     }
 }

@@ -26,8 +26,12 @@ internal object Http {
     /** 这几个接口正常只回几 KB，超过这个数当成坏应答 */
     private const val MAX_RESPONSE_BYTES = 1 shl 20
 
-    /** 非 2xx 时最多带这么多字符的错误体进异常信息，够看出是网关还是服务端拒的 */
+    /** 非 2xx 时最多只读这么点错误体，既够定位问题也不会在超大错误页上白占内存或丢失摘要 */
+    private const val MAX_ERROR_BYTES = 1024
     private const val MAX_ERROR_CHARS = 200
+
+    private const val MIN_INIT_BUF = 4096
+    private const val MAX_INIT_BUF = 65536
 
     class HttpException(message: String) : IOException(message)
 
@@ -35,7 +39,13 @@ internal object Http {
         val conn = open(url, timeoutMs)
         try {
             checkResponse(conn)
-            return conn.inputStream.use { readLimited(it).toString(Charsets.UTF_8.name()) }
+            val contentLength = conn.contentLength
+            if (contentLength > MAX_RESPONSE_BYTES) {
+                throw IOException("response too large: $contentLength")
+            }
+            return conn.inputStream.use {
+                readLimited(it, MAX_RESPONSE_BYTES, contentLength).toString(Charsets.UTF_8.name())
+            }
         } finally {
             conn.disconnect()
         }
@@ -51,6 +61,7 @@ internal object Http {
         val conn = open(url, timeoutMs)
         conn.requestMethod = "POST"
         conn.doOutput = true
+        conn.setFixedLengthStreamingMode(body.size)
         conn.setRequestProperty("Content-Type", contentType)
         for ((name, value) in headers) {
             conn.setRequestProperty(name, value)
@@ -58,7 +69,13 @@ internal object Http {
         try {
             conn.outputStream.use { it.write(body) }
             checkResponse(conn)
-            return conn.inputStream.use { readLimited(it).toByteArray() }
+            val contentLength = conn.contentLength
+            if (contentLength > MAX_RESPONSE_BYTES) {
+                throw IOException("response too large: $contentLength")
+            }
+            return conn.inputStream.use {
+                readLimited(it, MAX_RESPONSE_BYTES, contentLength).toByteArray()
+            }
         } finally {
             conn.disconnect()
         }
@@ -75,7 +92,7 @@ internal object Http {
         val code = conn.responseCode
         if (code in 200..299) return
         val error = try {
-            conn.errorStream?.use { readLimited(it).toString(Charsets.UTF_8.name()) }
+            conn.errorStream?.use { readSnippet(it, MAX_ERROR_BYTES) }
         } catch (e: IOException) {
             null
         }
@@ -83,13 +100,33 @@ internal object Http {
         throw HttpException("HTTP $code" + if (brief.isEmpty()) "" else " $brief")
     }
 
-    private fun readLimited(input: InputStream): ByteArrayOutputStream {
-        val out = ByteArrayOutputStream()
+    private fun readSnippet(input: InputStream, limit: Int): String {
+        val buf = ByteArray(limit)
+        var total = 0
+        while (total < limit) {
+            val n = input.read(buf, total, limit - total)
+            if (n < 0) break
+            total += n
+        }
+        return String(buf, 0, total, Charsets.UTF_8)
+    }
+
+    private fun readLimited(
+        input: InputStream,
+        maxBytes: Int,
+        contentLengthHint: Int,
+    ): ByteArrayOutputStream {
+        val initial = if (contentLengthHint > 0) {
+            contentLengthHint.coerceIn(MIN_INIT_BUF, MAX_INIT_BUF)
+        } else {
+            MIN_INIT_BUF
+        }
+        val out = ByteArrayOutputStream(initial)
         val buf = ByteArray(8192)
         while (true) {
             val n = input.read(buf)
             if (n < 0) break
-            if (out.size() + n > MAX_RESPONSE_BYTES) throw IOException("response too large")
+            if (out.size() + n > maxBytes) throw IOException("response too large")
             out.write(buf, 0, n)
         }
         return out

@@ -12,6 +12,10 @@ data class Channel(
     val group: String,
 )
 
+/** Android 的 org.json.JSONObject.optString 遇到 JSON null 会返回字面量 "null"，这里统一转成空串。 */
+internal fun JSONObject.optNonNullString(key: String): String =
+    if (isNull(key)) "" else optString(key)
+
 /**
  * 频道仓库：从 assets/channels.json 加载全部免费频道（缓存一次），
  * 并记住上次观看的频道和上次选的画质，打开 App 直达直播。
@@ -28,9 +32,9 @@ object Channels {
     private const val KEY_LAST_DEFN = "last_defn"
 
     /** 清单里没写分组时归到这一组 */
-    private const val DEFAULT_GROUP = "其他"
+    internal const val DEFAULT_GROUP = "其他"
 
-    private val FALLBACK = listOf(
+    internal val FALLBACK = listOf(
         Channel("CCTV1", "600001859", "2024078201", "央视"),
     )
 
@@ -39,9 +43,10 @@ object Channels {
 
     fun all(context: Context): List<Channel> {
         cached?.let { return it }
-        val loaded = orderByGroup(loadFromAssets(context.applicationContext))
-        cached = loaded
-        return loaded
+        synchronized(this) {
+            cached?.let { return it }
+            return orderByGroup(loadFromAssets(context.applicationContext)).also { cached = it }
+        }
     }
 
     /**
@@ -50,7 +55,7 @@ object Channels {
      * 上下键换台按这个列表走，分组不连续会让人从卫视跳回央视。
      * 组内顺序保持清单原样。
      */
-    private fun orderByGroup(list: List<Channel>): List<Channel> {
+    internal fun orderByGroup(list: List<Channel>): List<Channel> {
         // 同一个 pid 出现两次的话，选台列表里会有两行、换台却只会落到第一行，只留第一条
         val grouped = list.distinctBy { it.pid }.groupBy { it.group }
         val result = ArrayList<Channel>(list.size)
@@ -96,20 +101,31 @@ object Channels {
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_LAST_DEFN, null)
+            ?.let { YspClient.normalizeDefn(it) }
             ?: YspClient.DEFAULT_DEFN
 
     fun saveLastDefn(context: Context, fn: String) {
-        if (fn.isEmpty() || fn == lastDefn(context)) return
+        val normalized = YspClient.normalizeDefn(fn)
+        if (normalized == lastDefn(context)) return
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_LAST_DEFN, fn)
+            .putString(KEY_LAST_DEFN, normalized)
             .apply()
     }
 
     private fun loadFromAssets(context: Context): List<Channel> {
         return try {
             val raw = context.assets.open(ASSET_FILE).bufferedReader().use { it.readText() }
+            parseChannelsJson(raw)
+        } catch (e: Exception) {
+            Log.e(TAG, "failed to load $ASSET_FILE", e)
+            FALLBACK
+        }
+    }
+
+    internal fun parseChannelsJson(raw: String): List<Channel> {
+        return try {
             val array = JSONArray(raw)
             val result = ArrayList<Channel>(array.length())
             for (i in 0 until array.length()) {
@@ -124,7 +140,7 @@ object Channels {
             }
             if (result.isEmpty()) FALLBACK else result
         } catch (e: Exception) {
-            Log.e(TAG, "failed to load $ASSET_FILE", e)
+            Log.e(TAG, "failed to parse $ASSET_FILE", e)
             FALLBACK
         }
     }
@@ -133,17 +149,22 @@ object Channels {
      * pid 和 cnlid 会原样拼进取流地址（不做 URL 编码），所以只认纯数字；
      * 名字、分组只是显示用，去掉首尾空白即可。
      */
-    private fun parseChannel(item: JSONObject): Channel? {
-        val name = item.optString("name").trim()
-        val pid = item.optString("pid").trim()
+    internal fun parseChannel(item: JSONObject): Channel? {
+        val name = item.optNonNullString("name").trim()
+        val pid = item.optNonNullString("pid").trim()
         // 旧数据里的字段名，是同一个值
-        val cnlid = item.optString("cnlid").trim().ifBlank { item.optString("streamId").trim() }
-        val group = item.optString("group").trim().ifBlank { DEFAULT_GROUP }
-        val idsAreNumeric = (pid + cnlid).all { it in '0'..'9' }
-        return if (name.isEmpty() || pid.isEmpty() || cnlid.isEmpty() || !idsAreNumeric) {
-            null
-        } else {
-            Channel(name, pid, cnlid, group)
+        val cnlid = item.optNonNullString("cnlid").trim()
+            .ifBlank { item.optNonNullString("streamId").trim() }
+        val group = item.optNonNullString("group").trim().ifBlank { DEFAULT_GROUP }
+        if (name.isEmpty() || !isDigits(pid) || !isDigits(cnlid)) return null
+        return Channel(name, pid, cnlid, group)
+    }
+
+    private fun isDigits(s: String): Boolean {
+        if (s.isEmpty()) return false
+        for (i in 0 until s.length) {
+            if (s[i] !in '0'..'9') return false
         }
+        return true
     }
 }

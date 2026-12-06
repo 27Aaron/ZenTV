@@ -1,0 +1,200 @@
+package com.yangshipin.player.data
+
+import com.qq.taf.jce.JceOutputStream
+import com.tencent.videolite.android.datamodel.cctvjce.ResponseCommand
+import com.tencent.videolite.android.datamodel.cctvjce.ResponseHead
+import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
+import com.tencent.videolite.android.datamodel.cctvjce.TVProgramRecentListResponse
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.util.Random
+
+/**
+ * 数据层与节目单的属性测试：信封打包/拆包、gzip 炸弹防护、节目时间窗、URL 拼装安全、时钟格式化。
+ */
+class DataAndEpgPropertyTest {
+
+    private val client = ProgramClient("0123456789abcdef0123456789abcdef")
+
+    @Test
+    fun programClientEnvelopeRoundTripAndCorruptionRejection() {
+        val rng = Random(0xE46E109EL)
+        repeat(100) {
+            val payload = ByteArray(1 + rng.nextInt(4096)) { rng.nextInt(256).toByte() }
+            val env = client.wrapEnvelope(payload)
+            assertArrayEquals(payload, client.unpack(env))
+
+            // 破坏头魔数、尾魔数、总长、cmdId、错误码都必须被拒收
+            val badMagic = env.copyOf().apply { this[0] = 0x14 }
+            expectIllegalState { client.unpack(badMagic) }
+
+            val badTail = env.copyOf().apply { this[size - 1] = 0x04 }
+            expectIllegalState { client.unpack(badTail) }
+
+            val badErr = env.copyOf().apply { this[12] = 1 }
+            expectIllegalState { client.unpack(badErr) }
+
+            val badCmd = env.copyOf().apply { this[10] = (this[10].toInt() xor 1).toByte() }
+            expectIllegalState { client.unpack(badCmd) }
+        }
+    }
+
+    @Test
+    fun programClientRejectsGzipBombOverMaxPlainBytes() {
+        // 3 MiB 全零数据 gzip 后只有几 KB，unpack 必须在超过 2 MiB 时果断拒绝
+        val hugePayload = ByteArray(ProgramClient.MAX_PLAIN_BYTES + 4096)
+        val env = client.wrapEnvelope(hugePayload)
+        expectIllegalState { client.unpack(env) }
+    }
+
+    @Test
+    fun programClientFiltersOverflowAndBlankPrograms() {
+        val resp = TVProgramRecentListResponse().apply {
+            errCode = 0
+            intervalSec = 180
+            programInfos = mapOf(
+                "600001859" to listOf(
+                    TVProgramInfo().apply { title = "溢出节目"; startTimestamp = Long.MAX_VALUE - 5; duration = 100 },
+                    TVProgramInfo().apply { title = "   "; programTitle = "  "; startTimestamp = 1700000000; duration = 600 },
+                    TVProgramInfo().apply { title = "后一档"; programTitle = "真标题"; startTimestamp = 1700003600; duration = 1800 },
+                    TVProgramInfo().apply { title = "前一档"; programTitle = ""; startTimestamp = 1700000000; duration = 1800 },
+                ),
+            )
+        }
+        val body = JceOutputStream().apply { resp.writeTo(this) }.toByteArray()
+        val cmd = ResponseCommand().apply {
+            head = ResponseHead().apply { requestId = -1; cmdId = ProgramClient.CMD; errCode = 0; sUserid = "" }
+            this.body = body
+        }
+        val wire = JceOutputStream().apply { cmd.writeTo(this) }.toByteArray()
+        val guide = client.parsePrograms(wire)
+        val list = guide.programs.getValue("600001859")
+        assertEquals(listOf("前一档", "真标题"), list.map { it.title })
+        assertTrue(list[0].startAt < list[1].startAt)
+    }
+
+    @Test
+    fun programGuideCurrentNextAndGraceInvariants() {
+        // 明确反例：重叠节目 A=[1000..1580], B=[1100..1550] 在 now=1590 时应选更晚结束的 A
+        val overlapping = listOf(
+            Program("A", 1000, 580),
+            Program("B", 1100, 450),
+        )
+        assertEquals("A", ProgramGuide.pickCurrent(overlapping, 1590)?.title)
+
+        // 溢出保护：startAt + duration 逼近 Long.MAX_VALUE 不回绕成负数
+        val huge = listOf(Program("Max", Long.MAX_VALUE - 10, 100))
+        assertNotNull(ProgramGuide.pickCurrent(huge, Long.MAX_VALUE - 1))
+
+        // 失败退避在 elapsedRealtime == 0L 时也生效（修复 failedAtMs = 0L 哨兵 bug）
+        assertTrue(ProgramGuide.shouldSkipRefresh(nowMs = 0L, fetchedAtMs = -1L, ttlSec = 180L, failedAtMs = 0L))
+        assertFalse(ProgramGuide.shouldSkipRefresh(nowMs = 0L, fetchedAtMs = -1L, ttlSec = 180L, failedAtMs = -1L))
+
+        // TTL 夹紧属性
+        assertEquals(ProgramGuide.DEFAULT_TTL_SEC, ProgramGuide.clampTtl(0))
+        assertEquals(ProgramGuide.DEFAULT_TTL_SEC, ProgramGuide.clampTtl(59))
+        assertEquals(60L, ProgramGuide.clampTtl(60))
+        assertEquals(1800L, ProgramGuide.clampTtl(1800))
+        assertEquals(ProgramGuide.DEFAULT_TTL_SEC, ProgramGuide.clampTtl(1801))
+
+        // 随机节目表属性测试
+        val rng = Random(0xE960001L)
+        repeat(300) {
+            val base = 1_700_000_000L
+            val items = List(1 + rng.nextInt(8)) {
+                Program("P$it", base + rng.nextInt(10_000), 60L + rng.nextInt(3600))
+            }.sortedBy { it.startAt }
+            val now = base + rng.nextInt(12_000)
+            val cur = ProgramGuide.pickCurrent(items, now)
+            val nxt = ProgramGuide.pickNext(items, now)
+            if (cur != null) {
+                assertTrue(cur.startAt <= now)
+                assertTrue(now < cur.startAt + cur.durationSec + ProgramGuide.ENDED_GRACE_SEC)
+            }
+            if (nxt != null) {
+                assertTrue(nxt.startAt > now)
+                if (cur != null) assertNotEquals(cur, nxt)
+            }
+        }
+    }
+
+    @Test
+    fun yspClientUrlAndServerTimeInvariants() {
+        val channel = Channel("CCTV1", "600001859", "2024078201", "央视")
+        val url = YspClient.buildUrl(
+            c = channel,
+            defn = "FHD&injected=1",
+            ts = 1_700_000_000L,
+            ckey = "A".repeat(682),
+            flowId = "flow_1",
+            estId = "bad&param=1",
+            guid = "0123456789abcdef0123456789abcdef",
+            randNum = 0.125,
+        )
+        assertTrue(url.startsWith("https://liveinfo.ysp.cctv.cn/?"))
+        val pairs = url.substringAfter('?').split('&')
+        // 精确 37 个参数，无参数注入
+        assertEquals(37, pairs.size)
+        assertTrue(pairs.contains("spacode=23"))
+        assertTrue(pairs.contains("defn=fhd"))
+        // 保留原始未二次编码的 %3D%0A
+        assertTrue(pairs.any { it.startsWith("spvcode=") && it.contains("%3D%0A") })
+        assertFalse(url.contains("injected=1"))
+        assertFalse(url.contains("bad&param=1"))
+
+        // appendRevoi 保留 fragment
+        assertEquals(
+            "http://cdn.example/live.m3u8?a=1&revoi=xyz&encrypt=0#top",
+            YspClient.appendRevoi("http://cdn.example/live.m3u8?a=1#top", "xyz"),
+        )
+        assertEquals(
+            "http://cdn.example/live.m3u8?revoi=xyz&encrypt=0",
+            YspClient.appendRevoi("http://cdn.example/live.m3u8", "xyz"),
+        )
+
+        // serverTime 拒绝 0、负数和毫秒级时间戳
+        assertFalse(YspClient.isValidServerTime(0L))
+        assertFalse(YspClient.isValidServerTime(999_999_999L))
+        assertTrue(YspClient.isValidServerTime(1_700_000_000L))
+        assertFalse(YspClient.isValidServerTime(1_700_000_000_000L))
+    }
+
+    @Test
+    fun channelOrderByGroupDeduplicatesAndKeepsGroupsContiguous() {
+        val rng = Random(0xC4A4E1L)
+        val groupNames = listOf("央视", "卫视", "国际", "其他")
+        repeat(200) {
+            val raw = List(1 + rng.nextInt(40)) {
+                val pid = (600000000 + rng.nextInt(25)).toString()
+                Channel("CH$it", pid, "20240000$it", groupNames[rng.nextInt(groupNames.size)])
+            }
+            val ordered = Channels.orderByGroup(raw)
+            // pid 唯一
+            assertEquals(ordered.size, ordered.map { it.pid }.toSet().size)
+            // 同一分组必须连续出现
+            val seenGroups = HashSet<String>()
+            var prevGroup: String? = null
+            for (ch in ordered) {
+                if (ch.group != prevGroup) {
+                    assertTrue("group ${ch.group} appeared non-contiguously", seenGroups.add(ch.group))
+                    prevGroup = ch.group
+                }
+            }
+        }
+    }
+
+    private fun expectIllegalState(block: () -> Unit) {
+        try {
+            block()
+            fail("应该抛 IllegalStateException")
+        } catch (_: IllegalStateException) {
+        }
+    }
+}

@@ -11,8 +11,9 @@ import com.tencent.videolite.android.datamodel.cctvjce.ResponseCommand
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramRecentListRequest
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramRecentListResponse
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -48,7 +49,7 @@ class ProgramClient(private val guid: String) {
         private const val HOST = "https://jacc.ysp.cctv.cn/"
 
         /** TVProgramRecentList */
-        private const val CMD = 25801
+        internal const val CMD = 25801
 
         /** 业务 app id，服务端按这个认调用方，写错直接 404 */
         private const val APP_ID = "1200013"
@@ -61,7 +62,7 @@ class ProgramClient(private val guid: String) {
         private const val PLATFORM = 1
 
         /** 外层 0x26 框的头部长度，JCE 报文从框的第 16 字节开始 */
-        private const val JCE_OFFSET = 16
+        internal const val JCE_OFFSET = 16
 
         // 信封头的偏移，请求和应答是同一个布局（从 0x13 之后按大端数）：
         private const val OFFSET_CMD = 9 // short：cmdId
@@ -70,19 +71,23 @@ class ProgramClient(private val guid: String) {
         private const val OFFSET_GZIP = 89 // 没有变长内容时，gzip 段从这里开始
 
         /** 解压后的节目单正常只有几十 KB，超过这个数当成坏应答 */
-        private const val MAX_PLAIN_BYTES = 2 shl 20
+        internal const val MAX_PLAIN_BYTES = 2 shl 20
+
+        private const val MAX_GUNZIP_INIT_BUF = 65536
+
+        private val REQUEST_HEADERS = mapOf("JceGodId" to CMD.toString())
     }
 
     /** 取回「频道 pid → 节目列表」和服务端建议的刷新间隔 */
     fun fetch(pids: List<String>): Guide {
         val raw = post(buildEnvelope(pids))
-        val jce = unpack(raw)
-        return parsePrograms(jce)
+        val plain = unpackFrame(raw)
+        return parsePrograms(plain, JCE_OFFSET, plain.size - JCE_OFFSET - 1)
     }
 
     // ---- 请求 ----
 
-    private fun buildEnvelope(pids: List<String>): ByteArray {
+    internal fun buildEnvelope(pids: List<String>): ByteArray {
         val req = TVProgramRecentListRequest()
         req.tvpids = pids
 
@@ -92,43 +97,42 @@ class ProgramClient(private val guid: String) {
         head.appId = APP_ID
         head.guid = guid
         head.qua = QUA().apply { clientKey = UUID.randomUUID().toString() }
-        head.token = emptyList()
-        head.extentAccountList = emptyList()
         head.oemPlatform = 0
 
         val command = RequestCommand()
         command.head = head
-        command.body = serialize(req)
+        command.body = serialize(req, 512)
 
-        val inner = frame(serialize(command))
+        return wrapEnvelope(serialize(command, 768))
+    }
+
+    /** 把一段原始 JCE 报文套上 0x26 框、gzip 和 0x13/0x03 信封。 */
+    internal fun wrapEnvelope(jcePayload: ByteArray): ByteArray {
+        val inner = frame(jcePayload)
         val compressed = gzip(inner)
-
-        val out = ByteArrayOutputStream(compressed.size + 96)
-        val dos = DataOutputStream(out)
-        dos.writeByte(0x13)
-        dos.writeInt(0) // 报文总长，最后回填
-        dos.writeShort(2)
-        dos.writeShort(0xFF01)
-        dos.writeShort(CMD)
-        dos.writeShort(0)
-        dos.writeLong(-1L) // requestId
-        dos.writeInt(0x213) // 标志位
-        dos.writeInt(ENVELOPE_APP_ID)
-        dos.writeLong(0L)
-        writeFixed(dos, guid, 32)
-        dos.writeByte(PLATFORM)
-        dos.writeInt(VERSION_CODE)
-        writeFixed(dos, null, 6)
-        dos.writeByte(0)
-        dos.writeShort(0)
-        dos.writeShort(0)
-        dos.writeInt(inner.size) // 解压后的长度，服务端拿它校验
-        dos.write(compressed)
-        dos.writeByte(0x03)
-        dos.flush()
-
-        val bytes = out.toByteArray()
-        putInt(bytes, 1, bytes.size)
+        val total = OFFSET_GZIP + compressed.size + 1
+        val bytes = ByteArray(total)
+        val buf = ByteBuffer.wrap(bytes)
+        buf.put(0x13)
+        buf.putInt(total)
+        buf.putShort(2)
+        buf.putShort(0xFF01.toShort())
+        buf.putShort(CMD.toShort())
+        buf.putShort(0)
+        buf.putLong(-1L) // requestId
+        buf.putInt(0x213) // 标志位
+        buf.putInt(ENVELOPE_APP_ID)
+        buf.putLong(0L)
+        writeFixedAscii(buf, guid, 32)
+        buf.put(PLATFORM.toByte())
+        buf.putInt(VERSION_CODE)
+        buf.position(buf.position() + 6) // 6 字节 0 填充
+        buf.put(0)
+        buf.putShort(0)
+        buf.putShort(0)
+        buf.putInt(inner.size) // 解压后的长度，服务端拿它校验
+        buf.put(compressed)
+        buf.put(0x03)
         return bytes
     }
 
@@ -143,23 +147,24 @@ class ProgramClient(private val guid: String) {
         return out
     }
 
-    private fun serialize(struct: JceStruct): ByteArray {
-        val os = JceOutputStream()
+    private fun serialize(struct: JceStruct, capacity: Int): ByteArray {
+        val os = JceOutputStream(capacity)
         struct.writeTo(os)
         return os.toByteArray()
     }
 
-    private fun writeFixed(os: DataOutputStream, text: String?, size: Int) {
-        val bytes = text?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
+    private fun writeFixedAscii(buf: ByteBuffer, text: String, size: Int) {
+        val start = buf.position()
+        val bytes = text.toByteArray(Charsets.UTF_8)
         val len = minOf(bytes.size, size)
-        os.write(bytes, 0, len)
-        repeat(size - len) { os.write(0) }
+        buf.put(bytes, 0, len)
+        buf.position(start + size)
     }
 
     // ---- 应答 ----
 
-    /** 拆信封：校验 → 取 gzip 段 → 解压 → 剥掉外层 0x26 框 */
-    private fun unpack(resp: ByteArray): ByteArray {
+    /** 拆信封：校验 → 取 gzip 段 → 解压 → 校验外层 0x26 框，返回解压后的完整帧（避免再次拷贝） */
+    internal fun unpackFrame(resp: ByteArray): ByteArray {
         if (resp.size <= OFFSET_GZIP || resp[0] != 0x13.toByte()) {
             throw IllegalStateException("不是 JCE 应答")
         }
@@ -179,35 +184,52 @@ class ProgramClient(private val guid: String) {
             throw IllegalStateException("应答结尾不对")
         }
         val start = OFFSET_GZIP + getShort(resp, OFFSET_EXT_LENGTH)
-        if (start >= resp.size - 1) {
+        val compressedLen = resp.size - 1 - start
+        if (compressedLen <= 0) {
             throw IllegalStateException("gzip 段起点越界：$start / ${resp.size}")
         }
-        val plain = gunzip(resp.copyOfRange(start, resp.size - 1))
-        if (plain.size <= JCE_OFFSET || plain[0] != 0x26.toByte() || plain[plain.size - 1] != 0x28.toByte()) {
+        val plain = gunzip(resp, start, compressedLen)
+        if (plain.size <= JCE_OFFSET ||
+            plain[0] != 0x26.toByte() ||
+            plain[plain.size - 1] != 0x28.toByte() ||
+            getInt(plain, 1) != plain.size
+        ) {
             throw IllegalStateException("外层框不对（${plain.size} 字节）")
         }
+        return plain
+    }
+
+    internal fun unpack(resp: ByteArray): ByteArray {
+        val plain = unpackFrame(resp)
         return plain.copyOfRange(JCE_OFFSET, plain.size - 1)
     }
 
-    private fun parsePrograms(jce: ByteArray): Guide {
+    internal fun parsePrograms(jce: ByteArray, offset: Int = 0, length: Int = jce.size): Guide {
         // 两层结构体都是不带结束标记的直接编码，字段按 tag 读，缺的可选字段取默认值
         val command = ResponseCommand()
-        JceInputStream(jce).let { command.readFrom(it) }
+        command.readFrom(JceInputStream(jce, offset, length))
         val head = command.head
         if (head == null || head.errCode != 0) {
             throw IllegalStateException("应答头出错 errCode=${head?.errCode}")
         }
         val body = command.body ?: throw IllegalStateException("应答没有 body")
         val response = TVProgramRecentListResponse()
-        JceInputStream(body).let { response.readFrom(it) }
+        response.readFrom(JceInputStream(body))
         if (response.errCode != 0) {
             throw IllegalStateException("节目单出错 errCode=${response.errCode} ${response.errMsg}")
         }
 
-        val result = HashMap<String, List<Program>>()
+        val result = HashMap<String, List<Program>>(response.programInfos.size * 2)
         for ((pid, list) in response.programInfos) {
-            val programs = list.mapNotNull { it.toProgram() }.sortedBy { it.startAt }
-            if (programs.isNotEmpty()) result[pid] = programs
+            if (list.isEmpty()) continue
+            val programs = ArrayList<Program>(list.size)
+            for (item in list) {
+                item.toProgram()?.let { programs.add(it) }
+            }
+            if (programs.isNotEmpty()) {
+                programs.sortBy { it.startAt }
+                result[pid] = programs
+            }
         }
         // 空结果当成失败：不然会把上一份正确的节目单顶掉，还当成有效缓存不再重取
         if (result.isEmpty()) {
@@ -220,6 +242,7 @@ class ProgramClient(private val guid: String) {
     private fun TVProgramInfo.toProgram(): Program? {
         val name = (programTitle?.takeIf { it.isNotBlank() } ?: title)?.trim().orEmpty()
         if (name.isBlank() || startTimestamp <= 0 || duration <= 0) return null
+        if (startTimestamp > Long.MAX_VALUE - duration) return null
         return Program(name, startTimestamp, duration)
     }
 
@@ -229,7 +252,7 @@ class ProgramClient(private val guid: String) {
         HOST,
         body,
         contentType = "application/octet-stream",
-        headers = mapOf("JceGodId" to CMD.toString()),
+        headers = REQUEST_HEADERS,
     )
 
     // ---- 字节工具 ----
@@ -240,9 +263,10 @@ class ProgramClient(private val guid: String) {
         return baos.toByteArray()
     }
 
-    private fun gunzip(raw: ByteArray): ByteArray {
-        GZIPInputStream(raw.inputStream()).use { gz ->
-            val baos = ByteArrayOutputStream(raw.size * 4)
+    private fun gunzip(raw: ByteArray, offset: Int, length: Int): ByteArray {
+        GZIPInputStream(ByteArrayInputStream(raw, offset, length)).use { gz ->
+            val initCap = (length.toLong() * 4L).coerceIn(1024L, MAX_GUNZIP_INIT_BUF.toLong()).toInt()
+            val baos = ByteArrayOutputStream(initCap)
             val buf = ByteArray(8192)
             while (true) {
                 val n = gz.read(buf)
