@@ -15,6 +15,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.yangshipin.player.data.Channel
+import com.yangshipin.player.data.Channels
 
 /**
  * 播放页左侧半透明选台侧边栏。

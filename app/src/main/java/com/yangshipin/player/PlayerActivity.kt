@@ -22,6 +22,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.yangshipin.player.data.Channel
+import com.yangshipin.player.data.Channels
 import kotlin.math.abs
 
 /**

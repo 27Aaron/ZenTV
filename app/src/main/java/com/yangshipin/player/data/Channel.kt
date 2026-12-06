@@ -1,4 +1,4 @@
-package com.yangshipin.player
+package com.yangshipin.player.data
 
 import android.content.Context
 import android.util.Log
@@ -7,13 +7,16 @@ import org.json.JSONArray
 data class Channel(
     val name: String,
     val pid: String,
-    val streamId: String,
+    val cnlid: String,
     val group: String,
-)
+) {
+    /** 旧数据里的字段名，是同一个值 */
+    val streamId: String get() = cnlid
+}
 
 /**
- * 频道仓库：从 assets/channels.json 加载全部免费频道（内存缓存一次），
- * 并用 SharedPreferences 记住上次观看的频道，实现打开 App 直达直播。
+ * 频道仓库：从 assets/channels.json 加载全部免费频道（缓存一次），
+ * 并记住上次观看的频道，打开 App 直达直播。
  */
 object Channels {
 
@@ -31,9 +34,24 @@ object Channels {
 
     fun all(context: Context): List<Channel> {
         cached?.let { return it }
-        val loaded = loadFromAssets(context.applicationContext)
+        val loaded = orderByGroup(loadFromAssets(context.applicationContext))
         cached = loaded
         return loaded
+    }
+
+    /**
+     * 按分组归拢：同一组的频道排在一起，组之间按在清单里首次出现的顺序排。
+     *
+     * 上下键换台按这个列表走，分组不连续会让人从卫视跳回央视。
+     * 组内顺序保持清单原样。
+     */
+    private fun orderByGroup(list: List<Channel>): List<Channel> {
+        val grouped = list.groupBy { it.group }
+        val result = ArrayList<Channel>(list.size)
+        grouped.keys.forEach { group ->
+            result.addAll(grouped[group].orEmpty())
+        }
+        return result
     }
 
     fun groups(channels: List<Channel>): List<String> =
@@ -73,7 +91,7 @@ object Channels {
                     Channel(
                         name = item.getString("name"),
                         pid = item.getString("pid"),
-                        streamId = item.getString("streamId"),
+                        cnlid = item.optString("cnlid").ifBlank { item.getString("streamId") },
                         group = item.optString("group", "其他"),
                     ),
                 )
