@@ -658,40 +658,40 @@ class ProgramOverlay(private val context: Context) {
         // 8 段缓动羽化曲线（纯黑 #000000，严格对齐黑/红/白/灰四色体系）
         private val SCRIM_STOPS = floatArrayOf(0f, 0.14f, 0.28f, 0.44f, 0.60f, 0.76f, 0.90f, 1f)
         private val TOP_SCRIM_COLORS = intArrayOf(
-            0xC7000000.toInt(),
-            0xA8000000.toInt(),
-            0x7D000000,
-            0x52000000,
-            0x2E000000,
-            0x14000000,
-            0x05000000,
+            0xE0000000.toInt(),
+            0xC4000000.toInt(),
+            0x99000000.toInt(),
+            0x6B000000,
+            0x40000000,
+            0x1F000000,
+            0x0A000000,
             0x00000000,
         )
         private val BOTTOM_SCRIM_COLORS = intArrayOf(
-            0xDB000000.toInt(),
-            0xBF000000.toInt(),
-            0x94000000.toInt(),
-            0x66000000,
-            0x3B000000,
-            0x1A000000,
-            0x07000000,
+            0xF2000000.toInt(),
+            0xD9000000.toInt(),
+            0xB0000000.toInt(),
+            0x80000000.toInt(),
+            0x4D000000,
+            0x26000000,
+            0x0D000000,
             0x00000000,
         )
 
         private const val CLOCK_COLOR = Color.WHITE
-        private const val BADGE_TEXT_COLOR = Color.WHITE
-        private const val QUALITY_BADGE_FILL = 0x33FFFFFF
-        private const val QUALITY_BADGE_DOCKED_FILL = 0xFF1A1A1A.toInt()
-        private const val QUALITY_BADGE_DOCKED_TEXT = 0xFFCCCCCC.toInt()
+        private const val BADGE_TEXT_COLOR = 0xFFE6E6E6.toInt()
+        private const val QUALITY_BADGE_FILL = 0xB3000000.toInt()
+        private const val QUALITY_BADGE_DOCKED_FILL = 0xFF262626.toInt()
+        private const val QUALITY_BADGE_DOCKED_TEXT = 0xFFE6E6E6.toInt()
         private const val STATUS_BADGE_TEXT = 0xFFFF4D4F.toInt()
-        private const val STATUS_BADGE_FILL = 0x26FF4D4F
+        private const val STATUS_BADGE_FILL = 0xB3000000.toInt()
 
-        private const val TIME_TEXT_COLOR = 0xFFB0B0B0.toInt()
-        private const val NEXT_TAG_COLOR = 0xFF737373.toInt()
-        private const val NEXT_TITLE_COLOR = 0xFFB0B0B0.toInt()
+        private const val TIME_TEXT_COLOR = 0xFFD9D9D9.toInt()
+        private const val NEXT_TAG_COLOR = 0xFFA6A6A6.toInt()
+        private const val NEXT_TITLE_COLOR = 0xFFD9D9D9.toInt()
 
-        private const val TRACK_COLOR = 0x3DFFFFFF
-        private const val TRACK_DOCKED_COLOR = 0xFF242424.toInt()
+        private const val TRACK_COLOR = 0x4DFFFFFF
+        private const val TRACK_DOCKED_COLOR = 0xFF262626.toInt()
         private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
         private const val FILL_END_COLOR = 0xFFFF4D4F.toInt()
 
