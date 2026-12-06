@@ -13,28 +13,87 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 ./gradlew :app:assembleDebug     # 打包，产物在 app/build/outputs/apk/debug/
 ./gradlew :app:installDebug      # 装到已连接的设备（adb devices 可先确认）
+./gradlew :app:assembleRelease   # release 构建（R8 开着，靠 proguard 规则保住 cKey 身份）
 ```
 
 Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒。
 
+**测播放必须用 release 构建验一遍**：debug 下 cKey 一定是 682，R8 改掉类名就会掉到 607 → CDN 403。
+release 包要自己签名（`apksigner sign`），用哪个 key 都行。
+
+AGP 9 内置 Kotlin 编译，不要再引入 `org.jetbrains.kotlin.android` 插件。
+
 ## 代码结构
 
 - 单 module：`app/`。没有多模块拆分，也没有依赖注入框架。
-- `Channel.kt`：频道数据结构和仓库，从 `assets/channels.json` 加载全部 51 个免费频道并记忆上次观看频道。
+- `data/Channel.kt`：频道数据结构和仓库，从 `assets/channels.json` 加载全部 53 个免费频道（按分组归拢）并记忆上次观看频道。
 - `PlayerActivity.kt`：唯一入口和播放页壳子，启动直达上次观看频道（首次为 CCTV1），负责沉浸式全屏、保持亮屏、黑色加载遮罩、右下角频道卡片、遥控器按键与触屏手势换台、按两次返回退出和断流/失败重载调度。
-- `ChannelDrawer.kt`：播放页左侧半透明选台侧边栏，确定键/菜单键呼出，支持左右切换分组（央视 / 卫视 / 国际）、8 秒自动收起。
-- `YspWebPlayer.kt`：封装央视频官方播放页的 WebView（`https://www.yangshipin.cn/tv/home?pid=`）、桌面 UA、屏蔽网页焦点与触摸、注入 `assets/player.js`、`YspHost` 桥接回调以及销毁时彻底释放 WebView。
-- `app/src/main/assets/player.js`：注入页面的独立 JS 脚本，负责 `<video>` 全屏固定、自动播放、冻结帧截屏、初始画质降档、原地换台以及播放中途断流看门狗（原地重拉 + 通知原生重载）。
+- `ChannelDrawer.kt`：播放页左侧半透明选台侧边栏，确定键/菜单键呼出，支持左右切换分组（央视 / 卫视 / 国际 / 画质）、8 秒自动收起。画质那一页的档位由服务端下发。
 - `UiExt.kt`：通用的 `dp()` 换算和沉浸式隐藏系统栏工具。
-- 播放页内换台不整页刷新：直接替换站点 `TVA` 组件的 `videoConfig`（`{pid, vid}`，`vid` 就是频道的 `streamId`），播放器的 watcher 收到新值后原地换流。站点的 `TVA.changeTV()` 也走这条路，但会先做路由跳转和节目单请求，实测多等约 300ms，所以不用它；`videoConfig` 结构对不上时自动退回 `changeTV()`。换台瞬间把当前画面截成一张图盖住网页，等新流真正出画（`requestVideoFrameCallback`）再揭开。旧画面不中断，网页自己的海报和加载动画也被挡住。
-- 首次进入频道时，站点在注入脚本之前就按默认 fhd（1080P）取流，改不了；出画后脚本再用站点的换档接口 `getLiveUrlsByVid(pid, vid, 'shd', 0)` 原地降到 shd（降档期间同样冻结画面），失败则退回 fhd。之后所有换台直接拉 shd。画质由 `PlayerActivity` 的 `EXTRA_DEFN` 控制，默认 shd（720P）。
-- 换台实测（模拟器，shd）：按键到新画面约 1.1 到 1.9 秒，典型 1.5 秒左右；跳过路由跳转前是 1.9 到 2.2 秒。官方 App 约 0.4 秒。差距出在播放路线：网页端要等页面播放器取流、下载分片、解扰后再交给 MSE 起播，这一段本身就要 1 秒以上，不是实现能消掉的。
-- 试过把 hls.js 的 `liveSyncDurationCount` 从默认 3 改成 1（起播更贴直播边缘），实测反而更慢：起播点落在分片尾部，播放器要等下一个分片才能出画。保持站点默认。
-- 站点每次起播会先建一个播放器再销毁重建，控制台会看到 `manifestParsingError` 和 `a0b is not defined`。这是站点自身行为，和我们的注入无关，不影响播放，不用管。
-- **视频必须由网页自己播放，不要再做「隐藏 WebView 解析地址 + ExoPlayer」的混合方案**：网页端只提供适配它自己播放器的流，分片经过处理，只有页面里的播放器能还原，换 ffmpeg / ExoPlayer 直接解码会绿屏花屏。官方 App 的播放通道需要厂商签名，网页端拿不到，仿造也脆弱且有合规风险，这条不做。
-- 目前零第三方依赖（Media3 已随混合方案一起移除）。加依赖前先算 APK 体积和内存代价。
-- 版本：AGP 9.5.3、Gradle 9.6.0、compileSdk / targetSdk 37、minSdk 21。AGP 9 内置 Kotlin 编译，不要再引入 `org.jetbrains.kotlin.android` 插件。
-- 包名 `com.yangshipin.player` 是占位，发布前替换。
+- `data/YspClient.kt`：请求 `liveinfo.ysp.cctv.cn`（**DLNA 通道**）拿播放地址，37 个参数，参数值原样拼进 query 不做 URL 编码。
+- `ckey/`：cKey 生成与身份处理（`CKey.kt` / `BssIdentity.kt` / `IdentityContext.kt` / `IdentityPm.java`）。细节见下面「身份」一节。
+- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；`player/VendorCodecSelector.kt` 硬解优先；`player/AudioCapability.kt` 判断某一档的音轨放不放得出来。
+- `com/tencent/qqlive/tvkplayer/vinfo/ckey/`：cKey 的 JNI 桥和 guard 的 Kotlin 实现（`CKeyFacade` / `CKeyGuard` / `GuardCodec` / `comm/`）。**这些类名和 native 侧一一对应，不能改名**，见 `app/proguard-rules.pro`。
+
+## 播放链路
+
+1. `CKey.init()` 初始化 cKey 引擎（`GenCKey`，native）；
+2. `YspClient.resolve()` 拿服务器时间 → 生成 cKey → 请求 liveinfo → 拿到一条 `_dlna.m3u8`（普通 TS）；
+3. ExoPlayer 直接解，直接出画。
+
+网页方案（WebView + `assets/player.js` + 央视频播放页）**已整体删除**，不要再捡回来：
+
+- 网页链路的分片在 TS 层加了扰，要靠页面自带的 WASM 还原，页面还强制要求 WASM
+  （`isWasmSupported()` 为假直接报 `100_wasm`）。塞给 ExoPlayer 必然绿屏，
+  所以「隐藏 WebView 解析地址 + ExoPlayer」的混合方案不成立。
+- 网页端慢在多付了三件事的时间：WASM 解码 + MSE 管道重建 + JS 播放器重启。
+
+**换台实测（模拟器，release 构建）：按键到新画面 188 ~ 1000 ms。**
+同一台设备 1080P 均值 434 ms、720P 均值 836 ms（各 8 次）：
+画质档位对耗时没有明显影响，差的是 **CDN 首片什么时候到**，
+不是代码慢也不是分辨率（拆时间轴：cKey 22 ms + liveinfo 40 ms，剩下的全在等第一个分片）。
+
+## 身份：这条链路的唯一门槛
+
+`liveinfo` 返回 `iretcode=0` 和一条 `playurl` **不代表能播**，CDN 会校验 cKey 里的身份，对不上直接 403。
+
+**cKey 的长度就是身份指纹：682 放行；586 / 618 / 660 / 671 / 607 都是 403。**
+
+`libckeygenerator.so` 会读：Context 包名、Application 类名、`/proc/self/cmdline` 进程名、
+`classes.dex`、`AndroidManifest.xml`、`META-INF/*.RSA`，并写进自己 `.bss` 的固定槽位。四处都要对上：
+
+1. `IdentityContext`：`getPackageName()` / `getApplicationInfo()` 返回服务方登记的包名 `com.cctv.yangshipin.app.androidp`；
+2. `IdentityPm`：让 `getPackageInfo(登记包名)` 能查到。**必须有**，否则 native 调 `getPackageInfo` 抛 `NameNotFoundException`，
+   JNI 层带 pending exception 继续跑，ART 直接 `SIGABRT` 掉整个进程；
+3. `BssIdentity`：用 `sun.misc.Unsafe` 改 `.bss` 里 8 个身份槽（arm64 和 armv7 各一套偏移）；
+4. `AndroidManifest.xml` 里的 `android:process="com.cctv.yangshipin.app.androidp"`：让 `/proc/self/cmdline` 带上登记的进程名。
+
+**R8 会改掉身份**：native 会读 `classes.dex`，R8 改掉类名会让 cKey 从 682 掉到 607 → CDN 403 → 起不来。
+所以 `app/proguard-rules.pro` 里 `-keep class com.yangshipin.player.** { *; }` 是**必须的**。
+实测加新类（多一个 Kotlin 文件）长度仍是 682，说明它读的是类名而不是类数量或顺序，日常加代码不受影响。
+
+**`libstdc++.so`**：新系统不再自带，`libckeygenerator.so` 会加载失败。
+`CKey.ensureLibStdCxx()` 先看系统有没有，没有就从 `assets/libstdc++.so` 解一份到 `filesDir`，
+用**绝对路径** `System.load()`（不放进 nativeLibraryDir，免得顶掉系统的同名库）。
+
+**cleartext**：CDN 那边是 HTTP，`targetSdk 37` 默认禁明文，靠 `res/xml/network_security_config.xml` 放行
+`ysp.cctv.cn` / `yangshipin.cn`。
+
+包名 `com.yangshipin.player` 是占位，发布前替换。**换成正式包名不影响 cKey 身份**，
+那几处身份字段是固定值，不看我们自己的包名。
+
+## 画质
+
+服务端在 liveinfo 的 `formats` 里下发该频道能用的画质，每条一路流：`fn`（取流参数 `defn` 的取值）、
+`fnname`（界面显示名，就是官方那几句话）、流 id、`acode`（音轨编码，16 是 AVS Audio Vivid 3A）。
+画质列表直接用这份清单，不要写死。默认取 `fhd`（1080P），
+老设备嫌吃力可以在侧边栏最后一页降到 720P 或 540P。
+
+- **`defn` 只能取 `formats` 里给的值。** 服务端对不认识的 `defn` 不报错，直接回退，写死的清单拿不到 `sfhd`。
+- **`spacode=23` 是承重的**，改了 `formats` 里的档位就变了。
+- 杜比音效那一档（`sfhd`，`acode=16`，音轨是 AVS Audio Vivid 3A，
+  TS 里是私有流 `stream_type=0xD5`）**ExoPlayer 解不了**：TS 解析器不认私有流，
+  取流后根本没有音频轨，只有画面。所以画质列表里不摆这一档，见 `player/AudioCapability.kt`。
 
 ## 目标设备与约束
 
@@ -44,16 +103,11 @@ Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒�
 - **性能与占用优先**：常驻内存、启动时间、安装包体积、后台耗电都是功能的一部分。
 - **老人使用**：遥控器是主要输入，文字要大，焦点要清楚，误触要可恢复。不要假设用户能看懂技术术语或复杂设置。
 
-## 数据资料
-
-`docs/央视频频道地址.md` 是从央视频电视首页采集的频道清单：
-
-- 51 个免费频道：CCTV 21、CGTN 6、卫视 23、中国教育电视台 1。VIP 和限免频道不在收录范围。
-- 每个频道有 `pid`（播放页参数 `?pid=`）和 `streamId`（拉流参数 `cnlid`）。
-- 拉流请求字段：`livepid` 填 pid，`cnlid` 填 streamId，`defn` 选画质（`fhd` 1080P / `shd` 720P / `hd` 540P），首次加载 `adjust=1`，手动切换 `adjust=0`。
-- 画质对照只在 CCTV1 上验证过，其他频道档位可能不同，接入前需逐个确认。
-- 数据是 2026-12-03 的快照，pid 和 streamId 可能变动，写死前要评估失效后的降级方案。
-
 ## 还没做
 
-正式图标、TV 桌面横幅、正式包名与发布签名，以及针对特定频道画质档位的逐个核验。软件解码开关在 WebView 路线里做不了（解码器由网页和系统决定）；如果以后老盒子硬解花屏严重，再评估是否值得为它换回原生播放路线。做这些决定前，先确认它们符合上面的设备约束，并把结论补进这个文件。
+- 正式图标、TV 桌面横幅、正式应用名（现在是「央视频电视」）、正式包名与发布签名。
+- 针对特定频道画质档位的逐个核验。
+- 换台还能再快一点：现在每次换台是「一次 liveinfo + 一次 m3u8」。可以预取下一路的 m3u8（DNS + TLS 预热）省掉握手和首包 RTT。
+- 老设备解码器实测：模拟器上走的是硬解 `c2.goldfish.h264.decoder`，真机上老盒子可能落到软解。`VendorCodecSelector` 已按厂商解码器排名做了硬解优先，但没在真机验证过。
+- 协议失效的降级方案：这套做法依赖央视频的私有接口和 cKey 算法，对方改协议就会失效。
+  降级方案（回到网页通道或直接提示不可用）还没设计。做这个决定前，先确认符合上面的设备约束，并把结论补进这个文件。
