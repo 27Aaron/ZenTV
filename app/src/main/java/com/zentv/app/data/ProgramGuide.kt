@@ -60,6 +60,19 @@ object ProgramGuide {
         }.apply { allowCoreThreadTimeOut(true) }
     }
 
+    /** 主节目单也复用一条 daemon 线程，别每次刷新都新建线程 */
+    private val refreshExecutor by lazy {
+        ThreadPoolExecutor(
+            1,
+            1,
+            15L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+        ) { r ->
+            Thread(r, "ysp-epg").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+    }
+
     @Volatile
     private var cachedGuid: String? = null
 
@@ -177,7 +190,7 @@ object ProgramGuide {
         val appCtx = context.applicationContext
         val pidsSnapshot = pids.toList()
         try {
-            Thread({
+            refreshExecutor.execute {
                 try {
                     val guide = ProgramClient(guid(appCtx)).fetch(pidsSnapshot)
                     synchronized(this) {
@@ -203,7 +216,7 @@ object ProgramGuide {
                         fetching = false
                     }
                 }
-            }, "ysp-epg").start()
+            }
         } catch (t: Throwable) {
             fetching = false
             failedAtMs = SystemClock.elapsedRealtime()
