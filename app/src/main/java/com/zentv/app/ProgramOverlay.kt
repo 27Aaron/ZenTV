@@ -180,6 +180,15 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
+        // 频道名再长也要给画质/状态胶囊和时钟让位：名字用省略号收尾，别把后面的信息挤出屏幕
+        val headerReflow = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateChannelNameMaxWidth()
+        }
+        topBar.addOnLayoutChangeListener(headerReflow)
+        channelNameView.addOnLayoutChangeListener(headerReflow)
+        qualityBadgeView.addOnLayoutChangeListener(headerReflow)
+        statusBadgeView.addOnLayoutChangeListener(headerReflow)
+
         // ---- 底部柔和羽化遮罩：当前节目 + 起止时间、进度条、下一档 ----
         programTitleView = TextView(context).apply {
             setTextColor(Color.WHITE)
@@ -465,11 +474,27 @@ class ProgramOverlay(private val context: Context) {
         } else {
             statusBadgeView.visibility = View.GONE
         }
+        updateChannelNameMaxWidth()
 
         val current = ProgramGuide.current(channel.pid, now)
         val next = ProgramGuide.next(channel.pid, now)
         if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
         renderPrograms(current, next, now, tzOffsetMs)
+    }
+
+    /** 顶部一行从左到右是「频道名 画质 状态 … 时钟」，名字最多占到其余部分，超出省略 */
+    private fun updateChannelNameMaxWidth() {
+        val barWidth = topBar.width
+        if (barWidth <= 0) return
+        var reserved = topBar.paddingLeft + topBar.paddingRight + clockView.width + context.dp(16)
+        if (qualityBadgeView.visibility == View.VISIBLE) {
+            reserved += qualityBadgeView.width + context.dp(10)
+        }
+        if (statusBadgeView.visibility == View.VISIBLE) {
+            reserved += statusBadgeView.width + context.dp(8)
+        }
+        val maxWidth = (barWidth - reserved).coerceAtLeast(context.dp(80))
+        if (channelNameView.maxWidth != maxWidth) channelNameView.maxWidth = maxWidth
     }
 
     private fun renderPrograms(current: Program?, next: Program?, nowSec: Long, tzOffsetMs: Int) {

@@ -104,6 +104,9 @@ class ChannelDrawer(
     private var lastScreenWidth = -1
     private var lastViewportHeight = -1
 
+    /** 频道名这一列可用的宽度，长名字在这之前省略，别把右边的音浪挤出去 */
+    private var titleTextWidth = 0
+
     /** 当前频道的画质清单，服务端下发，随频道变化 */
     private var definitions: List<YspClient.Definition> = emptyList()
 
@@ -561,6 +564,12 @@ class ChannelDrawer(
         val thumbW = context.dp(if (compact) THUMB_COMPACT_W_DP else THUMB_W_DP)
         val thumbH = context.dp(if (compact) THUMB_COMPACT_H_DP else THUMB_H_DP)
         val rowH = rowHeightPx()
+        titleTextWidth = (
+            computePanelWidth() -
+                context.dp(PANEL_LEFT_PADDING_DP + PANEL_RIGHT_PADDING_DP) -
+                thumbW -
+                context.dp(NAME_MARGIN_START_DP)
+            ).coerceAtLeast(context.dp(48))
         for (row in wheelSlots) {
             (row.root.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 if (lp.height != rowH) {
@@ -576,6 +585,7 @@ class ChannelDrawer(
                 }
             }
             row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 15f else 16.5f)
+            row.nameView.maxWidth = titleTextWidth
             row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 12.5f)
             row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 10.5f else 11.5f)
         }
@@ -730,6 +740,11 @@ class ChannelDrawer(
             val isPlaying = channel.pid == playingPid
             slot.root.visibility = View.VISIBLE
             slot.nameView.text = channel.name
+            slot.nameView.maxWidth = if (isPlaying) {
+                (titleTextWidth - context.dp(BARS_WIDTH_DP + BARS_MARGIN_START_DP)).coerceAtLeast(context.dp(48))
+            } else {
+                titleTextWidth
+            }
 
             if (isPlaying) {
                 slot.playingBars.visibility = View.VISIBLE
@@ -895,7 +910,7 @@ class ChannelDrawer(
                 LinearLayout.LayoutParams(
                     context.dp(BARS_WIDTH_DP),
                     context.dp(BARS_HEIGHT_DP),
-                ).apply { marginStart = context.dp(8) },
+                ).apply { marginStart = context.dp(BARS_MARGIN_START_DP) },
             )
         }
 
@@ -936,7 +951,7 @@ class ChannelDrawer(
         rowRoot.addView(
             textColumn,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = context.dp(12)
+                marginStart = context.dp(NAME_MARGIN_START_DP)
             },
         )
 
@@ -1206,11 +1221,13 @@ class ChannelDrawer(
         private const val THUMB_COMPACT_W_DP = 80
         private const val THUMB_COMPACT_H_DP = 45
         private const val THUMB_RADIUS_DP = 8
+        private const val NAME_MARGIN_START_DP = 12
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x55FFFFFF
 
         private const val BARS_WIDTH_DP = 13
         private const val BARS_HEIGHT_DP = 13
+        private const val BARS_MARGIN_START_DP = 8
         private const val BARS_CYCLE_MS = 900L
         private val BAR_PHASE_OFFSETS = doubleArrayOf(0.0, 2.1, 4.2)
 
