@@ -100,6 +100,9 @@ object SnapshotLoader {
         if (!shouldStart) return
 
         executor.execute {
+            // 排队期间用户可能已经划走：真正发请求前再确认一次，没有活着的等待者就直接放弃，
+            // 免得快速连划几十个台时把早已离屏的缩略图全部下载、解码一遍再丢掉。
+            if (!claimFetch(url)) return@execute
             val bitmap = fetchAndDecode(url)
             val waiters = synchronized(inFlight) { inFlight.remove(url) }.orEmpty()
             if (bitmap == null) return@execute
@@ -114,6 +117,23 @@ object SnapshotLoader {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * 检查队列里还有没有仍挂着 [url] 的 ImageView。
+     * 有就继续下载；没有就连同 inFlight 记录一起清掉——检查和移除必须在同一把锁里，
+     * 否则刚清掉又来了新的 bind，新的等待者会永远等不到图。
+     */
+    private fun claimFetch(url: String): Boolean = synchronized(inFlight) {
+        val waiters = inFlight[url]
+        if (waiters == null) {
+            false
+        } else if (waiters.any { it.get()?.tag == url }) {
+            true
+        } else {
+            inFlight.remove(url)
+            false
         }
     }
 
