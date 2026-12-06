@@ -14,8 +14,8 @@ class JceOutputStream(capacity: Int = 128) {
 
     private var buffer: ByteBuffer = ByteBuffer.allocate(capacity)
 
-    /** 字符串编码，默认 GBK。 */
-    var serverEncoding: String = "GBK"
+    /** 字符串编码，默认 UTF-8（央视频的接口用的就是它）。 */
+    var serverEncoding: String = "UTF-8"
         set(value) {
             field = value
             charset = try {
@@ -25,7 +25,7 @@ class JceOutputStream(capacity: Int = 128) {
             }
         }
 
-    private var charset: Charset = Charset.forName("GBK")
+    private var charset: Charset = Charsets.UTF_8
 
     fun toByteArray(): ByteArray {
         val out = ByteArray(buffer.position())
@@ -156,6 +156,7 @@ class JceOutputStream(capacity: Int = 128) {
     }
 
     private fun writeHead(type: Int, tag: Int) {
+        if (tag < 0) throw JceEncodeException("tag is negative: $tag")
         if (tag < 15) {
             buffer.put((type or (tag shl 4)).toByte())
         } else if (tag < 256) {
