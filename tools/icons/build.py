@@ -17,7 +17,7 @@ import math
 import pathlib
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RES = ROOT / "app" / "src" / "main" / "res"
@@ -48,8 +48,20 @@ BANNER_DP = (160, 90)
 # 官方要求 xhdpi 必须有；再给一份 xxxhdpi，桌面放大显示时不糊，
 # 中间的密度由系统从这两张里挑合适的一张缩放。
 BANNER_DENSITIES = ("xhdpi", "xxxhdpi")
-# 字标宽度占横幅宽度的比例，跟原图构图一致。四周留得远比安全边（四边各 10dp）多。
-LOGO_IN_BANNER = 0.479
+# 横幅上要写应用名：字标靠左，右侧留出「ZenTV」。官方规范要求横幅能看到应用名。
+BANNER_NAME = "ZenTV"
+BANNER_LOGO_RATIO = 0.34
+BANNER_LOGO_LEFT = 0.08
+BANNER_NAME_GAP = 0.05
+BANNER_NAME_RIGHT = 0.06
+BANNER_NAME_SP = 22
+BANNER_NAME_COLOR = (255, 255, 255)
+# 只用来画横幅上的应用名；找不到就退回 Pillow 自带字体，不阻塞生成
+FONT_CANDIDATES = (
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+)
 
 # ---- 应用商店要的图（Play 商店：图标 512×512，电视横幅 1280×720）----
 STORE_ICON_PX = 512
@@ -204,6 +216,46 @@ def centered_box(size, logo_width, aspect):
     )
 
 
+def bold_font(size_px):
+    """横幅上的应用名用系统自带的粗体无衬线字体；找不到就用 Pillow 内置字体。"""
+    for path in FONT_CANDIDATES:
+        try:
+            return ImageFont.truetype(path, size_px)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size_px)
+
+
+def banner_canvas(premul, alpha, size):
+    """电视横幅：品牌字标靠左，应用名靠右，黑底。返回不透明 RGB。"""
+    aspect = alpha.shape[1] / alpha.shape[0]
+    width, height = size
+    logo_width = BANNER_LOGO_RATIO * width
+    logo_height = logo_width / aspect
+    left = BANNER_LOGO_LEFT * width
+    top = (height - logo_height) / 2
+    color, _ = place(premul, alpha, size, (left, top, left + logo_width, top + logo_height))
+
+    name_x = (BANNER_LOGO_LEFT + BANNER_LOGO_RATIO + BANNER_NAME_GAP) * width
+    max_name_width = width - name_x - BANNER_NAME_RIGHT * width
+    font_size = max(8, round(BANNER_NAME_SP * width / BANNER_DP[0]))
+    font = bold_font(font_size)
+    while font_size > 8 and font.getlength(BANNER_NAME) > max_name_width:
+        font_size -= 1
+        font = bold_font(font_size)
+
+    image = Image.fromarray(np.clip(np.round(color * 255), 0, 255).astype(np.uint8), "RGB")
+    draw = ImageDraw.Draw(image)
+    bbox = draw.textbbox((0, 0), BANNER_NAME, font=font)
+    draw.text(
+        (name_x - bbox[0], (height - (bbox[3] - bbox[1])) / 2 - bbox[1]),
+        BANNER_NAME,
+        font=font,
+        fill=BANNER_NAME_COLOR,
+    )
+    return np.asarray(image).astype(np.float32) / 255
+
+
 def check_safe_zone(aspect):
     """自适应图标：字标外框的四个角离中心最远，必须落在安全区（直径 66dp 的圆）里。"""
     half_width = LOGO_IN_VIEWPORT * VIEWPORT_DP / 2
@@ -235,7 +287,7 @@ def build(premul, alpha):
     for density in BANNER_DENSITIES:
         scale = SCALE[density]
         size = tuple(round(dp * scale) for dp in BANNER_DP)
-        color, _ = place(premul, alpha, size, centered_box(size, LOGO_IN_BANNER * size[0], aspect))
+        color = banner_canvas(premul, alpha, size)
         files.append(save(res(f"mipmap-{density}", "tv_banner"), color))
 
     for path, size in files:
@@ -310,7 +362,7 @@ def store(premul, alpha):
     save(out / "icon-512.png", unpremultiply(color, a) * a[..., None], np.ones((side, side), np.float32))
 
     width, height = STORE_BANNER_PX
-    color, _ = place(premul, alpha, (width, height), centered_box((width, height), LOGO_IN_BANNER * width, aspect))
+    color = banner_canvas(premul, alpha, (width, height))
     save(out / "tv-banner-1280x720.png", color)
     print(out)
 
