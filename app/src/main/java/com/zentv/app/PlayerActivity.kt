@@ -1,6 +1,8 @@
 package com.zentv.app
 
 import android.annotation.SuppressLint
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -24,6 +26,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -58,8 +61,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var cover: FrameLayout
     private lateinit var statusTitle: TextView
     private lateinit var statusSubtitle: TextView
+    private lateinit var statusAccent: View
     private lateinit var channelCard: TextView
     private lateinit var shrunkCoverBackground: GradientDrawable
+    private var accentPulse: ObjectAnimator? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable {
@@ -227,7 +232,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             cornerRadius = dp(SHRUNK_VIDEO_RADIUS_DP).toFloat()
         }
 
-        val statusAccent = View(this).apply {
+        statusAccent = View(this).apply {
             background = GradientDrawable().apply {
                 setColor(BRAND_RED)
                 cornerRadius = dp(2).toFloat()
@@ -615,6 +620,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
+    /** 加载/重连时让顶部红杠轻轻呼吸；停播或报错时保持静止，两种状态一眼能分出来 */
+    private fun startLoadingPulse() {
+        statusAccent.alpha = 1f
+        val animator = accentPulse ?: ObjectAnimator.ofFloat(statusAccent, View.ALPHA, 1f, 0.35f).apply {
+            duration = PULSE_DURATION_MS
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+        }.also { accentPulse = it }
+        if (!animator.isRunning) animator.start()
+    }
+
+    private fun stopLoadingPulse() {
+        accentPulse?.cancel()
+        statusAccent.alpha = 1f
+    }
+
     private fun loadChannel(
         channel: Channel,
         title: String = loadingTitle(channel.name),
@@ -627,6 +649,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         showedInitialOverlay = false
         setCoverMessage(title, subtitle)
         cover.visibility = View.VISIBLE
+        startLoadingPulse()
         syncPreviewLayout(channel)
         val reason = CKey.unavailableReason()
         if (reason != null) {
@@ -646,6 +669,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.updateQuality("")
         player.stop()
         setCoverMessage("播放组件未能加载", "请关闭应用后重新打开试试")
+        stopLoadingPulse()
         cover.visibility = View.VISIBLE
         syncPreviewLayout(channels.getOrNull(channelIndex))
     }
@@ -833,6 +857,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
         val wasSlowSwitch = slowSwitchShown
         isPlaying = true
+        stopLoadingPulse()
         cover.visibility = View.GONE
         cancelSwitchHint()
 
@@ -931,6 +956,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         currentQualityName = ""
         programOverlay.updateQuality("")
         setCoverMessage(COPYRIGHT_TITLE, COPYRIGHT_SUBTITLE)
+        stopLoadingPulse()
         cover.visibility = View.VISIBLE
         syncPreviewLayout(channel)
         retryScheduled = true
@@ -966,6 +992,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         currentQualityName = ""
         programOverlay.updateQuality("")
         setCoverMessage(GIVE_UP_TITLE, giveUpSubtitle())
+        stopLoadingPulse()
         cover.visibility = View.VISIBLE
         syncPreviewLayout(channel)
         retryScheduled = true
@@ -1045,6 +1072,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelDrawer.close(immediate = true)
         channelDrawer.clearSnapshots()
         SnapshotLoader.trim()
+        stopLoadingPulse()
         updatePreviewBounds(shrunk = false)
         programOverlay.hide(immediate = true)
         reloadOnStart = true
@@ -1058,6 +1086,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         if (ProgramGuide.onUpdated === guideListener) ProgramGuide.onUpdated = null
         handler.removeCallbacksAndMessages(null)
+        stopLoadingPulse()
         programOverlay.destroy()
         channelDrawer.destroy()
         player.release()
@@ -1086,6 +1115,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CHANNEL_CARD_DURATION_MS = 3000L
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
+        private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
         private const val SHRUNK_VIDEO_LEFT_PAD_DP = 18
         private const val SHRUNK_VIDEO_RIGHT_PAD_DP = 22
