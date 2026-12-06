@@ -12,6 +12,11 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+
+        // 只打包这两个 ABI：cKey 相关的 .so 只有 arm64-v8a 和 armeabi-v7a 两份。
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -24,8 +29,4 @@ android {
             )
         }
     }
-}
-
-// 播放走 WebView + 官方页面，页面自己取流和解码，目前零第三方依赖。
-dependencies {
 }
