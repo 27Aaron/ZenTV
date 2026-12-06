@@ -40,6 +40,10 @@ object SnapshotLoader {
     /** 正在拉取中的 URL → 等待这张图的 ImageView（弱引用，避免持有已销毁页面） */
     private val inFlight = HashMap<String, MutableList<WeakReference<ImageView>>>()
 
+    /** 每次释放缓存都加一，用来让已经在跑的下载任务完成后不再往缓存里塞图 */
+    @Volatile
+    private var generation = 0
+
     private val executor = ThreadPoolExecutor(
         2,
         2,
@@ -49,6 +53,22 @@ object SnapshotLoader {
     ) { r ->
         Thread(r, "ysp-thumb").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
+
+    /**
+     * 退到后台或者系统内存吃紧时把缓存和排队任务一起放掉。
+     * 正在跑的最多两个任务会在完成时发现 [generation] 变了，不再回填缓存。
+     * 只能在主线程调用（会清 ImageView 之外的状态，本身线程安全）。
+     */
+    fun trim() {
+        synchronized(cache) {
+            generation++
+            cache.evictAll()
+        }
+        executor.queue.clear()
+        synchronized(inFlight) {
+            inFlight.clear()
+        }
+    }
 
     /**
      * 把 [url] 的快照异步贴到 [target] 上；[url] 为空时清空已有位图露出占位底色。
@@ -99,17 +119,22 @@ object SnapshotLoader {
         }
         if (!shouldStart) return
 
+        val gen = generation
         executor.execute {
+            if (gen != generation) return@execute
             // 排队期间用户可能已经划走：真正发请求前再确认一次，没有活着的等待者就直接放弃，
             // 免得快速连划几十个台时把早已离屏的缩略图全部下载、解码一遍再丢掉。
             if (!claimFetch(url)) return@execute
             val bitmap = fetchAndDecode(url)
             val waiters = synchronized(inFlight) { inFlight.remove(url) }.orEmpty()
-            if (bitmap == null) return@execute
+            if (bitmap == null || gen != generation) return@execute
             synchronized(cache) {
-                cache.put(url, CachedBitmap(bitmap, SystemClock.elapsedRealtime()))
+                if (gen == generation) {
+                    cache.put(url, CachedBitmap(bitmap, SystemClock.elapsedRealtime()))
+                }
             }
             mainHandler.post {
+                if (gen != generation) return@post
                 for (ref in waiters) {
                     val view = ref.get() ?: continue
                     if (view.tag == url) {

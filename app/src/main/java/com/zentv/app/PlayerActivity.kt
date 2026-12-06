@@ -2,6 +2,7 @@ package com.zentv.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -32,6 +33,7 @@ import com.zentv.app.ckey.CKey
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.ProgramGuide
+import com.zentv.app.data.SnapshotLoader
 import com.zentv.app.data.YspClient
 import com.zentv.app.player.AudioCapability
 import com.zentv.app.player.CardKind
@@ -1006,6 +1008,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         ProgramGuide.refresh(this, channelPids)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            SnapshotLoader.trim()
+            if (!channelDrawer.isOpen) channelDrawer.clearSnapshots()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        SnapshotLoader.trim()
+        if (!channelDrawer.isOpen) channelDrawer.clearSnapshots()
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
@@ -1027,6 +1043,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         channelDrawer.close(immediate = true)
+        channelDrawer.clearSnapshots()
+        SnapshotLoader.trim()
         updatePreviewBounds(shrunk = false)
         programOverlay.hide(immediate = true)
         reloadOnStart = true

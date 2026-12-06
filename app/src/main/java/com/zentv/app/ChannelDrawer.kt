@@ -387,6 +387,13 @@ class ChannelDrawer(
         isOpen = false
     }
 
+    /** 退后台或低内存时把缩略图从视图上摘掉；图片缓存由 SnapshotLoader.trim 一起释放 */
+    fun clearSnapshots() {
+        for (slot in wheelSlots) {
+            SnapshotLoader.clearTarget(slot.thumbView)
+        }
+    }
+
     fun setDefinitions(list: List<YspClient.Definition>, current: String) {
         val changed = definitions != list || currentFn != current
         definitions = list
