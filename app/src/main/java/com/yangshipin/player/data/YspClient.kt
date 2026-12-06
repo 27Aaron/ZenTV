@@ -26,7 +26,7 @@ class YspClient {
      * 服务端下发的画质档位。
      *
      * @param fn 取流参数 defn 的取值
-     * @param name 显示名，就是官方界面上的那句话
+     * @param name 显示名，服务端下发的那句话
      * @param id 该档位的流 id
      * @param acode 音轨编码，16 是 AVS Audio Vivid 3A
      */
@@ -123,7 +123,7 @@ class YspClient {
      * 解析服务端下发的画质清单。
      *
      * formats 里每条对应一路流，`fn` 就是取流参数 defn 的取值，`id` 是该路的流 id，
-     * `fnname` 是官方界面上显示的那句话。
+     * `fnname` 是服务端下发的显示名，直接拿来做界面文案。
      */
     private fun parseDefinitions(obj: JSONObject): List<Definition> {
         val arr = obj.optJSONArray("formats") ?: return emptyList()

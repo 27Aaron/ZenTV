@@ -87,7 +87,7 @@ AGP 9 内置 Kotlin 编译，不要再引入 `org.jetbrains.kotlin.android` 插�
 ## 画质
 
 服务端在 liveinfo 的 `formats` 里下发该频道能用的画质，每条一路流：`fn`（取流参数 `defn` 的取值）、
-`fnname`（界面显示名，就是官方那几句话）、流 id、`acode`（音轨编码，16 是 AVS Audio Vivid 3A）。
+`fnname`（界面显示名，服务端下发的那句话）、流 id、`acode`（音轨编码，16 是 AVS Audio Vivid 3A）。
 画质列表直接用这份清单，不要写死。默认取 `fhd`（1080P），
 老设备嫌吃力可以在侧边栏最后一页降到 720P 或 540P。
 
