@@ -1,10 +1,10 @@
 {
-  description = "央视频电视（Android TV 直播）的开发环境";
+  description = "Development environment for Yangshipin Android TV player";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
   outputs =
-    { self, nixpkgs }:
+    { nixpkgs, ... }:
     let
       systems = [
         "aarch64-darwin"
@@ -20,34 +20,45 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
-          default = pkgs.mkShell {
-            packages = [
-              # 跑 Gradle 的 JDK。Android Studio 自带一份，这里是为了不开 Studio 也能在命令行构建
-              pkgs.jdk21
+          default = pkgs.mkShellNoCC {
+            packages = [ pkgs.jdk21_headless ];
+            env.JAVA_HOME = pkgs.jdk21_headless.home;
 
-              # 重新生成图标和横幅（tools/icons/build.py）要用的
+            shellHook = ''
+              # Reuse the existing Android SDK (e.g. from Android Studio) instead of downloading one.
+              sdk="''${ANDROID_HOME:-''${ANDROID_SDK_ROOT:-}}"
+              if [ -z "$sdk" ]; then
+                for candidate in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" "/opt/android-sdk"; do
+                  if [ -x "$candidate/platform-tools/adb" ]; then
+                    sdk="$candidate"
+                    break
+                  fi
+                done
+              fi
+
+              if [ -n "$sdk" ]; then
+                export ANDROID_HOME="$sdk"
+                latest_bt="$(
+                  find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null \
+                    | sort -V | tail -n 1
+                )"
+                for dir in "$sdk/emulator" "$latest_bt" "$sdk/platform-tools"; do
+                  if [ -n "$dir" ] && [ -d "$dir" ]; then
+                    export PATH="$dir:$PATH"
+                  fi
+                done
+              fi
+            '';
+          };
+
+          # On-demand shell for generating launcher icons and banners (tools/icons/build.py).
+          icons = pkgs.mkShellNoCC {
+            packages = [
               (pkgs.python3.withPackages (ps: [
                 ps.numpy
                 ps.pillow
               ]))
             ];
-
-            shellHook = ''
-              # Android SDK 不重复下载，跟 Android Studio 共用同一份：
-              # 已经设了 ANDROID_HOME 就用它，否则按常见安装位置找。
-              # Gradle 认 local.properties 里的 sdk.dir，其次才是 ANDROID_HOME，两者指向同一个目录。
-              if [ -z "''${ANDROID_HOME:-}" ] && [ -z "''${ANDROID_SDK_ROOT:-}" ]; then
-                for candidate in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" "/opt/android-sdk"; do
-                  if [ -x "$candidate/platform-tools/adb" ]; then
-                    export ANDROID_HOME="$candidate"
-                    break
-                  fi
-                done
-              fi
-              if [ -n "''${ANDROID_HOME:-}" ]; then
-                export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-              fi
-            '';
           };
         }
       );

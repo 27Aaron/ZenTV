@@ -2,7 +2,7 @@
 """
 从 design/tv-logo.png（黑底上抠出来的 TV 字标，带透明通道）生成应用图标和电视横幅。
 
-在 nix develop 里跑：
+在 nix develop .#icons 里跑：
     python3 tools/icons/build.py                     生成 app/src/main/res 下的全部位图
     python3 tools/icons/build.py --preview           另出一张预览 build/icons-preview.png
     python3 tools/icons/build.py --store             另出应用商店要的两张图到 design/store/

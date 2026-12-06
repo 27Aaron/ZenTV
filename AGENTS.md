@@ -21,8 +21,8 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒。
 
-**开发环境可以用 `flake.nix`**：`nix develop` 进去之后 JDK 21、带 Pillow 和 numpy 的 Python、`adb` 都在 PATH 里，
-不用开 Android Studio，也不用设 `JAVA_HOME`。
+**开发环境可以用 `flake.nix`**：`nix develop` 进去之后 JDK 21、`adb`、`apksigner` 都在 PATH 里，
+不用开 Android Studio，也不用设 `JAVA_HOME`；重生成图标时用 `nix develop .#icons`（带 Pillow 和 numpy 的 Python）。
 **`flake.nix` 和 `flake.lock` 必须是 git 跟踪的文件**：nix 只看得到 git 跟踪的文件，新加的还没 `git add` 的话 `nix develop` 会报找不到。
 
 **测播放必须用 release 构建验一遍**：debug 下 cKey 一定是 682，R8 改掉类名就会掉到 607 → CDN 403。
@@ -243,7 +243,7 @@ JCE 那套代码不靠反射：报文结构都是直接 new 出来填字段，�
 ## 图标和电视横幅
 
 位图都是 `tools/icons/build.py` 从 `design/tv-logo.png`（黑底上抠出来的 TV 字标，带透明通道）生成的，**不要手改 `res` 下的位图**。
-在 `nix develop` 里跑（要 Pillow 和 numpy）：
+在 `nix develop .#icons` 里跑（要 Pillow 和 numpy）：
 
 ```bash
 python3 tools/icons/build.py                 # 生成 app/src/main/res 下的全部位图
