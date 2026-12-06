@@ -575,6 +575,7 @@ class ChannelDrawer(
         titleTextWidth = (
             computePanelWidth() -
                 context.dp(PANEL_LEFT_PADDING_DP + PANEL_RIGHT_PADDING_DP) -
+                context.dp(ROW_H_PADDING_DP * 2) -
                 thumbW -
                 context.dp(NAME_MARGIN_START_DP)
             ).coerceAtLeast(context.dp(48))
@@ -869,7 +870,7 @@ class ChannelDrawer(
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = false
-            setPadding(context.dp(4), 0, context.dp(4), 0)
+            setPadding(context.dp(ROW_H_PADDING_DP), 0, context.dp(ROW_H_PADDING_DP), 0)
             background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
         }
 
@@ -1246,6 +1247,7 @@ class ChannelDrawer(
 
         private const val ROW_H_DP = 84
         private const val ROW_COMPACT_H_DP = 66
+        private const val ROW_H_PADDING_DP = 4
         private const val THUMB_W_DP = 98
         private const val THUMB_H_DP = 55
         private const val THUMB_COMPACT_W_DP = 80
