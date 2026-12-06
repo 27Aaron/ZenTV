@@ -1,8 +1,69 @@
+# ── Gradle / Android ────────────────────────────────────────
+# Gradle 缓存
 .gradle/
+# 各级构建产物（app/build 等）
 build/
-local.properties
-.idea/
 .kotlin/
+# 本机的 SDK 路径，各人不同
+local.properties
 *.iml
-.DS_Store
+# Android Studio 的录屏
 captures/
+.cxx/
+.externalNativeBuild/
+*.hprof
+
+# ── 打包产物 ────────────────────────────────────────────────
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# ── 签名和密钥 ──────────────────────────────────────────────
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+
+# ── nix / direnv ────────────────────────────────────────────
+# 注意：flake.nix 和 flake.lock 必须进版本库，nix 只看 git 跟踪的文件
+# nix build 留下的软链
+/result
+/result-*
+# direnv 的环境缓存
+.direnv/
+# 本地私有的 direnv 配置
+.envrc.local
+
+# ── Python ──────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# ── 编辑器 / 操作系统 ───────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── 生成物 ──────────────────────────────────────────────────
+# tools/icons/build.py --store 生成的商店图，随时能重生成；要进版本库就删掉这行
+design/store/
+
+# ── 日志和临时文件 ──────────────────────────────────────────
+*.log
+*.tmp
+# tools/libstdcxx-stub/build.sh 重新编译时留的备份
+*.bak
+*.orig
+*.rej
