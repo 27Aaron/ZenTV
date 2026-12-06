@@ -41,6 +41,7 @@ class ChannelDrawer(
     private val pids: List<String>,
     private val onChannelSelected: (Channel) -> Unit,
     private val onQualitySelected: (YspClient.Definition) -> Unit,
+    private val onVisibilityChanged: (Boolean) -> Unit = {},
 ) {
 
     private val groups: List<String> = Channels.groups(channels)
@@ -84,12 +85,16 @@ class ChannelDrawer(
     val view: View
         get() = root
 
-    val isOpen: Boolean
-        get() = root.visibility == View.VISIBLE
+    val panelWidth: Int
+        get() = computePanelWidth()
+
+    var isOpen: Boolean = false
+        private set
 
     init {
         root = object : FrameLayout(context) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (!isOpen) return false
                 scheduleAutoClose()
                 return super.dispatchTouchEvent(ev)
             }
@@ -182,10 +187,18 @@ class ChannelDrawer(
         activeGroupIndex = if (groupIdx >= 0) groupIdx else 0
 
         updateLayoutForScreenWidth()
-        root.visibility = View.VISIBLE
+        val wasOpen = isOpen
+        isOpen = true
+        root.animate().cancel()
+        if (root.visibility != View.VISIBLE) {
+            root.alpha = 0f
+            root.visibility = View.VISIBLE
+        }
+        root.animate().alpha(1f).setDuration(FADE_MS).start()
         renderActiveGroup()
         ProgramGuide.refresh(context, pids)
         scheduleAutoClose()
+        if (!wasOpen) onVisibilityChanged(true)
     }
 
     /** 节目单到了，只改文字，焦点和滚动位置不动 */
@@ -198,13 +211,30 @@ class ChannelDrawer(
         }
     }
 
-    fun close() {
+    fun close(immediate: Boolean = false) {
         handler.removeCallbacks(autoCloseRunnable)
-        root.visibility = View.GONE
+        val wasOpen = isOpen
+        isOpen = false
+        root.animate().cancel()
+        if (immediate) {
+            root.alpha = 0f
+            root.visibility = View.GONE
+        } else if (root.visibility == View.VISIBLE) {
+            root.animate()
+                .alpha(0f)
+                .setDuration(FADE_MS)
+                .withEndAction {
+                    if (!isOpen) root.visibility = View.GONE
+                }
+                .start()
+        }
+        if (wasOpen) onVisibilityChanged(false)
     }
 
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
+        root.animate().cancel()
+        isOpen = false
     }
 
     fun setDefinitions(list: List<YspClient.Definition>, current: String) {
@@ -451,6 +481,7 @@ class ChannelDrawer(
 
     companion object {
         private const val AUTO_CLOSE_MS = 8000L
+        private const val FADE_MS = 150L
         private const val MINUTES_PER_DAY = 24 * 60L
 
         private const val FOCUS_ANCHOR_DENOMINATOR = 3

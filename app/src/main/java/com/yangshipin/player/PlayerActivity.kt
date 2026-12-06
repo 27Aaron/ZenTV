@@ -49,6 +49,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var channelPids: List<String>
     private lateinit var player: NativePlayer
     private lateinit var channelDrawer: ChannelDrawer
+    private lateinit var programOverlay: ProgramOverlay
     private lateinit var cover: FrameLayout
     private lateinit var status: TextView
     private lateinit var channelCard: TextView
@@ -68,15 +69,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     /**
-     * 无缝换台超过一会儿还没出画面，把频道卡片换成「正在打开…」并且不自动隐藏，
+     * 无缝换台/换画质超过一会儿还没出画面，在信息浮层的频道名旁挂上加载胶囊并且不自动隐藏，
      * 免得以为按键没反应。
      */
     private val slowSwitchRunnable = Runnable {
-        switchingTo?.let { showChannelCard(loadingText(it), CardKind.SLOW_SWITCH, 0) }
+        if (switchingTo == null) return@Runnable
+        slowSwitchShown = true
+        val channel = channels.getOrNull(channelIndex) ?: return@Runnable
+        if (!channelDrawer.isOpen) {
+            programOverlay.showLoading(channel, switchHintLabel)
+        }
     }
 
-    /** 节目单到了刷新侧边栏。存成变量，销毁时只清掉自己挂的那个 */
-    private val guideListener: () -> Unit = { channelDrawer.refreshPrograms() }
+    /** 节目单到了刷新侧边栏和播放页浮层。存成变量，销毁时只清掉自己挂的那个 */
+    private val guideListener: () -> Unit = {
+        channelDrawer.refreshPrograms()
+        programOverlay.refresh()
+    }
 
     /** 网络一恢复就重连，不用干等退避计时。回调在系统的线程上，转回主线程再动界面 */
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -92,6 +101,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var channelIndex = -1
     private var isPlaying = false
     private var switchingTo: String? = null
+    private var switchHintLabel: String = ""
+    private var slowSwitchShown = false
+    private var showedInitialOverlay = false
+    private var lastDefinitions: List<YspClient.Definition> = emptyList()
+    private var currentQualityName: String = ""
     private var cardKind: CardKind = CardKind.NONE
 
     private val retryBackoff = RetryBackoff()
@@ -132,12 +146,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player = NativePlayer(this, this)
         player.setDefn(initialDefn)
 
+        programOverlay = ProgramOverlay(this)
         channelDrawer = ChannelDrawer(
             this,
             channels,
             channelPids,
             onChannelSelected = { selected -> switchIfNeeded(selected.pid) },
             onQualitySelected = { def -> applyQuality(def) },
+            onVisibilityChanged = { open -> onDrawerVisibilityChanged(open) },
         )
         ProgramGuide.onUpdated = guideListener
         setContentView(buildContentView(initialName))
@@ -204,12 +220,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
         channelCard = TextView(this).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTelevision) 20f else 17f)
             gravity = Gravity.CENTER
-            setPadding(dp(28), dp(16), dp(28), dp(16))
+            setPadding(dp(24), dp(11), dp(24), dp(11))
             background = GradientDrawable().apply {
-                setColor(0xCC000000.toInt())
-                cornerRadius = dp(12).toFloat()
+                setColor(0xC80A0D12.toInt())
+                cornerRadius = dp(20).toFloat()
             }
             visibility = View.GONE
         }
@@ -217,18 +233,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         root.addView(player.view, fullScreenParams())
         root.addView(cover, fullScreenParams())
         root.addView(createTouchOverlay(), fullScreenParams())
+        root.addView(channelDrawer.view, fullScreenParams())
+        root.addView(programOverlay.view, fullScreenParams())
         root.addView(
             channelCard,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.END or Gravity.BOTTOM,
+                Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM,
             ).apply {
-                rightMargin = dp(48)
-                bottomMargin = dp(48)
+                bottomMargin = dp(40)
             },
         )
-        root.addView(channelDrawer.view, fullScreenParams())
         return root
     }
 
@@ -270,6 +286,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         abs(velocityY) >= minSwipeVelocity
                     ) {
                         switchChannel(if (dy < 0) 1 else -1)
+                        return true
+                    }
+                    if (abs(dx) > abs(dy) &&
+                        abs(dx) >= minSwipeDistance &&
+                        abs(velocityX) >= minSwipeVelocity
+                    ) {
+                        toggleProgramOverlay()
                         return true
                     }
                     return false
@@ -320,11 +343,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     return true
                 }
 
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_LEFT ->
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP ->
                     return consumeChannelKey(event, -1)
 
-                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT ->
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN ->
                     return consumeChannelKey(event, 1)
+
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_INFO,
+                KeyEvent.KEYCODE_GUIDE,
+                -> {
+                    if (event.repeatCount == 0) toggleProgramOverlay()
+                    return true
+                }
             }
         }
         return super.dispatchKeyEvent(event)
@@ -386,13 +418,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         retryBackoff.reset()
         channelIndex = targetIndex
         Log.d(TAG, "switch -> ${channel.name}")
-        showChannelCard(channel.name)
 
         if (!isPlaying) {
             loadChannel(channel)
             return
         }
-        beginSwitchHint(channel.name)
+        showProgramOverlay(channel)
+        beginSwitchHint(channel.name, "正在打开…")
         player.switch(channel)
     }
 
@@ -404,7 +436,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (decision != null) {
                 Log.d(TAG, "quality switch cancelled, back to ${decision.targetFn}")
                 revertQuality(channel, decision)
-                showChannelCard(channel.name)
+                if (isPlaying) showProgramOverlay(channel)
             } else if (!isPlaying) {
                 loadChannel(channel)
             }
@@ -413,13 +445,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelDelayedRetry()
         qualityState.beginSwitch(player.defn)
         Log.d(TAG, "quality -> $fn")
-        showChannelCard("画质：${definition.name}")
+        currentQualityName = definition.name
         if (!isPlaying) {
             player.setDefn(fn)
             loadChannel(channel)
             return
         }
-        beginSwitchHint(channel.name)
+        showProgramOverlay(channel)
+        beginSwitchHint(channel.name, "切换画质…")
         player.switchQuality(fn)
     }
 
@@ -428,6 +461,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         isPlaying = false
+        showedInitialOverlay = false
+        programOverlay.hide(immediate = true)
         status.text = hint
         cover.visibility = View.VISIBLE
         val reason = CKey.unavailableReason()
@@ -444,17 +479,53 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         isPlaying = false
+        programOverlay.hide(immediate = true)
         player.stop()
         status.text = "节目看不了：这台设备上的播放组件没加载起来\n关掉应用重新打开试试"
         cover.visibility = View.VISIBLE
     }
 
-    /** 右下角的频道卡片。[durationMs] 不大于 0 就一直留着，直到下次调用或者出画面 */
+    private fun onDrawerVisibilityChanged(open: Boolean) {
+        val channel = channels.getOrNull(channelIndex)
+        if (open && isPlaying && channel != null) {
+            hideCardIf(CardKind.TRANSIENT)
+            programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
+        } else {
+            programOverlay.setDocked(false, 0, null)
+        }
+    }
+
+    private fun showProgramOverlay(
+        channel: Channel,
+        durationMs: Long = ProgramOverlay.DEFAULT_DURATION_MS,
+    ) {
+        if (channelDrawer.isOpen) return
+        hideCardIf(CardKind.TRANSIENT)
+        programOverlay.show(
+            channel = channel,
+            qualityLabel = currentQualityName,
+            durationMs = durationMs,
+        )
+    }
+
+    private fun toggleProgramOverlay() {
+        if (!isPlaying || channelDrawer.isOpen) return
+        if (programOverlay.isShown) {
+            programOverlay.hide()
+        } else {
+            val channel = channels.getOrNull(channelIndex) ?: return
+            ProgramGuide.refresh(this, channelPids)
+            showProgramOverlay(channel, ProgramOverlay.MANUAL_DURATION_MS)
+        }
+    }
+
+    /** 底部居中的轻量状态提示。[durationMs] 不大于 0 就一直留着，直到下次调用或状态恢复 */
     private fun showChannelCard(
         text: String,
         kind: CardKind = CardKind.TRANSIENT,
         durationMs: Long = CHANNEL_CARD_DURATION_MS,
     ) {
+        if (!channelDrawer.isOpen) programOverlay.hide(immediate = true)
         handler.removeCallbacks(hideCardRunnable)
         cardKind = kind
         channelCard.text = text
@@ -462,15 +533,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (durationMs > 0) handler.postDelayed(hideCardRunnable, durationMs)
     }
 
-    private fun beginSwitchHint(name: String) {
+    private fun beginSwitchHint(name: String, label: String) {
         switchingTo = name
+        switchHintLabel = label
+        slowSwitchShown = false
         handler.removeCallbacks(slowSwitchRunnable)
         handler.postDelayed(slowSwitchRunnable, SLOW_SWITCH_HINT_MS)
     }
 
     private fun cancelSwitchHint() {
         switchingTo = null
+        slowSwitchShown = false
         handler.removeCallbacks(slowSwitchRunnable)
+        programOverlay.clearLoading()
         hideCardIf(CardKind.SLOW_SWITCH)
     }
 
@@ -482,8 +557,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     override fun onDefinitions(definitions: List<YspClient.Definition>, currentFn: String) {
         if (isFinishing || isDestroyed) return
+        lastDefinitions = definitions
+        currentQualityName = definitions.firstOrNull { it.fn == currentFn }?.name.orEmpty()
         qualityState.onDefinitions(currentFn)
         channelDrawer.setDefinitions(definitions, currentFn)
+        programOverlay.updateQuality(currentQualityName)
 
         val applied = definitions.firstOrNull { it.fn == currentFn }
         if (applied == null || AudioCapability.isPlayable(applied)) return
@@ -507,14 +585,21 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channel?.let { Channels.saveLastPid(this, it.pid) }
         qualityState.onPlaying(player.defn)?.let { Channels.saveLastDefn(this, it) }
 
+        val wasSlowSwitch = slowSwitchShown
         isPlaying = true
         cover.visibility = View.GONE
-        if (cardKind == CardKind.SLOW_SWITCH) {
-            cancelSwitchHint()
-            channel?.let { showChannelCard(it.name) }
-        } else {
-            switchingTo = null
-            handler.removeCallbacks(slowSwitchRunnable)
+        cancelSwitchHint()
+
+        if (channel != null) {
+            if (channelDrawer.isOpen) {
+                showedInitialOverlay = true
+                programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
+            } else if (!showedInitialOverlay || wasSlowSwitch) {
+                showedInitialOverlay = true
+                showProgramOverlay(channel)
+            } else if (programOverlay.isShown) {
+                programOverlay.refresh()
+            }
         }
         requestPrograms()
     }
@@ -588,6 +673,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun revertQuality(channel: Channel, decision: QualityState.RevertDecision) {
         cancelSwitchHint()
         player.setDefn(decision.targetFn)
+        currentQualityName = lastDefinitions.firstOrNull { it.fn == decision.targetFn }?.name.orEmpty()
+        programOverlay.updateQuality(currentQualityName)
         if (decision.needsReload) {
             loadChannel(channel)
         } else {
@@ -609,6 +696,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name} in $delayMs ms")
         player.stop()
         isPlaying = false
+        programOverlay.hide(immediate = true)
         status.text = giveUpText()
         cover.visibility = View.VISIBLE
         retryScheduled = true
@@ -669,6 +757,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()
+        channelDrawer.close(immediate = true)
+        programOverlay.hide(immediate = true)
         reloadOnStart = true
         player.stop()
     }
@@ -680,6 +770,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         if (ProgramGuide.onUpdated === guideListener) ProgramGuide.onUpdated = null
         handler.removeCallbacksAndMessages(null)
+        programOverlay.destroy()
         channelDrawer.destroy()
         player.release()
         super.onDestroy()
