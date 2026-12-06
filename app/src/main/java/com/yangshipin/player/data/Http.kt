@@ -35,16 +35,23 @@ internal object Http {
 
     class HttpException(message: String) : IOException(message)
 
-    fun get(url: String, timeoutMs: Int = TIMEOUT_MS): String {
+    fun get(url: String, timeoutMs: Int = TIMEOUT_MS): String =
+        getBytes(url, timeoutMs).toString(Charsets.UTF_8)
+
+    fun getBytes(
+        url: String,
+        timeoutMs: Int = QUICK_TIMEOUT_MS,
+        maxBytes: Int = MAX_RESPONSE_BYTES,
+    ): ByteArray {
         val conn = open(url, timeoutMs)
         try {
             checkResponse(conn)
             val contentLength = conn.contentLength
-            if (contentLength > MAX_RESPONSE_BYTES) {
+            if (contentLength > maxBytes) {
                 throw IOException("response too large: $contentLength")
             }
             return conn.inputStream.use {
-                readLimited(it, MAX_RESPONSE_BYTES, contentLength).toString(Charsets.UTF_8.name())
+                readLimited(it, maxBytes, contentLength).toByteArray()
             }
         } finally {
             conn.disconnect()

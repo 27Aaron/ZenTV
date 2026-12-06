@@ -18,11 +18,12 @@ import java.util.UUID
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-/** 一档节目。[startAt] 是服务器时间（秒），[durationSec] 是时长（秒） */
+/** 一档节目。[startAt] 是服务器时间（秒），[durationSec] 是时长（秒），[snapshotUrl] 是实时快照或节目封面地址 */
 data class Program(
     val title: String,
     val startAt: Long,
     val durationSec: Long,
+    val snapshotUrl: String = "",
 )
 
 /** 节目单接口的一次应答 */
@@ -243,7 +244,9 @@ class ProgramClient(private val guid: String) {
         val name = (programTitle?.takeIf { it.isNotBlank() } ?: title)?.trim().orEmpty()
         if (name.isBlank() || startTimestamp <= 0 || duration <= 0) return null
         if (startTimestamp > Long.MAX_VALUE - duration) return null
-        return Program(name, startTimestamp, duration)
+        val rawUrl = imageUrl?.trim().orEmpty()
+        val safeUrl = if (SnapshotLoader.isSafeImageUrl(rawUrl)) rawUrl else ""
+        return Program(name, startTimestamp, duration, safeUrl)
     }
 
     // ---- 网络 ----

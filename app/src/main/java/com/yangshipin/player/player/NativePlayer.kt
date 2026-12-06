@@ -1,6 +1,8 @@
 package com.yangshipin.player.player
 
 import android.content.Context
+import android.graphics.Outline
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -8,6 +10,7 @@ import android.util.Log
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -86,9 +89,18 @@ class NativePlayer(
 
     val view: View get() = videoContainer
 
+    /** 当前视频宽高比（未出帧前按 16:9 兜底），供选台侧边栏展开时等比缩小画面使用 */
+    val videoAspectRatio: Float
+        get() = if (lastVideoWidth > 0 && lastVideoHeight > 0) {
+            lastVideoWidth.toFloat() / lastVideoHeight.toFloat()
+        } else {
+            16f / 9f
+        }
+
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
     private var surfaceResetForGen = -1
+    private var cornerRadiusPx = 0f
 
     private val player: ExoPlayer
 
@@ -325,7 +337,31 @@ class NativePlayer(
         )
     }
 
-    private fun createSurfaceView(context: Context): SurfaceView = SurfaceView(context)
+    private fun createSurfaceView(context: Context): SurfaceView = SurfaceView(context).also {
+        applySurfaceCornerRadius(it, cornerRadiusPx)
+    }
+
+    /** Android 13+ 支持对 SurfaceView 硬件裁剪圆角；老系统保持直角，不引入额外开销 */
+    fun setVideoCornerRadius(radiusPx: Float) {
+        if (cornerRadiusPx == radiusPx) return
+        cornerRadiusPx = radiusPx
+        applySurfaceCornerRadius(surfaceView, radiusPx)
+    }
+
+    private fun applySurfaceCornerRadius(target: SurfaceView, radiusPx: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (radiusPx > 0f) {
+            target.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                }
+            }
+            target.clipToOutline = true
+        } else {
+            target.clipToOutline = false
+            target.outlineProvider = ViewOutlineProvider.BACKGROUND
+        }
+    }
 
     /** 重建 SurfaceView + 释放解码器：解决部分硬解在分辨率缩小（1080p→720p→540p）时残留旧尺寸画面在底下的问题 */
     private fun resetSurfaceAndCodec() {

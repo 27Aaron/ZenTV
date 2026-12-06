@@ -50,6 +50,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var player: NativePlayer
     private lateinit var channelDrawer: ChannelDrawer
     private lateinit var programOverlay: ProgramOverlay
+    private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
     private lateinit var status: TextView
     private lateinit var channelCard: TextView
@@ -196,6 +197,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun buildContentView(initialName: String): View {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        rootView = root
 
         status = TextView(this).apply {
             setTextColor(Color.rgb(200, 200, 200))
@@ -462,6 +464,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         clearStickyCard()
         isPlaying = false
         showedInitialOverlay = false
+        updateVideoBounds(shrunk = false)
+        channelDrawer.setVideoShrunkMode(false)
         programOverlay.hide(immediate = true)
         status.text = hint
         cover.visibility = View.VISIBLE
@@ -479,6 +483,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         isPlaying = false
+        updateVideoBounds(shrunk = false)
+        channelDrawer.setVideoShrunkMode(false)
         programOverlay.hide(immediate = true)
         player.stop()
         status.text = "节目看不了：这台设备上的播放组件没加载起来\n关掉应用重新打开试试"
@@ -489,10 +495,57 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(channelIndex)
         if (open && isPlaying && channel != null) {
             hideCardIf(CardKind.TRANSIENT)
+            channelDrawer.setVideoShrunkMode(true)
+            updateVideoBounds(shrunk = true)
             programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
         } else {
+            channelDrawer.setVideoShrunkMode(false)
+            updateVideoBounds(shrunk = false)
             programOverlay.setDocked(false, 0, null)
         }
+    }
+
+    /** 侧边栏打开时把正在播放的画面等比缩到右侧中央（上下给台名时钟和进度条留出空间），关掉时复原全屏 */
+    private fun updateVideoBounds(shrunk: Boolean) {
+        val lp = player.view.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (!shrunk) {
+            if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
+                lp.height != ViewGroup.LayoutParams.MATCH_PARENT ||
+                lp.leftMargin != 0 ||
+                lp.topMargin != 0
+            ) {
+                lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+                lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                lp.leftMargin = 0
+                lp.topMargin = 0
+                player.view.layoutParams = lp
+            }
+            player.setVideoCornerRadius(0f)
+            return
+        }
+        val totalW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val totalH = rootView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val rect = computeShrunkVideoRect(
+            totalWidth = totalW,
+            totalHeight = totalH,
+            leftInset = channelDrawer.panelWidth,
+            sidePadding = dp(SHRUNK_VIDEO_SIDE_PAD_DP),
+            topReserved = dp(SHRUNK_VIDEO_TOP_RESERVE_DP),
+            bottomReserved = dp(SHRUNK_VIDEO_BOTTOM_RESERVE_DP),
+            aspectRatio = player.videoAspectRatio,
+        ) ?: return
+        if (lp.width != rect.width ||
+            lp.height != rect.height ||
+            lp.leftMargin != rect.left ||
+            lp.topMargin != rect.top
+        ) {
+            lp.width = rect.width
+            lp.height = rect.height
+            lp.leftMargin = rect.left
+            lp.topMargin = rect.top
+            player.view.layoutParams = lp
+        }
+        player.setVideoCornerRadius(dp(SHRUNK_VIDEO_RADIUS_DP).toFloat())
     }
 
     private fun showProgramOverlay(
@@ -593,6 +646,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (channel != null) {
             if (channelDrawer.isOpen) {
                 showedInitialOverlay = true
+                channelDrawer.setVideoShrunkMode(true)
+                updateVideoBounds(shrunk = true)
                 programOverlay.setDocked(true, channelDrawer.panelWidth, channel)
             } else if (!showedInitialOverlay || wasSlowSwitch) {
                 showedInitialOverlay = true
@@ -696,6 +751,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name} in $delayMs ms")
         player.stop()
         isPlaying = false
+        updateVideoBounds(shrunk = false)
+        channelDrawer.setVideoShrunkMode(false)
         programOverlay.hide(immediate = true)
         status.text = giveUpText()
         cover.visibility = View.VISIBLE
@@ -758,6 +815,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         channelDrawer.close(immediate = true)
+        updateVideoBounds(shrunk = false)
         programOverlay.hide(immediate = true)
         reloadOnStart = true
         player.stop()
@@ -787,6 +845,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun pausedText(): String =
         if (isTelevision) PAUSED_TEXT_TV else PAUSED_TEXT_TOUCH
 
+    internal data class VideoRect(val left: Int, val top: Int, val width: Int, val height: Int)
+
     companion object {
         const val EXTRA_PID = "pid"
         const val EXTRA_NAME = "name"
@@ -796,8 +856,44 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CHANNEL_CARD_DURATION_MS = 3000L
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
+        private const val SHRUNK_VIDEO_SIDE_PAD_DP = 20
+        private const val SHRUNK_VIDEO_TOP_RESERVE_DP = 56
+        private const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 96
+        private const val SHRUNK_VIDEO_RADIUS_DP = 10
         private const val STALLED_TEXT = "网络较慢，正在缓冲…"
         private const val PAUSED_TEXT_TV = "画面暂停了，按任意键继续"
         private const val PAUSED_TEXT_TOUCH = "画面暂停了，点一下屏幕继续"
+
+        /** 计算右侧缩小预览画面的居中位置和尺寸，保持视频原始比例不裁切、不与上下信息条重叠 */
+        internal fun computeShrunkVideoRect(
+            totalWidth: Int,
+            totalHeight: Int,
+            leftInset: Int,
+            sidePadding: Int,
+            topReserved: Int,
+            bottomReserved: Int,
+            aspectRatio: Float,
+        ): VideoRect? {
+            val availW = totalWidth - leftInset - sidePadding * 2
+            val availH = totalHeight - topReserved - bottomReserved
+            if (availW <= 0 || availH <= 0) return null
+            val safeRatio = if (aspectRatio.isFinite() && aspectRatio > 0.2f && aspectRatio < 5f) {
+                aspectRatio
+            } else {
+                16f / 9f
+            }
+            val fitW: Int
+            val fitH: Int
+            if (availW.toFloat() / availH.toFloat() > safeRatio) {
+                fitH = availH
+                fitW = (availH * safeRatio).toInt().coerceIn(1, availW)
+            } else {
+                fitW = availW
+                fitH = (availW / safeRatio).toInt().coerceIn(1, availH)
+            }
+            val left = leftInset + sidePadding + (availW - fitW) / 2
+            val top = topReserved + (availH - fitH) / 2
+            return VideoRect(left, top, fitW, fitH)
+        }
     }
 }

@@ -54,6 +54,8 @@ class ProgramOverlay(private val context: Context) {
     private val root: FrameLayout
     private val topBar: LinearLayout
     private val bottomBar: LinearLayout
+    private val topScrim = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
+    private val bottomScrim = FeatheredScrimDrawable(BOTTOM_SCRIM_COLORS, SCRIM_STOPS, topToBottom = false)
     private val channelNameView: TextView
     private val qualityBadgeView: TextView
     private val statusBadgeView: TextView
@@ -161,7 +163,7 @@ class ProgramOverlay(private val context: Context) {
         topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
+            background = topScrim
             addView(
                 leftHeader,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
@@ -225,7 +227,7 @@ class ProgramOverlay(private val context: Context) {
 
         bottomBar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = FeatheredScrimDrawable(BOTTOM_SCRIM_COLORS, SCRIM_STOPS, topToBottom = false)
+            background = bottomScrim
             addView(
                 programRow,
                 LinearLayout.LayoutParams(
@@ -410,10 +412,14 @@ class ProgramOverlay(private val context: Context) {
 
     private fun applyLayoutDensity(compact: Boolean) {
         val hPad = context.dp(if (compact) COMPACT_H_PADDING_DP else FULL_H_PADDING_DP)
+        val topPad = context.dp(if (compact) COMPACT_TOP_PADDING_DP else TOP_PADDING_DP)
         val topTail = context.dp(if (compact) COMPACT_TOP_TAIL_DP else FULL_TOP_TAIL_DP)
         val bottomHead = context.dp(if (compact) COMPACT_BOTTOM_HEAD_DP else FULL_BOTTOM_HEAD_DP)
-        topBar.setPadding(hPad, context.dp(TOP_PADDING_DP), hPad, topTail)
-        bottomBar.setPadding(hPad, bottomHead, hPad, context.dp(BOTTOM_PADDING_DP))
+        val bottomPad = context.dp(if (compact) COMPACT_BOTTOM_PADDING_DP else BOTTOM_PADDING_DP)
+        topBar.background = if (compact) null else topScrim
+        bottomBar.background = if (compact) null else bottomScrim
+        topBar.setPadding(hPad, topPad, hPad, topTail)
+        bottomBar.setPadding(hPad, bottomHead, hPad, bottomPad)
 
         channelNameView.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
@@ -602,11 +608,13 @@ class ProgramOverlay(private val context: Context) {
         private const val FULL_H_PADDING_DP = 32
         private const val COMPACT_H_PADDING_DP = 20
         private const val TOP_PADDING_DP = 20
+        private const val COMPACT_TOP_PADDING_DP = 16
         private const val FULL_TOP_TAIL_DP = 56
-        private const val COMPACT_TOP_TAIL_DP = 44
+        private const val COMPACT_TOP_TAIL_DP = 10
         private const val FULL_BOTTOM_HEAD_DP = 72
-        private const val COMPACT_BOTTOM_HEAD_DP = 56
+        private const val COMPACT_BOTTOM_HEAD_DP = 10
         private const val BOTTOM_PADDING_DP = 22
+        private const val COMPACT_BOTTOM_PADDING_DP = 16
         private const val PROGRESS_HEIGHT_DP = 4
 
         private const val CHANNEL_TEXT_SP = 25f
