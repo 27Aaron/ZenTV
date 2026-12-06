@@ -35,6 +35,8 @@ import com.zentv.app.player.AudioCapability.isPlayable
 import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
@@ -315,6 +317,7 @@ class ChannelDrawer(
                                 delta--
                             }
                             wheelTrack.translationY = tx
+                            updateWheelSlotAlpha()
                             if (delta != 0) {
                                 draggedSteps = true
                                 shiftCenterChannel(delta, animate = false, preview = true)
@@ -337,6 +340,8 @@ class ChannelDrawer(
                                 .translationY(0f)
                                 .setDuration(SLIDE_MS)
                                 .setInterpolator(slideInterpolator)
+                                .setUpdateListener { updateWheelSlotAlpha() }
+                                .withEndAction { updateWheelSlotAlpha() }
                                 .start()
                         }
                         dragging = false
@@ -380,6 +385,7 @@ class ChannelDrawer(
         stopPlayingAnimations()
         wheelTrack.animate().cancel()
         wheelTrack.translationY = 0f
+        updateWheelSlotAlpha()
         root.animate().cancel()
         if (immediate) {
             root.alpha = 0f
@@ -497,6 +503,8 @@ class ChannelDrawer(
                 .translationY(0f)
                 .setDuration(SLIDE_MS)
                 .setInterpolator(slideInterpolator)
+                .setUpdateListener { updateWheelSlotAlpha() }
+                .withEndAction { updateWheelSlotAlpha() }
                 .start()
         }
         if (preview) {
@@ -606,6 +614,26 @@ class ChannelDrawer(
                 lp.height = rowH
                 row.root.layoutParams = lp
             }
+        }
+        updateWheelSlotAlpha()
+    }
+
+    /**
+     * 滚轮最上/最下那两个槽位是给滑动过渡用的，静止时只露出几像素会被误看成一条残字。
+     * 按当前露出比例淡入淡出：露出不到 30% 完全透明，露到 55% 就完全实。
+     */
+    private fun updateWheelSlotAlpha() {
+        val viewportH = wheelViewport.height
+        if (viewportH <= 0) return
+        val rowH = rowHeightPx().toFloat()
+        val centerTop = (viewportH - rowH) / 2f
+        val offsetY = wheelTrack.translationY
+        for ((index, slot) in wheelSlots.withIndex()) {
+            val top = centerTop + (index - WHEEL_CENTER_SLOT) * rowH + offsetY
+            val visible = (min(top + rowH, viewportH.toFloat()) - max(top, 0f)).coerceAtLeast(0f)
+            val fraction = visible / rowH
+            slot.root.alpha = ((fraction - EDGE_SLOT_FADE_START) / (EDGE_SLOT_FADE_END - EDGE_SLOT_FADE_START))
+                .coerceIn(0f, 1f)
         }
     }
 
@@ -1197,6 +1225,8 @@ class ChannelDrawer(
         private const val WHEEL_CENTER_SLOT = 3
         private const val WHEEL_SLOT_COUNT = WHEEL_CENTER_SLOT * 2 + 1
         private const val MIN_CIRCULAR_ITEMS = 5
+        private const val EDGE_SLOT_FADE_START = 0.3f
+        private const val EDGE_SLOT_FADE_END = 0.55f
 
         private const val MIN_PANEL_WIDTH_DP = 216
         private const val COMPACT_PANEL_THRESHOLD_DP = 310
