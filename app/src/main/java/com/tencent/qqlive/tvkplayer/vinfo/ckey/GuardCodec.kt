@@ -4,15 +4,17 @@ import java.io.ByteArrayOutputStream
 import kotlin.random.Random
 
 /**
- * guard 编码器（纯 Kotlin 实现，不依赖 native）。
+ * guard 编码器（纯 Kotlin 实现，不依赖 .so）。
  *
- * native 的 `sGuard` 要校验 APK 签名，用不了；这里按协议用 TEA 变体实现，
- * 输出与 native 一致的 16 进制串。
+ * 引擎里的 `sGuard` 要校验 APK 签名，用不了；这里按协议用 TEA 变体实现，
+ * 输出同样格式的 16 进制串。
  */
 class GuardCodec {
 
     companion object {
         private val MASK = byteArrayOf(-77, -55, 83, -96, 105, 19, -83, 77)
+
+        private const val HEX = "0123456789ABCDEF"
 
         private fun u32(v: Long): Long = v and 0xFFFFFFFFL
 
@@ -148,7 +150,13 @@ class GuardCodec {
             val body = cipher.toByteArray() + hash
 
             val masked = ByteArray(body.size) { i -> (body[i].toInt() xor MASK[i and 7].toInt()).toByte() }
-            return masked.joinToString("") { b -> "%02X".format(b.toInt() and 255) }
+            val hex = CharArray(masked.size * 2)
+            for (i in masked.indices) {
+                val v = masked[i].toInt() and 255
+                hex[i * 2] = HEX[v ushr 4]
+                hex[i * 2 + 1] = HEX[v and 15]
+            }
+            return String(hex)
         }
     }
 

@@ -1,6 +1,5 @@
 package com.yangshipin.player.ckey
 
-import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
@@ -25,25 +24,27 @@ import android.content.res.XmlResourceParser
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.annotation.TargetApi
+import android.os.Build
 import android.os.UserHandle
 import android.util.Base64
 
 /**
  * 包管理器：对外报服务方登记的身份（包名 + 签名），其余接口一律转发给系统。
  *
- * cKey 引擎会查「服务方包名」对应的签名，对不上就取不到流。
+ * cKey 引擎会查登记包名对应的签名，对不上就取不到流。
  * 这里只把包名换成登记的那个，签名按登记值回。
+ *
+ * 这里的返回值会进 cKey：哪些接口回什么，是按 cKey 长度 682 试出来的，改之前先看 AGENTS.md 的「身份」一节。
+ * 任何接口都不能往外抛异常：引擎调到这里时带着没处理的异常往下跑，整个进程会被 ART 直接 abort。
+ * 所以转发失败一律吞掉，按「拿不到」处理。
  */
-@Suppress("DEPRECATION")
-class IdentityPm(private val real: PackageManager) : PackageManager() {
+// 这些覆写是有意为之：PackageManager 里有一批已废弃但仍是抽象的成员，转发桩必须把它们都实现出来。
+// 新系统才有的接口也照样覆写并标了 @TargetApi：老系统上这些方法根本不存在，不会被调到
+@Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+class IdentityPm(private val real: PackageManager, private val appPackage: String) : PackageManager() {
 
     companion object {
-        /** 本应用自己的包名 */
-        private const val APP_PKG = "com.yangshipin.player"
-
-        /** 服务方登记的包名 */
-        private const val SERVICE_PKG = "com.cctv.yangshipin.app.androidp"
-
         /** 服务方登记的签名 */
         private val SERVICE_SIGNATURE: ByteArray = Base64.decode(SIGNATURE_BASE64, Base64.DEFAULT)
 
@@ -72,22 +73,16 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
 
     @Suppress("DEPRECATION")
     override fun getPackageInfo(packageName: String, flags: Int): PackageInfo {
+        // 不管问的是哪个包名，一律回本应用的 PackageInfo（版本号、APK 路径都是我们自己的），只把包名换成服务方的。
+        // 这里必须用这个带 int 的旧签名：新的 PackageInfoFlags 版本在 PackageManager 基类里没有实现，会直接抛异常
         val info = try {
-            real.getPackageInfo(APP_PKG, flags)
-        } catch (e: PackageManager.NameNotFoundException) {
-            val current = currentApplication()
-            if (current != null) {
-                try {
-                    real.getPackageInfo(current.packageName, flags)
-                } catch (e2: Exception) {
-                    PackageInfo()
-                }
-            } else {
-                PackageInfo()
-            }
+            real.getPackageInfo(appPackage, flags)
+        } catch (e: Exception) {
+            // 自己的包名查不到，只可能是正被卸载。回一个空的，不能抛
+            PackageInfo()
         }
-        info.packageName = SERVICE_PKG
-        info.applicationInfo?.packageName = SERVICE_PKG
+        info.packageName = IdentityContext.SERVICE_PKG
+        info.applicationInfo?.packageName = IdentityContext.SERVICE_PKG
         try {
             info.signatures = arrayOf(Signature(SERVICE_SIGNATURE))
         } catch (e: Exception) {
@@ -96,6 +91,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         return info
     }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun getPackageInfo(versionedPackage: VersionedPackage, flags: Int): PackageInfo =
         try {
             real.getPackageInfo(versionedPackage, flags)
@@ -103,7 +99,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             try {
                 getPackageInfo(versionedPackage.packageName, flags)
             } catch (e2: Exception) {
-                PackageInfo().apply { packageName = SERVICE_PKG }
+                PackageInfo().apply { packageName = IdentityContext.SERVICE_PKG }
             }
         }
 
@@ -121,6 +117,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             false
         }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun canRequestPackageInstalls(): Boolean =
         try {
             real.canRequestPackageInstalls()
@@ -282,6 +279,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             null
         }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun getChangedPackages(flags: Int): ChangedPackages? =
         try {
             real.getChangedPackages(flags)
@@ -331,6 +329,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             null
         }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun getInstantAppCookie(): ByteArray =
         try {
             real.getInstantAppCookie()
@@ -338,6 +337,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             ByteArray(0)
         }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun getInstantAppCookieMaxBytes(): Int =
         try {
             real.getInstantAppCookieMaxBytes()
@@ -380,6 +380,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             intArrayOf()
         }
 
+    @TargetApi(Build.VERSION_CODES.N)
     override fun getPackageGids(packageName: String, flags: Int): IntArray? =
         try {
             real.getPackageGids(packageName, flags)
@@ -389,6 +390,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
 
     override fun getPackageInstaller(): PackageInstaller = real.getPackageInstaller()
 
+    @TargetApi(Build.VERSION_CODES.N)
     override fun getPackageUid(packageName: String, flags: Int): Int =
         try {
             real.getPackageUid(packageName, flags)
@@ -480,6 +482,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             ServiceInfo()
         }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun getSharedLibraries(flags: Int): List<SharedLibraryInfo> =
         try {
             real.getSharedLibraries(flags)
@@ -543,6 +546,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             false
         }
 
+    @TargetApi(Build.VERSION_CODES.N)
     override fun hasSystemFeature(packageName: String, flags: Int): Boolean =
         try {
             real.hasSystemFeature(packageName, flags)
@@ -550,6 +554,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             false
         }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun isInstantApp(): Boolean =
         try {
             real.isInstantApp()
@@ -557,6 +562,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             false
         }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun isInstantApp(packageName: String): Boolean =
         try {
             real.isInstantApp(packageName)
@@ -564,6 +570,7 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
             false
         }
 
+    @TargetApi(Build.VERSION_CODES.M)
     override fun isPermissionRevokedByPolicy(permName: String, pkgName: String): Boolean =
         try {
             real.isPermissionRevokedByPolicy(permName, pkgName)
@@ -659,7 +666,6 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.addPackageToPreferred(packageName)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -667,15 +673,14 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.addPreferredActivity(filter, flags, components, preferred)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun clearInstantAppCookie() {
         try {
             real.clearInstantAppCookie()
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -683,7 +688,6 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.clearPackagePreferredActivities(packageName)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -691,7 +695,6 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.extendVerificationTimeout(flags, flags2, timeout)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -699,7 +702,6 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.removePackageFromPreferred(packageName)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -707,15 +709,14 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.removePermission(packageName)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun setApplicationCategoryHint(packageName: String, categoryHint: Int) {
         try {
             real.setApplicationCategoryHint(packageName, categoryHint)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -723,7 +724,6 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.setApplicationEnabledSetting(packageName, newState, flags)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -731,7 +731,6 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.setComponentEnabledSetting(componentName, newState, flags)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -739,15 +738,14 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.setInstallerPackageName(packageName, installerPackageName)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
+    @TargetApi(Build.VERSION_CODES.O)
     override fun updateInstantAppCookie(bytes: ByteArray?) {
         try {
             real.updateInstantAppCookie(bytes)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
     }
 
@@ -755,14 +753,6 @@ class IdentityPm(private val real: PackageManager) : PackageManager() {
         try {
             real.verifyPendingInstall(flags, flags2)
         } catch (e: Exception) {
-            // 取不到就算了，调用方拿不到就当没有
         }
-    }
-
-    private fun currentApplication(): Application? = try {
-        val method = Class.forName("android.app.ActivityThread").getMethod("currentApplication")
-        method.invoke(null) as? Application
-    } catch (e: Exception) {
-        null
     }
 }

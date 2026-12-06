@@ -7,6 +7,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
+        // 占位包名，发布前替换。换的时候 proguard-rules.pro 里 keep 规则的包名要一起换
         applicationId = "com.yangshipin.player"
         minSdk = 21
         targetSdk = 37
@@ -34,7 +35,15 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            // .so 压进 APK、安装时解压到 lib/ 目录，不直接从 APK 里映射。
+            // BssIdentity 是按文件名在 /proc/self/maps 里找 libckeygenerator.so 的加载基址的：
+            // 不解压的话 maps 里只有 base.apk，找不到，身份槽就改不上（cKey 不对，CDN 403）。
+            // minSdk 21 时 AGP 默认就是这么打的，写明了是免得以后调 minSdk 把它带走。
+            useLegacyPackaging = true
+        }
     }
+
 }
 
 // 只依赖 ExoPlayer，直接拉 DLNA 通道的普通 TS 流。

@@ -3,7 +3,8 @@ package com.tencent.qqlive.tvkplayer.vinfo.ckey.comm
 import android.util.Log
 
 /**
- * JNI 按类名+方法名查找本类（`unzipDatas`），类名和方法签名不能改。
+ * 数据处理，供引擎按类名+方法名调用（`unzipDatas`）。
+ * 类名和方法签名不能改。
  */
 class VsUtils {
 

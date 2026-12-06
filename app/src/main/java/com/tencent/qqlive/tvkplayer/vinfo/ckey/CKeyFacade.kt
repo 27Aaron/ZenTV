@@ -6,7 +6,7 @@ import android.util.Log
 /**
  * libckeygenerator.so 的 JNI 桥。
  *
- * 类名和包名不能改：native 侧按 `Java_com_tencent_qqlive_tvkplayer_vinfo_ckey_CKeyFacade_*`
+ * 类名和包名不能改：引擎侧按 `Java_com_tencent_qqlive_tvkplayer_vinfo_ckey_CKeyFacade_*`
  * 查找符号，改了名就 UnsatisfiedLinkError。
  */
 class CKeyFacade {
@@ -49,7 +49,7 @@ class CKeyFacade {
         @JvmStatic
         external fun getCKeyVersion(): String
 
-        /** native 内部把 appVer 拆成数字，"V8.26.1034.0171" → 26 */
+        /** 引擎内部把 appVer 拆成数字，"V8.26.1034.0171" → 26 */
         private fun getfd(str: String?): String {
             if (str == null || str.length <= 2) return "ffff"
             val chars = str.substring(1).toCharArray()
