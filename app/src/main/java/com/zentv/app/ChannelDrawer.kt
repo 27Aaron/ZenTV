@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -73,6 +75,16 @@ class ChannelDrawer(
 
     private val slideInterpolator = DecelerateInterpolator(1.6f)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** 侧边栏常驻不收起，进度条要自己往前爬：15 秒一格，只动进度和时间，不重建行 */
+    private val progressTicker = object : Runnable {
+        override fun run() {
+            if (!isOpen || activeGroupIndex == qualityIndex) return
+            refreshProgress()
+            handler.postDelayed(this, PROGRESS_TICK_MS)
+        }
+    }
 
     private val thumbOutlineProvider = object : ViewOutlineProvider() {
         private val radiusPx = context.dp(THUMB_RADIUS_DP).toFloat()
@@ -361,6 +373,7 @@ class ChannelDrawer(
     fun close(immediate: Boolean = false) {
         val wasOpen = isOpen
         isOpen = false
+        stopProgressTicker()
         stopPlayingAnimations()
         wheelTrack.animate().cancel()
         wheelTrack.translationY = 0f
@@ -381,6 +394,7 @@ class ChannelDrawer(
     }
 
     fun destroy() {
+        stopProgressTicker()
         stopPlayingAnimations()
         wheelTrack.animate().cancel()
         root.animate().cancel()
@@ -632,7 +646,52 @@ class ChannelDrawer(
             applyWheelDensity()
             positionWheelSlots()
             bindWheelSlots()
+            startProgressTicker()
         }
+    }
+
+    private fun startProgressTicker() {
+        handler.removeCallbacks(progressTicker)
+        handler.postDelayed(progressTicker, PROGRESS_TICK_MS)
+    }
+
+    private fun stopProgressTicker() {
+        handler.removeCallbacks(progressTicker)
+    }
+
+    /**
+     * 只刷新正在播的进度和时间；节目名变了（跨到下一档）才重绑整轮，
+     * 免得每 15 秒都把音浪动画和快照请求重置一遍。
+     */
+    private fun refreshProgress() {
+        val count = activeChannels.size
+        if (count == 0) return
+        val now = ProgramGuide.nowSec()
+        val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
+        val allowCircular = count >= MIN_CIRCULAR_ITEMS
+        var programChanged = false
+        for (slotIndex in 0 until wheelSlots.size) {
+            val offset = slotIndex - WHEEL_CENTER_SLOT
+            val itemIdx = if (allowCircular) {
+                circularIndex(centerChannelIndex, offset, count)
+            } else {
+                centerChannelIndex + offset
+            }
+            if (itemIdx !in 0 until count) continue
+            val slot = wheelSlots[slotIndex]
+            val current = ProgramGuide.current(activeChannels[itemIdx].pid, now)
+            if (current == null) {
+                if (slot.programView.visibility == View.VISIBLE) programChanged = true
+                continue
+            }
+            if (slot.programView.text != current.title) {
+                programChanged = true
+                continue
+            }
+            slot.timeView.text = ProgramOverlay.formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
+            slot.progressBar.setProgress(ProgramOverlay.computeProgress(current.startAt, current.durationSec, now))
+        }
+        if (programChanged) bindWheelSlots()
     }
 
     private fun bindWheelSlots() {
@@ -1117,6 +1176,7 @@ class ChannelDrawer(
     companion object {
         private const val FADE_MS = 150L
         private const val SLIDE_MS = 150L
+        private const val PROGRESS_TICK_MS = 15_000L
         private const val MINUTES_PER_DAY = 24 * 60L
 
         private const val WHEEL_CENTER_SLOT = 3
