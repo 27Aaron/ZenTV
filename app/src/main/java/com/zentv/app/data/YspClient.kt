@@ -1,0 +1,275 @@
+package com.zentv.app.data
+
+import android.os.SystemClock
+import android.util.Log
+import com.zentv.app.ckey.CKey
+import org.json.JSONObject
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.CancellationException
+
+/**
+ * 直播取流（DLNA 通道）：请求 `liveinfo.ysp.cctv.cn`，
+ * 拿一条普通 TS 的 m3u8，ExoPlayer 直接解。
+ */
+object YspClient {
+
+    data class PlayInfo(
+        val url: String,
+        val defn: String,
+        val definitions: List<Definition>,
+    )
+
+    /**
+     * 服务端下发的画质档位。
+     *
+     * @param fn 取流参数 defn 的取值
+     * @param name 显示名，服务端下发的那句话
+     * @param id 该档位的流 id
+     * @param acode 音轨编码，16 是 AVS Audio Vivid 3A
+     */
+    data class Definition(
+        val fn: String,
+        val name: String,
+        val id: Long,
+        val acode: Int,
+    )
+
+    private const val TAG = "YspTv"
+    private const val BASE = "https://liveinfo.ysp.cctv.cn/?"
+    private const val CHECKTIME = "https://playvv.ysp.cctv.cn/checktime?otype=ojson&guid=%s&randnum=%s"
+
+    /** 默认画质：1080P（蓝光），画质清单里最好的一档 */
+    const val DEFAULT_DEFN = "fhd"
+
+    private const val DLNA_APP_VERSION = "305080"
+    private const val DLNA_MANUFACTURER = "Phicomm"
+    private const val DLNA_MODEL_NAME = "p230"
+    private const val DLNA_MODEL_NUMBER = "v1"
+    private const val DLNA_PAGE_ID = "page_tv_500102"
+    private const val DLNA_REFER_PAGE_ID = "page_tv_channels"
+    private const val DLNA_SPVCODE =
+        "MSgzMDoyMTYwLDYwOjIxNjAsOTA6MjE2MCwxMjA6MjE2MHwzMDoyMTYwLDYwOjIxNjAsOTA6MjE2MCwxMjA6MjE2MCk%3D%0A"
+    private const val DLNA_UDN = "uuid:d6a99ccb-d6dd-8e1d-0000-000049ba23c5_cctv"
+
+    /** estid 注册失败时的兜底值 */
+    private const val ESTID =
+        "zg+Ym3rNTnD6DWvhotvhotA5HWm3HtShIhHiHWHhDVeVyxYbTsD6Htm5Itmeot1iHai="
+
+    private const val EXPECTED_CKEY_LENGTH = 682
+    private const val MIN_CKEY_LENGTH = 400
+    private const val MIN_REVOI_LENGTH = 32
+    private const val CALIBRATION_VALID_MS = 10 * 60_000L
+    private const val CHECKTIME_BACKOFF_MS = 30_000L
+
+    internal const val MIN_SERVER_TIME_SEC = 1_000_000_000L
+    internal const val MAX_SERVER_TIME_SEC = 4_102_444_800L
+
+    private val DEFN_OK = Regex("[a-z0-9_]{1,16}")
+    private val ESTID_OK = Regex("[A-Za-z0-9+=/%]{1,512}")
+
+    private class Calibration(val serverSec: Long, val elapsedMs: Long)
+
+    @Volatile
+    private var calibration: Calibration? = null
+
+    private var checktimeFailedAtMs: Long = -1L
+
+    /**
+     * 取流：确保 cKey 引擎就位 → 对时 → cKey → liveinfo → m3u8 地址。
+     *
+     * [isStale] 返回 true 说明这次取流已经被更新的换台顶掉，
+     * 在每个耗步骤之前都及时停下，不再白占网络或 JNI。
+     */
+    fun resolve(channel: Channel, defn: String, isStale: () -> Boolean = { false }): PlayInfo {
+        if (isStale()) throw CancellationException("superseded")
+        if (!CKey.ensureReady()) {
+            throw IllegalStateException(CKey.unavailableReason() ?: "cKey 引擎未就绪")
+        }
+        if (isStale()) throw CancellationException("superseded")
+        val ts = serverTime()
+        if (isStale()) throw CancellationException("superseded")
+        val normalized = normalizeDefn(defn)
+        val ckey = CKey.generate(ts, channel.cnlid, isStale)
+        if (isStale()) throw CancellationException("superseded")
+        if (ckey.length < MIN_CKEY_LENGTH) {
+            throw IllegalStateException("cKey 生成失败（长度 ${ckey.length}）")
+        }
+        if (ckey.length != EXPECTED_CKEY_LENGTH) {
+            Log.w(TAG, "cKey length=${ckey.length}, expected $EXPECTED_CKEY_LENGTH")
+        }
+
+        val flowId = UUID.randomUUID().toString() + System.nanoTime() + "_" + CKey.PLATFORM
+        val url = buildUrl(channel, normalized, ts, ckey, flowId)
+        Log.d(TAG, "request ch=${channel.name} defn=$normalized cKey=${ckey.length}")
+
+        val obj = JSONObject(Http.get(url))
+        val iretcode = obj.optInt("iretcode", -1)
+        val errinfo = obj.optNonNullString("errinfo")
+        var playurl = obj.optNonNullString("playurl").trim()
+        val isHttpUrl = playurl.startsWith("http://") || playurl.startsWith("https://")
+        if (iretcode != 0 || !isHttpUrl) {
+            throw IllegalStateException("iretcode=$iretcode ${errinfo.ifBlank { "liveinfo 无播放地址" }}")
+        }
+
+        val chanllRaw = obj.optNonNullString("chanll")
+        val code = if (chanllRaw.isBlank()) {
+            ""
+        } else {
+            runCatching { JSONObject(chanllRaw).optNonNullString("code") }.getOrDefault("")
+        }
+        if (code.isNotBlank()) {
+            val revoi = CKey.revoi(code)
+            Log.d(TAG, "revoi codeLen=${code.length} revoiLen=${revoi.length}")
+            if (revoi.length >= MIN_REVOI_LENGTH) {
+                playurl = appendRevoi(playurl, revoi)
+            }
+        }
+        val actualDefn = obj.optNonNullString("defn").trim()
+            .takeIf { DEFN_OK.matches(it.lowercase(Locale.US)) }
+            ?.lowercase(Locale.US)
+            ?: normalized
+        val definitions = parseDefinitions(obj)
+        Log.d(
+            TAG,
+            "resolve ch=${channel.name} defn=$actualDefn " +
+                "url=${playurl.substringBefore('?')} (${playurl.length} chars)",
+        )
+        return PlayInfo(playurl, actualDefn, definitions)
+    }
+
+    internal fun isValidServerTime(t: Long): Boolean =
+        t in MIN_SERVER_TIME_SEC..MAX_SERVER_TIME_SEC
+
+    /** 服务器时间（秒），给节目单对齐用；没对过时就是本地时间。 */
+    fun serverNowSec(): Long {
+        val known = calibration
+        return if (known == null) {
+            System.currentTimeMillis() / 1000
+        } else {
+            known.serverSec + (SystemClock.elapsedRealtime() - known.elapsedMs) / 1000
+        }
+    }
+
+    /** 校准服务器时间；最近对过就直接外推，取不到沿用上次结果并短暂退避。 */
+    @Synchronized
+    fun serverTime(): Long {
+        val nowMs = SystemClock.elapsedRealtime()
+        val known = calibration
+        if (known != null && nowMs - known.elapsedMs < CALIBRATION_VALID_MS) {
+            return serverNowSec()
+        }
+        if (checktimeFailedAtMs >= 0L && nowMs - checktimeFailedAtMs < CHECKTIME_BACKOFF_MS) {
+            return serverNowSec()
+        }
+        return try {
+            val body = Http.get(
+                CHECKTIME.format(CKey.guid, Math.random().toString()),
+                Http.QUICK_TIMEOUT_MS,
+            )
+            val t = JSONObject(body).optLong("t", 0L)
+            if (isValidServerTime(t)) {
+                calibration = Calibration(t, SystemClock.elapsedRealtime())
+                checktimeFailedAtMs = -1L
+                t
+            } else {
+                checktimeFailedAtMs = SystemClock.elapsedRealtime()
+                Log.w(TAG, "checktime returned t=$t, " + fallbackSource(known))
+                serverNowSec()
+            }
+        } catch (e: Exception) {
+            checktimeFailedAtMs = SystemClock.elapsedRealtime()
+            Log.w(TAG, "checktime failed, " + fallbackSource(known), e)
+            serverNowSec()
+        }
+    }
+
+    private fun fallbackSource(known: Calibration?): String =
+        if (known != null) "use last calibration" else "use local clock"
+
+    internal fun normalizeDefn(defn: String): String =
+        defn.trim().lowercase(Locale.US).takeIf { DEFN_OK.matches(it) } ?: DEFAULT_DEFN
+
+    internal fun appendRevoi(playurl: String, revoi: String): String {
+        val hashIdx = playurl.indexOf('#')
+        val base = if (hashIdx >= 0) playurl.substring(0, hashIdx) else playurl
+        val fragment = if (hashIdx >= 0) playurl.substring(hashIdx) else ""
+        val sep = if (base.contains('?')) '&' else '?'
+        return "$base${sep}revoi=$revoi&encrypt=0$fragment"
+    }
+
+    internal fun parseDefinitions(obj: JSONObject): List<Definition> {
+        val arr = obj.optJSONArray("formats") ?: return emptyList()
+        val result = ArrayList<Definition>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val fn = o.optNonNullString("fn").trim()
+            if (fn.isEmpty()) continue
+            val name = o.optNonNullString("fnname").trim().ifBlank { fn.uppercase(Locale.US) }
+            result.add(
+                Definition(
+                    fn = fn,
+                    name = name,
+                    id = o.optLong("id"),
+                    acode = o.optInt("acode"),
+                )
+            )
+        }
+        return result
+    }
+
+    /** 拼装 37 个取流参数：参数值原样拼进 query，不做 URL 编码（spvcode/estid 自带转义）。 */
+    internal fun buildUrl(
+        c: Channel,
+        defn: String,
+        ts: Long,
+        ckey: String,
+        flowId: String,
+        estId: String = CKey.currentEstId(),
+        guid: String = CKey.guid,
+        randNum: Double = Math.random(),
+    ): String {
+        val safeEstId = estId.takeIf { ESTID_OK.matches(it) } ?: ESTID
+        val safeDefn = normalizeDefn(defn)
+        val sb = StringBuilder(1280)
+        sb.append(BASE)
+            .append("spacode=23")
+            .append("&app_version=").append(DLNA_APP_VERSION)
+            .append("&randnum=").append(String.format(Locale.US, "%.16f", randNum))
+            .append("&UPC=")
+            .append("&platform=").append(CKey.PLATFORM)
+            .append("&sdtfrom=").append(CKey.SDTFROM)
+            .append("&manufacturer=").append(DLNA_MANUFACTURER)
+            .append("&cKey=").append(ckey)
+            .append("&stream=0")
+            .append("&sphttps=0")
+            .append("&cnlid=").append(c.cnlid)
+            .append("&spdynamicrange=1")
+            .append("&refer_pageId=").append(DLNA_REFER_PAGE_ID)
+            .append("&wxopenid=")
+            .append("&UDN=").append(DLNA_UDN)
+            .append("&spvcode=").append(DLNA_SPVCODE)
+            .append("&spdemuxer=3")
+            .append("&qq=")
+            .append("&defnsrc=3")
+            .append("&livepid=").append(c.pid)
+            .append("&estid=").append(safeEstId)
+            .append("&appVer=").append(CKey.APP_VER)
+            .append("&defn=").append(safeDefn)
+            .append("&encryptVer=4.2")
+            .append("&spdrm=2")
+            .append("&pageId=").append(DLNA_PAGE_ID)
+            .append("&newnettype=1")
+            .append("&modelName=").append(DLNA_MODEL_NAME)
+            .append("&adjust=1")
+            .append("&fntick=").append(ts)
+            .append("&guid=").append(guid)
+            .append("&vip_status=0")
+            .append("&modelNumber=").append(DLNA_MODEL_NUMBER)
+            .append("&uhd_flag=0")
+            .append("&cmd=2")
+            .append("&otype=json")
+            .append("&flowid=").append(flowId)
+        return sb.toString()
+    }
+}

@@ -3,12 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "com.yangshipin.player"
+    namespace = "com.zentv.app"
     compileSdk = 37
 
     defaultConfig {
-        // 占位包名，发布前替换。换的时候 proguard-rules.pro 里 keep 规则的包名要一起换
-        applicationId = "com.yangshipin.player"
+        applicationId = "com.zentv.app"
         minSdk = 21
         targetSdk = 37
         versionCode = 1

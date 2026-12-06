@@ -158,7 +158,7 @@ cKey 里的 guard 是纯 Kotlin 算的（`GuardCodec`）：引擎里那条路要
 guard 和 cKey 用同一个服务器时间：老盒子开机后系统时间常常是错的，拿本地时间算出来的 guard 会被当成过期的。
 
 **R8 会改掉身份**：引擎会读 `classes.dex`，R8 改掉类名会让 cKey 从 682 掉到 607 → CDN 403 → 起不来。
-所以 `app/proguard-rules.pro` 里 `-keep class com.yangshipin.player.** { *; }` 是**必须的**。
+所以 `app/proguard-rules.pro` 里 `-keep class com.zentv.app.** { *; }` 是**必须的**。
 实测加新类（多一个 Kotlin 文件）长度仍是 682，说明它读的是类名而不是类数量或顺序，日常加代码不受影响。
 
 **`libstdc++.so`**：新系统不再自带，`libckeygenerator.so` 会加载失败。
@@ -175,7 +175,7 @@ minSdk 21 时 AGP 默认就是这么打的，`build.gradle.kts` 里写明了，�
 **cleartext**：CDN 那边是 HTTP，`targetSdk 37` 默认禁明文，靠 `res/xml/network_security_config.xml` 放行
 `ysp.cctv.cn` / `yangshipin.cn`。
 
-包名 `com.yangshipin.player` 是占位，发布前替换。**换成正式包名不影响 cKey 身份**，
+正式包名为 `com.zentv.app`，应用名为 `ZenTV`。**包名不影响 cKey 身份**，
 那几处身份字段是固定值，不看我们自己的包名。
 
 ## 画质
@@ -272,7 +272,7 @@ python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 J
 
 ## 还没做
 
-- 正式应用名（现在是「央视频电视」）、正式包名与发布签名。横幅上要不要写应用名，跟名字一起定。
+- 发布签名。横幅上要不要写应用名（`ZenTV`）视需要决定。
 - 真机验证：解码器排名表和解码器出错换人都只在模拟器上验过，老盒子的真机上可能落到软解。
 - 针对特定频道画质档位的逐个核验。
 - 节目单只做了「正在播出 + 下一档」。整天的节目单、回看（那些「已过期/可回看」的状态是回看功能的）都没做，也没必要做。

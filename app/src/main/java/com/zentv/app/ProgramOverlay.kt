@@ -1,0 +1,719 @@
+package com.zentv.app
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.zentv.app.data.Channel
+import com.zentv.app.data.Program
+import com.zentv.app.data.ProgramGuide
+import java.util.TimeZone
+
+/**
+ * 播放页信息浮层（TV & 手机横屏通用）：
+ * - 顶部柔和羽化半透遮罩：左上角「频道名 + 轻磨砂画质标签（以及慢换台状态）」，右上角「服务器校对时钟」；
+ * - 底部柔和羽化半透遮罩：当前节目名 + 起止时间、央视红微渐变细进度条（纯展示不可拖动）、下一档预告。
+ *
+ * 采用多段缓动曲线渐变（无硬边框、无悬浮黑块），在老旧设备的 SurfaceView 硬解画面上也能获得
+ * 自然融进画面的虚化暗角质感；整个浮层不拦截触摸和焦点，选台侧边栏展开时自动避让停靠到右侧。
+ */
+class ProgramOverlay(private val context: Context) {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val autoHideRunnable = Runnable { hide() }
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            if (!isShown) return
+            render()
+            handler.postDelayed(this, TICK_INTERVAL_MS)
+        }
+    }
+
+    private val qualityBadgeBackground = GradientDrawable().apply {
+        setColor(QUALITY_BADGE_FILL)
+        cornerRadius = context.dp(5).toFloat()
+    }
+    private val root: FrameLayout
+    private val topBar: LinearLayout
+    private val bottomBar: LinearLayout
+    private val topScrim = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
+    private val bottomScrim = FeatheredScrimDrawable(BOTTOM_SCRIM_COLORS, SCRIM_STOPS, topToBottom = false)
+    private val channelNameView: TextView
+    private val qualityBadgeView: TextView
+    private val statusBadgeView: TextView
+    private val clockView: TextView
+    private val programRow: LinearLayout
+    private val programTitleView: TextView
+    private val programTimeView: TextView
+    private val progressBar: ProgramProgressBar
+    private val nextProgramView: TextView
+
+    private var currentChannel: Channel? = null
+    private var qualityName: String = ""
+    private var loadingHint: String? = null
+    private var dockedLeftInset: Int = 0
+    private var docked: Boolean = false
+
+    var isShown: Boolean = false
+        private set
+
+    val view: View
+        get() = root
+
+    init {
+        root = FrameLayout(context).apply {
+            isClickable = false
+            isFocusable = false
+            visibility = View.GONE
+            alpha = 0f
+        }
+
+        // ---- 顶部柔和羽化遮罩：左上「频道名 + 画质标签」，右上「时钟」 ----
+        channelNameView = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, CHANNEL_TEXT_SP)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        }
+
+        qualityBadgeView = TextView(context).apply {
+            setTextColor(BADGE_TEXT_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
+            background = qualityBadgeBackground
+            visibility = View.GONE
+        }
+
+        statusBadgeView = TextView(context).apply {
+            setTextColor(STATUS_BADGE_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
+            background = GradientDrawable().apply {
+                setColor(STATUS_BADGE_FILL)
+                cornerRadius = context.dp(5).toFloat()
+            }
+            visibility = View.GONE
+        }
+
+        val leftHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(
+                channelNameView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(
+                qualityBadgeView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginStart = context.dp(10)
+                },
+            )
+            addView(
+                statusBadgeView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginStart = context.dp(8)
+                },
+            )
+        }
+
+        clockView = TextView(context).apply {
+            setTextColor(CLOCK_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, CLOCK_TEXT_SP)
+            maxLines = 1
+            fontFeatureSettings = "tnum"
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        }
+
+        topBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = topScrim
+            addView(
+                leftHeader,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            addView(
+                clockView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginStart = context.dp(16)
+                },
+            )
+        }
+
+        // ---- 底部柔和羽化遮罩：当前节目 + 起止时间、进度条、下一档 ----
+        programTitleView = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, PROGRAM_TEXT_SP)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        }
+
+        programTimeView = TextView(context).apply {
+            setTextColor(TIME_TEXT_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TIME_TEXT_SP)
+            maxLines = 1
+            fontFeatureSettings = "tnum"
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        }
+
+        programRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(
+                programTitleView,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            addView(
+                programTimeView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginStart = context.dp(16)
+                },
+            )
+        }
+
+        progressBar = ProgramProgressBar(context)
+
+        nextProgramView = TextView(context).apply {
+            setTextColor(NEXT_TITLE_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, NEXT_TEXT_SP)
+            minLines = 1
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        }
+
+        bottomBar = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = bottomScrim
+            addView(
+                programRow,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(
+                progressBar,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    context.dp(PROGRESS_HEIGHT_DP),
+                ).apply {
+                    topMargin = context.dp(10)
+                },
+            )
+            addView(
+                nextProgramView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = context.dp(9)
+                },
+            )
+            visibility = View.GONE
+        }
+
+        root.addView(
+            topBar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
+        )
+        root.addView(
+            bottomBar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
+        )
+        applyLayoutDensity(compact = false)
+    }
+
+    /**
+     * 展示浮层。
+     * @param durationMs > 0 时到点自动淡出；<= 0 时常驻（例如慢换台或与侧边栏联动期间）。
+     */
+    fun show(
+        channel: Channel,
+        qualityLabel: String = qualityName,
+        loading: String? = null,
+        durationMs: Long = DEFAULT_DURATION_MS,
+    ) {
+        currentChannel = channel
+        qualityName = qualityLabel
+        loadingHint = loading
+        render()
+        if (docked && !hasRoomWhenDocked()) {
+            hide(immediate = true)
+            return
+        }
+        reveal()
+        scheduleAutoHide(durationMs)
+    }
+
+    /** 仅更新当前画质标签；若浮层正在显示，立刻刷新 */
+    fun updateQuality(qualityLabel: String) {
+        qualityName = qualityLabel
+        if (isShown) render()
+    }
+
+    /** 慢换台提示：在频道名旁挂一个柔和的加载胶囊并暂不自动收起 */
+    fun showLoading(channel: Channel, hint: String) {
+        show(channel, qualityLabel = qualityName, loading = hint, durationMs = 0L)
+    }
+
+    /** 清除慢换台状态；若浮层正在显示，刷新并恢复自动隐藏 */
+    fun clearLoading(durationMs: Long = DEFAULT_DURATION_MS) {
+        if (loadingHint == null) return
+        loadingHint = null
+        if (isShown) {
+            render()
+            if (!docked) scheduleAutoHide(durationMs)
+        }
+    }
+
+    /** 节目单数据更新后刷新显示，不影响计时与可见态 */
+    fun refresh() {
+        if (isShown) render()
+    }
+
+    /**
+     * 与左侧选台侧边栏联动：侧边栏展开时停靠在右侧空白区域并常驻；
+     * 侧边栏收起时恢复全宽并隐藏（若紧接着选了新频道/画质，外层会再调用 [show]）。
+     */
+    fun setDocked(isDocked: Boolean, leftInsetPx: Int, channel: Channel?) {
+        docked = isDocked
+        dockedLeftInset = if (isDocked) leftInsetPx else 0
+        applyDockingLayout()
+        if (isDocked) {
+            if (channel != null && hasRoomWhenDocked()) {
+                currentChannel = channel
+                loadingHint = null
+                render()
+                reveal()
+                scheduleAutoHide(0L)
+            } else {
+                hide(immediate = true)
+            }
+        } else {
+            loadingHint = null
+            hide(immediate = true)
+        }
+    }
+
+    fun hide(immediate: Boolean = false) {
+        handler.removeCallbacks(autoHideRunnable)
+        handler.removeCallbacks(tickRunnable)
+        if (!isShown && root.visibility == View.GONE) return
+        isShown = false
+        root.animate().cancel()
+        if (immediate) {
+            root.alpha = 0f
+            root.visibility = View.GONE
+        } else {
+            root.animate()
+                .alpha(0f)
+                .setDuration(FADE_OUT_MS)
+                .withEndAction {
+                    if (!isShown) root.visibility = View.GONE
+                }
+                .start()
+        }
+    }
+
+    fun destroy() {
+        handler.removeCallbacksAndMessages(null)
+        root.animate().cancel()
+        isShown = false
+    }
+
+    private fun reveal() {
+        val wasShown = isShown
+        isShown = true
+        root.animate().cancel()
+        if (root.visibility != View.VISIBLE) {
+            root.alpha = 0f
+            root.visibility = View.VISIBLE
+        }
+        if (!wasShown || root.alpha < 1f) {
+            root.animate()
+                .alpha(1f)
+                .setDuration(FADE_IN_MS)
+                .start()
+        }
+        handler.removeCallbacks(tickRunnable)
+        handler.postDelayed(tickRunnable, TICK_INTERVAL_MS)
+    }
+
+    private fun scheduleAutoHide(durationMs: Long) {
+        handler.removeCallbacks(autoHideRunnable)
+        if (durationMs > 0L) {
+            handler.postDelayed(autoHideRunnable, durationMs)
+        }
+    }
+
+    private fun hasRoomWhenDocked(): Boolean {
+        val screenWidth = context.resources.displayMetrics.widthPixels
+        return screenWidth - dockedLeftInset >= context.dp(MIN_DOCKED_WIDTH_DP)
+    }
+
+    private fun applyDockingLayout() {
+        val lp = root.layoutParams as? FrameLayout.LayoutParams
+        if (lp != null && lp.leftMargin != dockedLeftInset) {
+            lp.leftMargin = dockedLeftInset
+            root.layoutParams = lp
+        }
+        applyLayoutDensity(compact = docked)
+    }
+
+    private fun applyLayoutDensity(compact: Boolean) {
+        val leftPad = context.dp(if (compact) COMPACT_LEFT_PADDING_DP else FULL_H_PADDING_DP)
+        val rightPad = context.dp(if (compact) COMPACT_RIGHT_PADDING_DP else FULL_H_PADDING_DP)
+        val topPad = context.dp(if (compact) COMPACT_TOP_PADDING_DP else TOP_PADDING_DP)
+        val topTail = context.dp(if (compact) COMPACT_TOP_TAIL_DP else FULL_TOP_TAIL_DP)
+        val bottomHead = context.dp(if (compact) COMPACT_BOTTOM_HEAD_DP else FULL_BOTTOM_HEAD_DP)
+        val bottomPad = context.dp(if (compact) COMPACT_BOTTOM_PADDING_DP else BOTTOM_PADDING_DP)
+        topBar.background = if (compact) null else topScrim
+        bottomBar.background = if (compact) null else bottomScrim
+        qualityBadgeBackground.setColor(if (compact) QUALITY_BADGE_DOCKED_FILL else QUALITY_BADGE_FILL)
+        qualityBadgeView.setTextColor(if (compact) QUALITY_BADGE_DOCKED_TEXT else BADGE_TEXT_COLOR)
+        progressBar.setTrackColor(if (compact) TRACK_DOCKED_COLOR else TRACK_COLOR)
+        topBar.setPadding(leftPad, topPad, rightPad, topTail)
+        bottomBar.setPadding(leftPad, bottomHead, rightPad, bottomPad)
+
+        channelNameView.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            if (compact) CHANNEL_COMPACT_TEXT_SP else CHANNEL_TEXT_SP,
+        )
+        clockView.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            if (compact) CLOCK_COMPACT_TEXT_SP else CLOCK_TEXT_SP,
+        )
+        programTitleView.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            if (compact) PROGRAM_COMPACT_TEXT_SP else PROGRAM_TEXT_SP,
+        )
+    }
+
+    private fun render() {
+        val channel = currentChannel ?: return
+        val now = ProgramGuide.nowSec()
+        val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
+
+        channelNameView.text = channel.name
+        clockView.text = ChannelDrawer.formatClock(now, tzOffsetMs)
+
+        if (qualityName.isNotEmpty()) {
+            qualityBadgeView.text = qualityName
+            qualityBadgeView.visibility = View.VISIBLE
+        } else {
+            qualityBadgeView.visibility = View.GONE
+        }
+
+        val hint = loadingHint
+        if (!hint.isNullOrEmpty()) {
+            statusBadgeView.text = hint
+            statusBadgeView.visibility = View.VISIBLE
+        } else {
+            statusBadgeView.visibility = View.GONE
+        }
+
+        val current = ProgramGuide.current(channel.pid, now)
+        val next = ProgramGuide.next(channel.pid, now)
+        if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
+        renderPrograms(current, next, now, tzOffsetMs)
+    }
+
+    private fun renderPrograms(current: Program?, next: Program?, nowSec: Long, tzOffsetMs: Int) {
+        if (current == null && next == null) {
+            bottomBar.visibility = View.GONE
+            return
+        }
+        bottomBar.visibility = View.VISIBLE
+
+        if (current != null) {
+            programRow.visibility = View.VISIBLE
+            progressBar.visibility = View.VISIBLE
+            programTitleView.text = current.title
+            programTimeView.text = formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
+            progressBar.setProgress(computeProgress(current.startAt, current.durationSec, nowSec))
+        } else {
+            programRow.visibility = View.GONE
+            progressBar.visibility = View.GONE
+        }
+
+        if (next != null) {
+            val nextTzOffsetMs = TimeZone.getDefault().getOffset(next.startAt * 1000L)
+            val nextClock = ChannelDrawer.formatClock(next.startAt, nextTzOffsetMs)
+            nextProgramView.text = buildNextLabel(nextClock, next.title)
+            nextProgramView.visibility = View.VISIBLE
+            (nextProgramView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val expectedTop = if (current != null) context.dp(9) else 0
+                if (lp.topMargin != expectedTop) {
+                    lp.topMargin = expectedTop
+                    nextProgramView.layoutParams = lp
+                }
+            }
+        } else {
+            // 没有下一档时占位留白而不 GONE，避免切台时节目名与进度条上下跳动
+            nextProgramView.visibility = if (current != null) View.INVISIBLE else View.GONE
+            (nextProgramView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val expectedTop = context.dp(9)
+                if (current != null && lp.topMargin != expectedTop) {
+                    lp.topMargin = expectedTop
+                    nextProgramView.layoutParams = lp
+                }
+            }
+        }
+    }
+
+    private fun buildNextLabel(clock: String, title: String): CharSequence {
+        val sb = SpannableStringBuilder("下一档  ")
+        sb.setSpan(ForegroundColorSpan(NEXT_TAG_COLOR), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.append(clock).append(' ').append(title)
+        return sb
+    }
+
+    /**
+     * 多段缓动羽化遮罩：只在尺寸变化时重建 [LinearGradient]，绘制期零分配，
+     * 末端导数趋近于 0，融进亮色天空或暗色夜景时都没有生硬的边界线。
+     */
+    private class FeatheredScrimDrawable(
+        private val colors: IntArray,
+        private val stops: FloatArray,
+        private val topToBottom: Boolean,
+    ) : Drawable() {
+        private val paint = Paint(Paint.DITHER_FLAG)
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            val h = bounds.height().toFloat()
+            if (h <= 0f) {
+                paint.shader = null
+                return
+            }
+            val y0 = if (topToBottom) bounds.top.toFloat() else bounds.bottom.toFloat()
+            val y1 = if (topToBottom) bounds.bottom.toFloat() else bounds.top.toFloat()
+            paint.shader = LinearGradient(0f, y0, 0f, y1, colors, stops, Shader.TileMode.CLAMP)
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (paint.shader != null) canvas.drawRect(bounds, paint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /** 极简央视红微渐变圆角细进度条（纯展示无拖动手柄，onDraw 零分配）。 */
+    private class ProgramProgressBar(context: Context) : View(context) {
+        private var progress: Float = 0f
+        private val rect = RectF()
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = TRACK_COLOR
+            style = Paint.Style.FILL
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = FILL_START_COLOR
+            style = Paint.Style.FILL
+        }
+
+        fun setTrackColor(color: Int) {
+            if (trackPaint.color == color) return
+            trackPaint.color = color
+            invalidate()
+        }
+
+        fun setProgress(value: Float) {
+            val clamped = value.coerceIn(0f, 1f)
+            if (clamped == progress) return
+            progress = clamped
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            fillPaint.shader = if (w > 0) {
+                LinearGradient(
+                    0f,
+                    0f,
+                    w.toFloat(),
+                    0f,
+                    FILL_START_COLOR,
+                    FILL_END_COLOR,
+                    Shader.TileMode.CLAMP,
+                )
+            } else {
+                null
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val radius = h / 2f
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, radius, radius, trackPaint)
+            if (progress > 0f) {
+                val fillWidth = (w * progress).coerceAtLeast(h).coerceAtMost(w)
+                rect.set(0f, 0f, fillWidth, h)
+                canvas.drawRoundRect(rect, radius, radius, fillPaint)
+            }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_DURATION_MS = 4500L
+        const val MANUAL_DURATION_MS = 5000L
+
+        private const val TICK_INTERVAL_MS = 15_000L
+        private const val FADE_IN_MS = 160L
+        private const val FADE_OUT_MS = 220L
+
+        private const val MIN_DOCKED_WIDTH_DP = 240
+        private const val FULL_H_PADDING_DP = 32
+        private const val COMPACT_LEFT_PADDING_DP = 18
+        private const val COMPACT_RIGHT_PADDING_DP = 22
+        private const val TOP_PADDING_DP = 20
+        private const val COMPACT_TOP_PADDING_DP = 18
+        private const val FULL_TOP_TAIL_DP = 56
+        private const val COMPACT_TOP_TAIL_DP = 6
+        private const val FULL_BOTTOM_HEAD_DP = 72
+        private const val COMPACT_BOTTOM_HEAD_DP = 6
+        private const val BOTTOM_PADDING_DP = 22
+        private const val COMPACT_BOTTOM_PADDING_DP = 18
+        private const val PROGRESS_HEIGHT_DP = 4
+
+        private const val CHANNEL_TEXT_SP = 25f
+        private const val CHANNEL_COMPACT_TEXT_SP = 21f
+        private const val CLOCK_TEXT_SP = 23f
+        private const val CLOCK_COMPACT_TEXT_SP = 19f
+        private const val BADGE_TEXT_SP = 11.5f
+        private const val PROGRAM_TEXT_SP = 20f
+        private const val PROGRAM_COMPACT_TEXT_SP = 18f
+        private const val TIME_TEXT_SP = 14f
+        private const val NEXT_TEXT_SP = 14f
+
+        private const val SHADOW_RADIUS = 8f
+        private const val SHADOW_DY = 1.5f
+        private const val SHADOW_COLOR = 0xD9000000.toInt()
+
+        // 8 段缓动羽化曲线（纯黑 #000000，严格对齐黑/红/白/灰四色体系）
+        private val SCRIM_STOPS = floatArrayOf(0f, 0.14f, 0.28f, 0.44f, 0.60f, 0.76f, 0.90f, 1f)
+        private val TOP_SCRIM_COLORS = intArrayOf(
+            0xC7000000.toInt(),
+            0xA8000000.toInt(),
+            0x7D000000,
+            0x52000000,
+            0x2E000000,
+            0x14000000,
+            0x05000000,
+            0x00000000,
+        )
+        private val BOTTOM_SCRIM_COLORS = intArrayOf(
+            0xDB000000.toInt(),
+            0xBF000000.toInt(),
+            0x94000000.toInt(),
+            0x66000000,
+            0x3B000000,
+            0x1A000000,
+            0x07000000,
+            0x00000000,
+        )
+
+        private const val CLOCK_COLOR = Color.WHITE
+        private const val BADGE_TEXT_COLOR = Color.WHITE
+        private const val QUALITY_BADGE_FILL = 0x33FFFFFF
+        private const val QUALITY_BADGE_DOCKED_FILL = 0xFF1A1A1A.toInt()
+        private const val QUALITY_BADGE_DOCKED_TEXT = 0xFFCCCCCC.toInt()
+        private const val STATUS_BADGE_TEXT = 0xFFFF4D4F.toInt()
+        private const val STATUS_BADGE_FILL = 0x26FF4D4F
+
+        private const val TIME_TEXT_COLOR = 0xFFB0B0B0.toInt()
+        private const val NEXT_TAG_COLOR = 0xFF737373.toInt()
+        private const val NEXT_TITLE_COLOR = 0xFFB0B0B0.toInt()
+
+        private const val TRACK_COLOR = 0x3DFFFFFF
+        private const val TRACK_DOCKED_COLOR = 0xFF242424.toInt()
+        private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
+        private const val FILL_END_COLOR = 0xFFFF4D4F.toInt()
+
+        /** 当前节目的播出进度（0f..1f）。时长无效返回 0f，节目延时宽限期内稳定停在 1f。 */
+        internal fun computeProgress(startAt: Long, durationSec: Long, nowSec: Long): Float {
+            if (durationSec <= 0L) return 0f
+            if (nowSec <= startAt) return 0f
+            val elapsed = nowSec - startAt
+            if (elapsed < 0L || elapsed >= durationSec) return 1f
+            return (elapsed.toDouble() / durationSec.toDouble()).toFloat().coerceIn(0f, 1f)
+        }
+
+        /** 起止时间段，如 `20:30 - 22:00`。 */
+        internal fun formatTimeRange(startAt: Long, durationSec: Long, tzOffsetMs: Int): String {
+            val start = ChannelDrawer.formatClock(startAt, tzOffsetMs)
+            val endAt = if (durationSec > 0L && startAt > Long.MAX_VALUE - durationSec) {
+                Long.MAX_VALUE
+            } else {
+                startAt + durationSec.coerceAtLeast(0L)
+            }
+            val end = ChannelDrawer.formatClock(endAt, tzOffsetMs)
+            return "$start - $end"
+        }
+    }
+}

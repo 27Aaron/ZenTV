@@ -1,0 +1,188 @@
+package com.zentv.app.ckey
+
+import com.tencent.qqlive.tvkplayer.vinfo.ckey.GuardCodec
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.Random
+
+/**
+ * cKey / 身份层的属性测试：
+ * - GuardCodec 优化版与原始参考实现逐字节一致；
+ * - BssIdentity 对齐写槽在任意对齐/非对齐偏移上绝不破坏相邻字节（修复 f34168d 与 ARM64 14401 非对齐问题）；
+ * - BssIdentity /proc/self/maps 解析抗伪造路径与高位 64 位地址。
+ */
+class CKeyAndGuardPropertyTest {
+
+    @Test
+    fun guardCodecOptimizedMatchesReferenceByteForByte() {
+        val rng = Random(0x60A2D001L)
+        val hexRegex = Regex("[0-9A-F]+")
+        repeat(300) {
+            val ts = 1_700_000_000L + rng.nextInt(100_000_000)
+            val androidId = randomAscii(rng, rng.nextInt(16))
+            val key1 = randomAscii(rng, rng.nextInt(40))
+            val key2 = randomAscii(rng, rng.nextInt(40))
+            val challenge = randomAscii(rng, 1 + rng.nextInt(16))
+
+            val frame = GuardCodec.buildFrame(ts, androidId, key1, key2, challenge)
+            val pad = (8 - ((frame.size + 2) % 8)) % 8
+            val rnd = ByteArray(pad + 3) { rng.nextInt(256).toByte() }
+
+            val actual = GuardCodec.encodeWith(frame, pad, rnd)
+            val expected = referenceEncodeWith(frame, pad, rnd)
+            assertEquals(expected, actual)
+            assertTrue(hexRegex.matches(actual))
+            assertEquals(0, (actual.length / 2 - 4) % 8)
+        }
+    }
+
+    @Test
+    fun guardCodecRejectsInvalidPadAndRndSize() {
+        val frame = GuardCodec.buildFrame(1_700_000_000L, "", "pkg", "pkg", "1100")
+        try {
+            GuardCodec.encodeWith(frame, 8, ByteArray(11))
+            fail("pad=8 应被拒绝")
+        } catch (_: IllegalArgumentException) {
+        }
+        try {
+            GuardCodec.encodeWith(frame, 2, ByteArray(0))
+            fail("空 rnd 应被拒绝")
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
+    @Test
+    fun bssIdentityAlignedWordReadWriteNeverCorruptsNeighbouringBytes() {
+        // 形式不变量：无论偏移是否 4 字节对齐（如 ARM64 上的 14401），
+        // writeSlotWords 只修改 [offset, offset + value.length] 共 len+1 字节（含 NUL），
+        // 区域外的任意字节 100% 保持原值，且每次读写回调收到的地址严格 4 字节对齐。
+        val rng = Random(0xB5500001L)
+        repeat(500) {
+            val mem = ByteArray(128) { (1 + rng.nextInt(254)).toByte() } // 非零哨兵填充
+            val snapshot = mem.copyOf()
+            val offset = rng.nextInt(64).toLong() // 覆盖 mod 4 == 0, 1, 2, 3
+            val value = randomAscii(rng, rng.nextInt(40))
+
+            fun readWord(alignedAddr: Long): Int {
+                assertEquals("readWord 地址必须 4 字节对齐: $alignedAddr", 0L, alignedAddr and 3L)
+                val i = alignedAddr.toInt()
+                return (mem[i].toInt() and 0xFF) or
+                    ((mem[i + 1].toInt() and 0xFF) shl 8) or
+                    ((mem[i + 2].toInt() and 0xFF) shl 16) or
+                    ((mem[i + 3].toInt() and 0xFF) shl 24)
+            }
+
+            fun writeWord(alignedAddr: Long, word: Int) {
+                assertEquals("writeWord 地址必须 4 字节对齐: $alignedAddr", 0L, alignedAddr and 3L)
+                val i = alignedAddr.toInt()
+                mem[i] = (word and 0xFF).toByte()
+                mem[i + 1] = ((word ushr 8) and 0xFF).toByte()
+                mem[i + 2] = ((word ushr 16) and 0xFF).toByte()
+                mem[i + 3] = ((word ushr 24) and 0xFF).toByte()
+            }
+
+            BssIdentity.writeSlotWords(offset, value, ::readWord, ::writeWord)
+            assertTrue(BssIdentity.slotMatchesWords(offset, value, ::readWord))
+
+            val start = offset.toInt()
+            val endExclusive = start + value.length + 1
+            // 验证写入内容 + NUL
+            for (k in value.indices) {
+                assertEquals(value[k].code, mem[start + k].toInt() and 0xFF)
+            }
+            assertEquals(0, mem[start + value.length].toInt() and 0xFF)
+            // 验证前后全部相邻字节毫发无损
+            assertArrayEquals(snapshot.copyOfRange(0, start), mem.copyOfRange(0, start))
+            assertArrayEquals(snapshot.copyOfRange(endExclusive, mem.size), mem.copyOfRange(endExclusive, mem.size))
+
+            // 改坏任意一个字符，slotMatchesWords 必须返回 false
+            if (value.isNotEmpty()) {
+                val flipAt = start + rng.nextInt(value.length)
+                mem[flipAt] = (mem[flipAt].toInt() xor 0x01).toByte()
+                assertFalse(BssIdentity.slotMatchesWords(offset, value, ::readWord))
+            }
+        }
+    }
+
+    @Test
+    fun bssIdentityMapsParserRejectsLookalikesAndHandlesHighBitAddresses() {
+        val lines = sequenceOf(
+            "7a00000000-7a00010000 r--p 00000000 08:01 123 /data/local/tmp/libckeygenerator.so.bak",
+            "7b00000000-7b00010000 r-xp 00010000 08:01 124 /data/app/lib/arm64/libckeygenerator.so",
+            "f01234560000-f01234570000 r--p 00000000 08:01 124 /data/app/lib/arm64/libckeygenerator.so",
+        )
+        assertEquals(0xF01234560000L, BssIdentity.parseModuleBase(lines))
+        assertNull(BssIdentity.parseModuleBase(sequenceOf("1234-5678 r--p 00000000 00:00 0 /data/libckeygenerator.so.tmp")))
+    }
+
+    // ---- 原始 GuardCodec 参考实现（用于逐字节等价验证） ----
+
+    private fun referenceEncodeWith(frame: ByteArray, pad: Int, rnd: ByteArray): String {
+        val mask = byteArrayOf(-77, -55, 83, -96, 105, 19, -83, 77)
+        val hexChars = "0123456789ABCDEF"
+        fun u32(v: Long) = v and 0xFFFFFFFFL
+        fun beU32(b: ByteArray, off: Int): Long =
+            ((b[off + 3].toLong() and 255) or
+                ((b[off].toLong() and 255) shl 24) or
+                ((b[off + 1].toLong() and 255) shl 16) or
+                ((b[off + 2].toLong() and 255) shl 8))
+        fun putBeU32(b: ByteArray, off: Int, v: Long) {
+            b[off] = ((v shr 24) and 255).toByte()
+            b[off + 1] = ((v shr 16) and 255).toByte()
+            b[off + 2] = ((v shr 8) and 255).toByte()
+            b[off + 3] = (v and 255).toByte()
+        }
+        fun enc(block: ByteArray): ByteArray {
+            var l = u32(beU32(block, 0))
+            var r = u32(beU32(block, 4))
+            var sum = u32(-1640531527L)
+            repeat(16) {
+                l = u32(l + ((u32(16L * r + 286113473) xor u32(r + sum)) xor u32((r shr 5) + 203679698)))
+                r = u32(r + ((u32(16L * l - 446030675) xor u32(sum + l)) xor u32((l shr 5) + 1762979611)))
+                sum = u32(sum - 1640531527L)
+            }
+            return ByteArray(8).also { putBeU32(it, 0, l); putBeU32(it, 4, r) }
+        }
+
+        val head = ByteArrayOutputStream().apply {
+            write((pad or (rnd[0].toInt() and 248)) and 255)
+            for (i in 1 until rnd.size) write(rnd[i].toInt() and 255)
+            write(frame)
+        }.toByteArray()
+        val padded = if (head.size % 8 == 0) head + ByteArray(8) else head + ByteArray(8 - (head.size % 8))
+        var prev = ByteArray(8)
+        var prev2 = ByteArray(8)
+        val cipher = ByteArrayOutputStream()
+        var i = 0
+        while (i < padded.size) {
+            val block = padded.copyOfRange(i, i + 8)
+            val mixed = ByteArray(8) { k -> (block[k].toInt() xor prev[k].toInt()).toByte() }
+            val e = enc(mixed)
+            val out = ByteArray(8) { k -> (e[k].toInt() xor prev2[k].toInt()).toByte() }
+            cipher.write(out)
+            prev = out
+            prev2 = mixed
+            i += 8
+        }
+        var h = 0L
+        for (b in frame) h = u32((b.toLong() and 255) + 131L * h)
+        val hash = ByteArray(4).also { putBeU32(it, 0, h and 0x7FFFFFFFL) }
+        val body = cipher.toByteArray() + hash
+        val hex = CharArray(body.size * 2)
+        for (k in body.indices) {
+            val v = (body[k].toInt() xor mask[k and 7].toInt()) and 255
+            hex[k * 2] = hexChars[v ushr 4]
+            hex[k * 2 + 1] = hexChars[v and 15]
+        }
+        return String(hex)
+    }
+
+    private fun randomAscii(rng: Random, len: Int): String =
+        buildString(len) { repeat(len) { append((33 + rng.nextInt(90)).toChar()) } }
+}

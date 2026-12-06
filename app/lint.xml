@@ -12,15 +12,15 @@
 
     <!-- 身份和 cKey 这几处是按对面的协议照着做的，换写法就不是同一个身份了 -->
     <issue id="DiscouragedPrivateApi">
-        <ignore path="src/main/java/com/yangshipin/player/ckey/BssIdentity.kt" />
+        <ignore path="src/main/java/com/zentv/app/ckey/BssIdentity.kt" />
     </issue>
     <issue id="QueryPermissionsNeeded">
-        <ignore path="src/main/java/com/yangshipin/player/ckey/IdentityPm.kt" />
+        <ignore path="src/main/java/com/zentv/app/ckey/IdentityPm.kt" />
     </issue>
     <!-- 那里标的故意是 @TargetApi：它们是覆写系统方法的桩，调用方就是系统自己，只有新系统才调得到，
          不存在「调用方要先查系统版本」这回事 -->
     <issue id="UseRequiresApi">
-        <ignore path="src/main/java/com/yangshipin/player/ckey/IdentityPm.kt" />
+        <ignore path="src/main/java/com/zentv/app/ckey/IdentityPm.kt" />
     </issue>
     <issue id="StaticFieldLeak">
         <!-- 这个静态字段的名字和类型是 JNI 那边写死的；放进去的是包着 Application 的身份上下文，不是页面 -->
@@ -46,6 +46,6 @@
     <!-- 选台条目在抬手之前先自己把焦点拿了，为的是这一下照常算点击。点击仍由 TextView 自己发，
          不用在这里再写一遍 performClick -->
     <issue id="ClickableViewAccessibility">
-        <ignore path="src/main/java/com/yangshipin/player/ChannelDrawer.kt" />
+        <ignore path="src/main/java/com/zentv/app/ChannelDrawer.kt" />
     </issue>
 </lint>
