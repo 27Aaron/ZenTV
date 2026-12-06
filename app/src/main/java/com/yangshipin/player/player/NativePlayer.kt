@@ -5,13 +5,17 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import android.view.TextureView
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -76,9 +80,15 @@ class NativePlayer(
 
     private val codecSelector = VendorCodecSelector()
 
-    private val textureView = TextureView(context)
+    private val videoContainer = FrameLayout(context)
 
-    val view: TextureView get() = textureView
+    private var surfaceView = createSurfaceView(context)
+
+    val view: View get() = videoContainer
+
+    private var lastVideoWidth = 0
+    private var lastVideoHeight = 0
+    private var surfaceResetForGen = -1
 
     private val player: ExoPlayer
 
@@ -172,6 +182,27 @@ class NativePlayer(
     }
 
     private val playerListener = object : Player.Listener {
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (!isAppliedCurrent() || videoSize.width <= 0 || videoSize.height <= 0) return
+            val shrank = lastVideoWidth > 0 &&
+                (videoSize.width < lastVideoWidth || videoSize.height < lastVideoHeight)
+            val gen = generation.appliedGeneration
+            Log.d(
+                TAG,
+                "video size ${videoSize.width}x${videoSize.height} (prev=${lastVideoWidth}x${lastVideoHeight}, gen=$gen)",
+            )
+            lastVideoWidth = videoSize.width
+            lastVideoHeight = videoSize.height
+            // 换台时如果新频道分辨率比旧频道小，复用硬解可能残留旧帧；按代数最多重建一次 Surface 与解码器
+            if (shrank && surfaceResetForGen != gen) {
+                val url = appliedUrl ?: return
+                surfaceResetForGen = gen
+                Log.w(TAG, "resolution shrank on reused codec, recreating surface and decoder")
+                resetSurfaceAndCodec()
+                applyUrl(url, gen)
+            }
+        }
+
         override fun onRenderedFirstFrame() {
             if (!isAppliedCurrent()) return
             renderedSinceApply = true
@@ -280,11 +311,38 @@ class NativePlayer(
             )
             .build()
             .also {
-                it.setVideoTextureView(textureView)
+                it.setVideoSurfaceView(surfaceView)
                 it.playWhenReady = true
                 it.addListener(playerListener)
                 it.addAnalyticsListener(decoderListener)
             }
+        videoContainer.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+    }
+
+    private fun createSurfaceView(context: Context): SurfaceView = SurfaceView(context)
+
+    /** 重建 SurfaceView + 释放解码器：解决部分硬解在分辨率缩小（1080p→720p→540p）时残留旧尺寸画面在底下的问题 */
+    private fun resetSurfaceAndCodec() {
+        player.stop()
+        player.clearVideoSurfaceView(surfaceView)
+        videoContainer.removeView(surfaceView)
+        surfaceView = createSurfaceView(videoContainer.context)
+        videoContainer.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        player.setVideoSurfaceView(surfaceView)
+        lastVideoWidth = 0
+        lastVideoHeight = 0
     }
 
     /**
@@ -296,7 +354,7 @@ class NativePlayer(
         val gen = generation.beginLoad()
         cancelWatchdogs()
         player.stop()
-        resolveAsync(channel, defn, gen)
+        resolveAsync(channel, defn, gen, resetSurface = false)
     }
 
     /**
@@ -312,7 +370,7 @@ class NativePlayer(
     /** 换台：复用同一个播放器实例，当前这路一直放到新流出画面为止 */
     fun switch(channel: Channel) {
         currentChannel = channel
-        resolveAsync(channel, defn, generation.beginSwitch())
+        resolveAsync(channel, defn, generation.beginSwitch(), resetSurface = false)
     }
 
     /**
@@ -323,7 +381,7 @@ class NativePlayer(
         generation.cancelPendingSwitch()
     }
 
-    private fun resolveAsync(channel: Channel, targetDefn: String, gen: Int) {
+    private fun resolveAsync(channel: Channel, targetDefn: String, gen: Int, resetSurface: Boolean) {
         if (released) return
         resolveExecutor.execute {
             if (released || !generation.isResolveCurrent(gen)) return@execute
@@ -336,6 +394,7 @@ class NativePlayer(
                     listener.onDefinitions(info.definitions, info.defn)
                     // 页面可能在 onDefinitions 里当场又起了一路（这一档放不出来，退回默认档），这一路就作废了
                     if (released || !generation.isResolveCurrent(gen)) return@post
+                    if (resetSurface) resetSurfaceAndCodec()
                     applyUrl(info.url, gen)
                 }
             } catch (t: Throwable) {
@@ -396,8 +455,8 @@ class NativePlayer(
         generation.stop()
         mainHandler.removeCallbacksAndMessages(null)
         resolveExecutor.shutdownNow()
-        // 先摘掉挂在 TextureView 上的监听，窗口销毁时就不会再来碰已经释放的播放器
-        player.clearVideoTextureView(textureView)
+        // 先摘掉挂在 SurfaceView 上的监听，窗口销毁时就不会再来碰已经释放的播放器
+        player.clearVideoSurfaceView(surfaceView)
         player.release()
     }
 
@@ -406,11 +465,11 @@ class NativePlayer(
         defn = fn
     }
 
-    /** 换画质：重新取流，复用同一个播放器实例 */
+    /** 换画质：重新取流；切换分辨率时重置解码器与 Surface，避免硬解缩小分辨率残留旧画面 */
     fun switchQuality(fn: String) {
         defn = fn
         val channel = currentChannel ?: return
-        resolveAsync(channel, fn, generation.beginSwitch())
+        resolveAsync(channel, fn, generation.beginSwitch(), resetSurface = true)
     }
 
     /** 播放器上挂着的那一路，是不是最新要播的 */
