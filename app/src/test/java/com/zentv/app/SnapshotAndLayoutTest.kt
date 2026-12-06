@@ -46,7 +46,10 @@ class SnapshotAndLayoutTest {
 
         assertEquals(1, SnapshotLoader.computeSampleSize(300, 170, 320, 180))
         assertEquals(2, SnapshotLoader.computeSampleSize(640, 360, 320, 180))
-        assertEquals(4, SnapshotLoader.computeSampleSize(1920, 1080, 320, 180))
+        assertEquals(4, SnapshotLoader.computeSampleSize(1280, 720, 320, 180))
+        // 1920/8=240、1080/8=135，必须落到 320×180 以内；旧算法会停在 4，解出 480×270
+        assertEquals(8, SnapshotLoader.computeSampleSize(1920, 1080, 320, 180))
+        assertEquals(16, SnapshotLoader.computeSampleSize(3840, 2160, 320, 180))
         assertEquals(1, SnapshotLoader.computeSampleSize(0, 0, 320, 180))
     }
 

@@ -15,14 +15,14 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 选台侧边栏节目快照的轻量加载器（零三方依赖，专为老旧电视盒子控内存）：
- * - 固定上限的内存 LRU（最多 24 张，RGB_565 + 降采样到 320×180 内，峰值约 2.4 MB）；
+ * - 固定上限的内存 LRU（按解码后的字节数算，最多 3 MB；RGB_565 + 降采样到 320×180 内）；
  * - 实时截图 URL 不变但内容会随播出更新：命中缓存立即展示不闪烁，超过 60 秒后台静默刷新；
  * - 相同 URL 并发去重，ImageView 复用时通过 tag 比对丢弃迟到回调。
  */
 object SnapshotLoader {
 
     private const val TAG = "YspSnapshot"
-    private const val MAX_CACHE_ENTRIES = 24
+    private const val MAX_CACHE_KB = 3 * 1024
     private const val CACHE_TTL_MS = 60_000L
     private const val MAX_IMAGE_BYTES = 512 * 1024
     private const val MAX_DECODE_WIDTH = 320
@@ -32,7 +32,10 @@ object SnapshotLoader {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val cache = object : LruCache<String, CachedBitmap>(MAX_CACHE_ENTRIES) {}
+    private val cache = object : LruCache<String, CachedBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: CachedBitmap): Int =
+            (value.bitmap.allocationByteCount / 1024).coerceAtLeast(1)
+    }
 
     /** 正在拉取中的 URL → 等待这张图的 ImageView（弱引用，避免持有已销毁页面） */
     private val inFlight = HashMap<String, MutableList<WeakReference<ImageView>>>()
@@ -141,11 +144,11 @@ object SnapshotLoader {
         return url.startsWith("http://") || url.startsWith("https://")
     }
 
-    /** 计算 2 的幂次降采样率，保证解码后尺寸不超过上限（过大封面也不会 OOM） */
+    /** 计算 2 的幂次降采样率，保证解码后的宽高都不超过上限（过大封面也不会 OOM） */
     internal fun computeSampleSize(rawW: Int, rawH: Int, maxW: Int, maxH: Int): Int {
         if (rawW <= 0 || rawH <= 0 || maxW <= 0 || maxH <= 0) return 1
         var sample = 1
-        while (rawW / (sample * 2) >= maxW || rawH / (sample * 2) >= maxH) {
+        while (rawW / sample > maxW || rawH / sample > maxH) {
             sample *= 2
         }
         return sample
