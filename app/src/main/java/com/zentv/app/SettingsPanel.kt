@@ -41,11 +41,18 @@ internal sealed interface SettingsEntry {
  * 画质也不在光标上即时生效：从画质往下走到「解码方式」会经过其他画质档位，
  * 光标即生效会在半路把画质改掉，长辈很难察觉自己动了什么。
  * 画质的主名字和分辨率分两行，三列并排；字号按面板宽度统一选一档，不逐项变化。
+ * 光标靠主名字下面那条红色短底杠认（和频道分组标签下是同一条）：生效中的选项和光标停着的都是红字，
+ * 只差粗细的话，电视上离远了分不清。
+ *
+ * 刚进设置页时光标不落在任何选项上，先停在顶上的「设置」标签上（和其他选中的分组一样是红字加粗，杠在标签下面）：
+ * 按往下才进选项格，回到上次停着的那一格（第一次是生效中的画质）；第一行再往上就回到标签。
  */
 internal class SettingsPanel(
     private val context: Context,
     private val onSelected: (SettingsEntry) -> Unit,
     private val onClose: () -> Unit,
+    /** 光标停上/离开顶上的「设置」标签。标签归侧边栏管，短底杠要跟着光标挪过去 */
+    private val onTabCursor: (Boolean) -> Unit,
 ) {
     private class Section(
         val title: String,
@@ -57,6 +64,7 @@ internal class SettingsPanel(
         val root: LinearLayout,
         val label: TextView,
         val detail: TextView,
+        val cursorBar: View,
     )
 
     private val content = LinearLayout(context).apply {
@@ -108,12 +116,18 @@ internal class SettingsPanel(
     private var activeKeys: Set<String> = emptySet()
     private var focusedKey: String? = null
     private var focusedIndex = 0
+
+    /** 光标这会儿停在顶上的「设置」标签上，还没进选项格 */
+    private var cursorOnTab = false
     private var isVisible = false
     private var dirty = true
     private var mainTextSp = OPTION_TEXT_SP
     private var lastRootWidth = -1
 
     val view: View get() = root
+
+    /** 光标这会儿停在顶上的「设置」标签上，还没进选项格 */
+    val isCursorOnTab: Boolean get() = cursorOnTab
 
     init {
         createVersionFooter()?.let { footer ->
@@ -183,35 +197,58 @@ internal class SettingsPanel(
         isVisible = visible
         root.visibility = if (visible) View.VISIBLE else View.GONE
         if (visible) {
-            if (dirty) {
-                render()
-            } else {
-                updateCellStates()
-                postScrollToFocused()
-            }
+            // 刚进设置页：光标先停在顶上的「设置」标签上，按往下才进选项格
+            cursorOnTab = true
+            if (dirty) render() else updateCellStates()
+            onTabCursor(true)
         }
     }
 
-    /** 上下键：在行之间移动光标，列号尽量保持；到顶/到底就停住，不循环 */
+    /**
+     * 上下键：在行之间移动光标，列号尽量保持；到顶/到底就停住，不循环。
+     * 最上面一行是顶上的「设置」标签：往下从标签进选项格，第一行再往上回到标签。
+     */
     fun step(delta: Int) {
+        if (cursorOnTab) {
+            if (delta > 0 && entries.isNotEmpty()) {
+                setCursorOnTab(false)
+                updateCellStates()
+                postScrollToFocused()
+            }
+            return
+        }
         val rowIndex = rowIndexOf(focusedIndex)
         val targetRow = rowIndex + delta
-        if (rowIndex < 0 || targetRow !in rows.indices) return
+        if (rowIndex < 0) return
+        if (targetRow < 0) {
+            setCursorOnTab(true)
+            updateCellStates()
+            return
+        }
+        if (targetRow !in rows.indices) return
         val row = rows[targetRow]
         val column = focusedIndex - rows[rowIndex].first
         setFocus(row.first + column.coerceAtMost(row.last - row.first))
     }
 
-    /** 左右键：在同一行里移动光标；到行头/行尾就停住，不切分组也不循环 */
+    /** 左右键：在同一行里移动光标；到行头/行尾就停住，不切分组也不循环。光标在标签上时不动，那时由侧边栏直接切标签 */
     fun moveHorizontal(delta: Int) {
+        if (cursorOnTab) return
         val row = rows.getOrNull(rowIndexOf(focusedIndex)) ?: return
         val next = focusedIndex + delta
         if (next !in row) return
         setFocus(next)
     }
 
-    /** 确定键/点击：第一下让选项生效并保存，已经是生效中的再按一下才收起侧边栏 */
+    /**
+     * 确定键/点击：光标还在标签上时先进选项格（和按往下一样）；
+     * 在选项上时第一下让选项生效并保存，已经是生效中的再按一下才收起侧边栏
+     */
     fun selectFocused() {
+        if (cursorOnTab) {
+            step(1)
+            return
+        }
         entries.getOrNull(focusedIndex)?.let { activate(it) }
     }
 
@@ -227,11 +264,18 @@ internal class SettingsPanel(
     }
 
     private fun setFocus(index: Int) {
-        if (index == focusedIndex) return
+        if (index == focusedIndex && !cursorOnTab) return
         focusedIndex = index
         focusedKey = entries[index].key
+        setCursorOnTab(false)
         updateCellStates()
         postScrollToFocused()
+    }
+
+    private fun setCursorOnTab(onTab: Boolean) {
+        if (cursorOnTab == onTab) return
+        cursorOnTab = onTab
+        onTabCursor(onTab)
     }
 
     private fun rowIndexOf(index: Int): Int = rows.indexOfFirst { index in it }
@@ -367,14 +411,17 @@ internal class SettingsPanel(
     private fun updateCellStates() {
         for ((index, cell) in cells.withIndex()) {
             val entry = entries.getOrNull(index) ?: continue
-            val focused = index == focusedIndex
+            // 光标停在标签上时选项格里没有光标，只剩生效中的红字
+            val focused = !cursorOnTab && index == focusedIndex
             val active = entry.key in activeKeys
-            // 生效中和光标停着都用红色；光标再加粗，一眼能看出要操作的是哪一个。
+            // 生效中和光标停着都用红色，光标再加粗。
             // 画质的「1080P」这一行跟着主名字一起变红，选中项整体是一个颜色。
+            // 光标靠短底杠认：它只在光标停着的那一格下面，生效中的选项没有。
             val color = if (focused || active) BRAND_RED else Color.WHITE
             cell.label.setTextColor(color)
             cell.detail.setTextColor(if (focused || active) BRAND_RED else GRAY_MUTED)
             cell.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
+            cell.cursorBar.visibility = if (focused) View.VISIBLE else View.INVISIBLE
         }
     }
 
@@ -434,6 +481,8 @@ internal class SettingsPanel(
             maxLines = 1
             gravity = Gravity.CENTER
         }
+        // 短底杠紧跟在主名字下面，和分组标签下那条一样；没有光标的格子也留着位置，光标挪动时行不跳
+        val cursorBar = ChannelDrawer.cursorBar(context, context.dp(BAR_TOP_MARGIN_DP))
         val cellRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -458,6 +507,7 @@ internal class SettingsPanel(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
+            addView(cursorBar)
             addView(
                 detail,
                 LinearLayout.LayoutParams(
@@ -466,7 +516,7 @@ internal class SettingsPanel(
                 ).apply { topMargin = context.dp(DETAIL_TOP_MARGIN_DP) },
             )
         }
-        return OptionCell(cellRoot, label, detail)
+        return OptionCell(cellRoot, label, detail, cursorBar)
     }
 
     private fun createSectionHeader(title: String): TextView =
@@ -528,7 +578,7 @@ internal class SettingsPanel(
 
     /** 选中格完整可见就不动；被挡住时把它滚到视口正中 */
     private fun scrollToFocused() {
-        if (!isVisible) return
+        if (!isVisible || cursorOnTab) return
         val cell = cells.getOrNull(focusedIndex) ?: return
         val viewportH = scrollView.height
         val cellH = cell.root.height
@@ -562,8 +612,9 @@ internal class SettingsPanel(
         private const val SECTION_TEXT_SP = 13f
         private const val CELL_H_PADDING_DP = 4
         private const val CELL_VERTICAL_PADDING_DP = 14
+        private const val BAR_TOP_MARGIN_DP = 3
         private const val DETAIL_ROW_HEIGHT_DP = 16
-        private const val DETAIL_TOP_MARGIN_DP = 2
+        private const val DETAIL_TOP_MARGIN_DP = 3
         private const val SECTION_TOP_PADDING_DP = 18
         private const val SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_TOP_PADDING_DP = 6

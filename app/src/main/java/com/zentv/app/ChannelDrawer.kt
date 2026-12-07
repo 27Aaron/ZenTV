@@ -40,7 +40,9 @@ import kotlin.math.min
 /**
  * 播放页左侧选台侧边栏（严格四色体系：纯黑、品牌红、纯白、中性灰）。
  *
- * - 顶部标签：选中为红色加粗 + 红色短底杠，未选中为纯白；
+ * - 顶部标签：选中的分组红字加粗，未选中的纯白，设置页的标签也一样。红色短底杠标的是光标：
+ *   频道页的光标就是选中的分组；刚进设置页光标先停在「设置」标签上，杠在标签下面，
+ *   按往下进了选项格，杠挪到光标那一格下面。光标在标签上时左右键切到相邻的标签，和频道页一样成环；
  * - 频道列表采用首尾相连的环形滚轮：当前选中频道永远固定在正中央，上下始终完整露出相邻频道；
  * - 最后一页是设置：[SettingsPanel] 按「画质」等分组展示，上下左右键在选项格里移动；
  * - 设置页按确定键第一下让选项生效并保存，再按一下同一个选项才收起回到全屏播放；
@@ -76,6 +78,11 @@ class ChannelDrawer(
             }
         },
         onClose = { close() },
+        onTabCursor = { onTab ->
+            // 短底杠标的是光标：光标停在「设置」标签上时杠在标签下面，进了选项格就挪到选项下面
+            groupTabs.getOrNull(settingsIndex)?.indicator?.visibility =
+                if (onTab) View.VISIBLE else View.INVISIBLE
+        },
     )
 
     private val root: FrameLayout
@@ -440,16 +447,11 @@ class ChannelDrawer(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (event.repeatCount == 0) {
-                        // 设置页里左右键只在自己的选项格里挪，不顺手切分组；离开设置页走返回或第二下确定
-                        if (isSettingsTab) settingsPanel.moveHorizontal(-1) else switchGroup(-1)
-                    }
+                    if (event.repeatCount == 0) moveSideways(-1)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (event.repeatCount == 0) {
-                        if (isSettingsTab) settingsPanel.moveHorizontal(1) else switchGroup(1)
-                    }
+                    if (event.repeatCount == 0) moveSideways(1)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
@@ -514,6 +516,18 @@ class ChannelDrawer(
         }
         if (preview) {
             onChannelPreview(target)
+        }
+    }
+
+    /**
+     * 左右键：光标停在「设置」标签上时，和频道分组一样切到相邻的标签（左到「国际」，右绕回「央视」）；
+     * 进了选项格就只在自己那一行里挪，不顺手切分组，离开设置页走返回或第二下确定
+     */
+    private fun moveSideways(delta: Int) {
+        if (isSettingsTab && !settingsPanel.isCursorOnTab) {
+            settingsPanel.moveHorizontal(delta)
+        } else {
+            switchGroup(delta)
         }
     }
 
@@ -653,10 +667,13 @@ class ChannelDrawer(
 
     private fun renderActiveGroup() {
         groupTabs.forEachIndexed { index, tab ->
-            val selected = index == activeGroupIndex
-            tab.label.setTextColor(if (selected) BRAND_RED else Color.WHITE)
-            tab.label.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            tab.indicator.visibility = if (selected) View.VISIBLE else View.INVISIBLE
+            // 选中的分组红字加粗，设置页的标签也一样。短底杠标的是光标：频道页的光标就是选中的分组；
+            // 设置页的标签上只在光标停着时才有杠，进了选项格杠挪到选项下面
+            val marked = index == activeGroupIndex
+            val cursorHere = marked && (index != settingsIndex || settingsPanel.isCursorOnTab)
+            tab.label.setTextColor(if (marked) BRAND_RED else Color.WHITE)
+            tab.label.setTypeface(null, if (marked) Typeface.BOLD else Typeface.NORMAL)
+            tab.indicator.visibility = if (cursorHere) View.VISIBLE else View.INVISIBLE
         }
 
         stopPlayingAnimations()
@@ -955,13 +972,7 @@ class ChannelDrawer(
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
         }
-        val indicator = View(context).apply {
-            background = GradientDrawable().apply {
-                setColor(BRAND_RED)
-                cornerRadius = context.dp(2).toFloat()
-            }
-            visibility = View.INVISIBLE
-        }
+        val indicator = cursorBar(context, context.dp(5))
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -973,13 +984,7 @@ class ChannelDrawer(
                 1f,
             )
             addView(label)
-            addView(
-                indicator,
-                LinearLayout.LayoutParams(
-                    context.dp(TAB_INDICATOR_W_DP),
-                    context.dp(TAB_INDICATOR_H_DP).coerceAtLeast(3),
-                ).apply { topMargin = context.dp(5) },
-            )
+            addView(indicator)
             setOnClickListener {
                 if (activeGroupIndex != index) {
                     selectGroup(index)
@@ -1078,8 +1083,25 @@ class ChannelDrawer(
         private const val MINI_TRACK_COLOR = 0x55FFFFFF
 
         private const val TAB_TEXT_SP = 17f
-        private const val TAB_INDICATOR_W_DP = 14
-        private const val TAB_INDICATOR_H_DP = 2
+        private const val SHORT_BAR_W_DP = 14
+        private const val SHORT_BAR_H_DP = 2
+
+        /**
+         * 短底杠（14×2dp、圆头、品牌红）：分组标签下和设置页光标停着的选项下是同一条，
+         * 尺寸和颜色只在这里定一次。默认不显示。
+         */
+        internal fun cursorBar(context: Context, topMargin: Int): View =
+            View(context).apply {
+                background = GradientDrawable().apply {
+                    setColor(BRAND_RED)
+                    cornerRadius = context.dp(2).toFloat()
+                }
+                visibility = View.INVISIBLE
+                layoutParams = LinearLayout.LayoutParams(
+                    context.dp(SHORT_BAR_W_DP),
+                    context.dp(SHORT_BAR_H_DP).coerceAtLeast(3),
+                ).apply { this.topMargin = topMargin }
+            }
 
         /** 首尾相连的环形下标换算（支持任意正负偏移，结果始终落在 0..size-1）。 */
         internal fun circularIndex(center: Int, offset: Int, size: Int): Int {
