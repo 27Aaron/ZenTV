@@ -5,6 +5,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import com.zentv.app.data.DecoderMode
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -25,8 +26,13 @@ class VendorCodecSelector(
     private val platform: MediaCodecSelector = MediaCodecSelector.DEFAULT,
 ) : MediaCodecSelector {
 
-    /** 一次查询：哪个类型的解码器、要不要安全解码、要不要带隧道播放 */
-    private data class Query(val mimeType: String, val secure: Boolean, val tunneling: Boolean)
+    /** 一次查询：哪个类型的解码器、要不要安全解码、要不要带隧道播放、当前是哪种解码偏好 */
+    private data class Query(
+        val mimeType: String,
+        val secure: Boolean,
+        val tunneling: Boolean,
+        val mode: DecoderMode,
+    )
 
     /**
      * 排好序的清单。设备上的解码器不会变，同一份查询只排一次；
@@ -36,15 +42,24 @@ class VendorCodecSelector(
         val lists = ConcurrentHashMap<Query, List<MediaCodecInfo>>()
     }
 
+    /** 解码偏好。换档只影响之后的查询，播放器要重新起播才会用上新清单 */
+    @Volatile
+    private var mode: DecoderMode = DecoderMode.AUTO
+
+    fun setMode(value: DecoderMode) {
+        mode = value
+    }
+
     override fun getDecoderInfos(
         mimeType: String,
         secure: Boolean,
         tunneling: Boolean,
-    ): List<MediaCodecInfo> {
+    ): List<MediaCodecInfo> = rankedInfos(Query(mimeType, secure, tunneling, mode))
+
+    private fun rankedInfos(query: Query): List<MediaCodecInfo> {
         val snapshot = ranked
-        val query = Query(mimeType, secure, tunneling)
         return snapshot.lists.getOrPut(query) {
-            rank(platform.getDecoderInfos(mimeType, secure, tunneling), query, snapshot.failed)
+            rank(platform.getDecoderInfos(query.mimeType, query.secure, query.tunneling), query, snapshot.failed)
         }
     }
 
@@ -76,13 +91,16 @@ class VendorCodecSelector(
 
     /** 这份查询现在排好的名字。解码器清单问不到（极少见）就当没有 */
     private fun namesOf(query: Query): List<String> =
-        runCatching { getDecoderInfos(query.mimeType, query.secure, query.tunneling) }
+        runCatching { rankedInfos(query) }
             .getOrDefault(emptyList())
             .map { it.name }
 
     /**
      * 排出优先顺序。出过事的解码器按最早出事的在前排在兜底位：
      * 没出过事的都初始化不了时，ExoPlayer 顺着清单往下试也能轮换到隔得最久的那一个。
+     *
+     * 硬解/软解偏好只筛候选清单：设备上一个对应类型的解码器都没有时退回全部，
+     * 否则这台设备就彻底没画面了。
      */
     private fun rank(
         infos: List<MediaCodecInfo>,
@@ -91,9 +109,18 @@ class VendorCodecSelector(
     ): List<MediaCodecInfo> {
         if (infos.isEmpty()) return infos
         val video = MimeTypes.isVideo(query.mimeType)
+        val candidates = if (!video) {
+            infos
+        } else {
+            when (query.mode) {
+                DecoderMode.AUTO -> infos
+                DecoderMode.HARDWARE -> infos.filterNot { isSoftware(it) }.ifEmpty { infos }
+                DecoderMode.SOFTWARE -> infos.filter { isSoftware(it) }.ifEmpty { infos }
+            }
+        }
 
         // 先把已知坏解码器分离到最末尾，防止它们出事后反被提进 triedOldestFirst 排到正常解码器前面
-        val (knownBad, usable) = infos.partition { isKnownBad(it, video) }
+        val (knownBad, usable) = candidates.partition { isKnownBad(it, video) }
         // failed 是最近出事在前；asReversed() 让最早出事的排在前面，两种分支顺序一致
         val triedOldestFirst = failed.asReversed().mapNotNull { name -> usable.firstOrNull { it.name == name } }
         val working = usable.filterNot { it.name in failed }
@@ -119,7 +146,8 @@ class VendorCodecSelector(
         }
         Log.i(
             TAG,
-            "codec discovery mime=${query.mimeType} secure=${query.secure} tunneling=${query.tunneling} candidates=[" +
+            "codec discovery mode=${query.mode} mime=${query.mimeType} secure=${query.secure} " +
+                "tunneling=${query.tunneling} candidates=[" +
                 ordered.joinToString(", ") {
                     "${it.name}[rank=${rankFor(it.name)},hw=${it.hardwareAccelerated},sw=${it.softwareOnly}]"
                 } + "]",

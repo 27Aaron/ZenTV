@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import com.zentv.app.data.Channel
+import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.Http
 import com.zentv.app.data.YspClient
 import java.util.concurrent.CancellationException
@@ -499,6 +500,11 @@ class NativePlayer(
     /** 起始画质，取流前设置 */
     fun setDefn(fn: String) {
         defn = fn
+    }
+
+    /** 解码偏好。只影响下一次起播；页面换档后会重新 load 当前频道 */
+    fun setDecoderMode(mode: DecoderMode) {
+        codecSelector.setMode(mode)
     }
 
     /** 换画质：重新取流；切换分辨率时重置解码器与 Surface，避免硬解缩小分辨率残留旧画面 */

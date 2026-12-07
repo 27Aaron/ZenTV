@@ -11,32 +11,39 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.YspClient
 
-/** 设置页里的一项。画质移动光标就预览；解码方式、画面比例这类等收起侧边栏才生效 */
+/** 设置页里的一项 */
 internal sealed interface SettingsEntry {
     val key: String
-    val activatesOnFocus: Boolean
 
     data class Quality(val definition: YspClient.Definition) : SettingsEntry {
         override val key: String get() = "quality:${definition.fn}"
-        override val activatesOnFocus: Boolean get() = true
+    }
+
+    data class Decoder(val mode: DecoderMode, val label: String) : SettingsEntry {
+        override val key: String get() = "decoder:${mode.name}"
     }
 }
 
 /**
  * 设置页：分组标题 + 选项行，整页可滚动。
  *
- * 交互沿用选台滚轮那一套「光标即操作」：上下键在选项之间循环移动，
- * 确定键选中并让侧边栏收起。分组标题不可选中，上下键会跳过它们。
- * 选项多起来之后选中行会自动滚到可见位置。
+ * 上下键只移动光标，确定键才让选项生效并收起侧边栏。
+ * 画质也不在光标上即时生效：从上往下走到「解码方式」要经过其他画质档位，
+ * 光标即生效会在半路把画质改掉，长辈很难察觉自己动了什么。
+ * 分组标题不可选中，上下键会跳过它们；选项多起来之后光标行会自动滚到可见位置。
  */
 internal class SettingsPanel(
     private val context: Context,
     private val onSelected: (SettingsEntry) -> Unit,
-    private val onPreview: (SettingsEntry) -> Unit,
 ) {
-    private class Section(val title: String, val entries: List<SettingsEntry>)
+    private class Section(
+        val title: String,
+        val entries: List<SettingsEntry>,
+        val emptyText: String? = null,
+    )
 
     private class OptionRow(
         val root: LinearLayout,
@@ -79,7 +86,6 @@ internal class SettingsPanel(
         )
     }
 
-    private val emptyTip: TextView by lazy { createEmptyTip() }
     private val rows = ArrayList<OptionRow>()
     private val rowPool = ArrayList<OptionRow>()
 
@@ -87,7 +93,8 @@ internal class SettingsPanel(
     private var entries: List<SettingsEntry> = emptyList()
     private var qualities: List<YspClient.Definition> = emptyList()
     private var currentFn: String = ""
-    private var activeKey: String? = null
+    private var decoderMode: DecoderMode = DecoderMode.AUTO
+    private var activeKeys: Set<String> = emptySet()
     private var focusedKey: String? = null
     private var focusedIndex = 0
     private var isVisible = false
@@ -119,6 +126,14 @@ internal class SettingsPanel(
         if (isVisible) render()
     }
 
+    /** 页面确认后的解码方式。选中项旁的音浪跟着换，不重建列表 */
+    fun setDecoderMode(mode: DecoderMode) {
+        if (decoderMode == mode) return
+        decoderMode = mode
+        activeKeys = computeActiveKeys()
+        if (isVisible) updateRowStates()
+    }
+
     fun setVisible(visible: Boolean) {
         if (isVisible == visible) {
             if (visible) {
@@ -141,24 +156,21 @@ internal class SettingsPanel(
         }
     }
 
-    /** 上下键：首尾循环移动光标，画质这种即时生效的选项跟着预览 */
+    /** 上下键：首尾循环移动光标，不改变任何设置 */
     fun step(delta: Int) {
         val count = entries.size
         if (count <= 1) return
         focusedIndex = ChannelDrawer.circularIndex(focusedIndex, delta, count)
-        val entry = entries[focusedIndex]
-        focusedKey = entry.key
-        if (entry.activatesOnFocus) activeKey = entry.key
+        focusedKey = entries[focusedIndex].key
         updateRowStates()
         postScrollToFocused()
-        onPreview(entry)
     }
 
     /** 确定键/点击：当前选项生效 */
     fun selectFocused() {
         val entry = entries.getOrNull(focusedIndex) ?: return
         focusedKey = entry.key
-        if (entry.activatesOnFocus) activeKey = entry.key
+        markActive(entry)
         updateRowStates()
         onSelected(entry)
     }
@@ -169,13 +181,19 @@ internal class SettingsPanel(
 
     private fun rebuild() {
         val qualityEntries = qualities.map { SettingsEntry.Quality(it) }
-        sections = if (qualityEntries.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(Section("画质", qualityEntries))
+        val decoderEntries = DECODER_OPTIONS.map { (mode, label) -> SettingsEntry.Decoder(mode, label) }
+        sections = buildList {
+            add(
+                Section(
+                    "画质",
+                    qualityEntries,
+                    emptyText = if (qualityEntries.isEmpty()) "暂时没有可选的画质" else null,
+                ),
+            )
+            add(Section("解码方式", decoderEntries))
         }
         entries = sections.flatMap { it.entries }
-        activeKey = qualityEntries.firstOrNull { it.definition.fn == currentFn }?.key
+        activeKeys = computeActiveKeys()
 
         if (entries.isEmpty()) {
             focusedIndex = 0
@@ -183,7 +201,7 @@ internal class SettingsPanel(
             return
         }
         var index = -1
-        for (key in listOfNotNull(focusedKey, activeKey)) {
+        for (key in listOfNotNull(focusedKey, qualityActiveKey(), decoderActiveKey())) {
             val found = entries.indexOfFirst { it.key == key }
             if (found >= 0) {
                 index = found
@@ -195,18 +213,35 @@ internal class SettingsPanel(
         focusedKey = entries[index].key
     }
 
+    private fun markActive(entry: SettingsEntry) {
+        when (entry) {
+            is SettingsEntry.Quality -> currentFn = entry.definition.fn
+            is SettingsEntry.Decoder -> Unit
+        }
+        activeKeys = computeActiveKeys()
+    }
+
+    private fun qualityActiveKey(): String? =
+        qualities.firstOrNull { it.fn == currentFn }?.let { SettingsEntry.Quality(it).key }
+
+    private fun decoderActiveKey(): String = "decoder:${decoderMode.name}"
+
+    private fun computeActiveKeys(): Set<String> = buildSet {
+        qualityActiveKey()?.let { add(it) }
+        add(decoderActiveKey())
+    }
+
     private fun render() {
         dirty = false
         recycleRows()
         content.removeAllViews()
-        if (entries.isEmpty()) {
-            content.addView(emptyTip)
-            postScrollToFocused()
-            return
-        }
         var index = 0
         for (section in sections) {
             content.addView(createSectionHeader(section.title))
+            if (section.entries.isEmpty()) {
+                section.emptyText?.let { content.addView(createSectionTip(it)) }
+                continue
+            }
             for (entry in section.entries) {
                 val row = obtainRow()
                 row.label.text = labelOf(entry)
@@ -225,7 +260,7 @@ internal class SettingsPanel(
         val entry = entries.getOrNull(index) ?: return
         focusedIndex = index
         focusedKey = entry.key
-        if (entry.activatesOnFocus) activeKey = entry.key
+        markActive(entry)
         updateRowStates()
         postScrollToFocused()
         onSelected(entry)
@@ -237,7 +272,7 @@ internal class SettingsPanel(
             val focused = index == focusedIndex
             row.label.setTextColor(if (focused) BRAND_RED else Color.WHITE)
             row.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
-            if (entry.key == activeKey) {
+            if (entry.key in activeKeys) {
                 row.bars.visibility = View.VISIBLE
                 row.bars.setRunning(isVisible)
             } else {
@@ -249,6 +284,7 @@ internal class SettingsPanel(
 
     private fun labelOf(entry: SettingsEntry): CharSequence = when (entry) {
         is SettingsEntry.Quality -> entry.definition.name
+        is SettingsEntry.Decoder -> entry.label
     }
 
     private fun recycleRows() {
@@ -327,13 +363,18 @@ internal class SettingsPanel(
             )
         }
 
-    private fun createEmptyTip(): TextView =
+    private fun createSectionTip(text: String): TextView =
         TextView(context).apply {
-            text = "暂时没有可选的画质"
+            this.text = text
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(GRAY_MUTED)
-            gravity = Gravity.CENTER
-            setPadding(context.dp(12), context.dp(24), context.dp(12), context.dp(24))
+            maxLines = 1
+            setPadding(
+                context.dp(ROW_H_PADDING_DP),
+                context.dp(8),
+                context.dp(ROW_H_PADDING_DP),
+                context.dp(14),
+            )
         }
 
     /**
@@ -393,6 +434,12 @@ internal class SettingsPanel(
         private const val CONTENT_BOTTOM_PADDING_DP = 18
         private const val ROOT_BOTTOM_PADDING_DP = 24
         private const val VERSION_TEXT_SP = 12f
+
+        private val DECODER_OPTIONS = listOf(
+            DecoderMode.AUTO to "自动（推荐）",
+            DecoderMode.HARDWARE to "硬解",
+            DecoderMode.SOFTWARE to "软解",
+        )
 
         // 严格四色体系：纯黑 (#000000)、品牌红 (#FF4D4F)、纯白 (#FFFFFF)、中性灰
         private const val BRAND_RED = 0xFFFF4D4F.toInt()

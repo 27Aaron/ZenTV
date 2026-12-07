@@ -26,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
+import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
 import com.zentv.app.data.YspClient
@@ -50,7 +51,7 @@ class ChannelDrawer(
     private val onChannelSelected: (Channel) -> Unit,
     private val onChannelPreview: (Channel) -> Unit,
     private val onQualitySelected: (YspClient.Definition) -> Unit,
-    private val onQualityPreview: (YspClient.Definition) -> Unit,
+    private val onDecoderModeSelected: (DecoderMode) -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit = {},
 ) {
 
@@ -66,10 +67,10 @@ class ChannelDrawer(
         context,
         onSelected = { entry ->
             close()
-            if (entry is SettingsEntry.Quality) onQualitySelected(entry.definition)
-        },
-        onPreview = { entry ->
-            if (entry is SettingsEntry.Quality) onQualityPreview(entry.definition)
+            when (entry) {
+                is SettingsEntry.Quality -> onQualitySelected(entry.definition)
+                is SettingsEntry.Decoder -> onDecoderModeSelected(entry.mode)
+            }
         },
     )
 
@@ -416,6 +417,11 @@ class ChannelDrawer(
     /** 服务端下发的画质清单交给设置页；不可播的档位（如杜比 AVS 3A）在这里就滤掉 */
     fun setDefinitions(list: List<YspClient.Definition>, current: String) {
         settingsPanel.setQualities(list.filter { isPlayable(it) }, current)
+    }
+
+    /** 页面确认的解码方式，设置页拿它标当前选项 */
+    fun setDecoderMode(mode: DecoderMode) {
+        settingsPanel.setDecoderMode(mode)
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {

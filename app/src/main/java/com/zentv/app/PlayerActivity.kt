@@ -35,6 +35,8 @@ import android.window.OnBackInvokedDispatcher
 import com.zentv.app.ckey.CKey
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
+import com.zentv.app.data.DecoderMode
+import com.zentv.app.data.PlaybackSettings
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
 import com.zentv.app.data.YspClient
@@ -94,19 +96,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.showLoading(channel, switchHintLabel)
     }
 
-    /** 侧边栏按上下键快速连切频道/画质时，140ms 去抖后再发起取流，避免连按几下发出一串请求 */
+    /** 侧边栏按上下键快速连切频道时，140ms 去抖后再发起取流，避免连按几下发出一串请求 */
     private var pendingDrawerSwitchChannel: Channel? = null
     private val drawerSwitchRunnable = Runnable {
         val channel = pendingDrawerSwitchChannel ?: return@Runnable
         pendingDrawerSwitchChannel = null
         commitChannelSwitch(channel)
-    }
-
-    private var pendingDrawerQuality: YspClient.Definition? = null
-    private val drawerQualityRunnable = Runnable {
-        val def = pendingDrawerQuality ?: return@Runnable
-        pendingDrawerQuality = null
-        applyQualityInternal(def, fromDrawer = true)
     }
 
     /** 根容器尺寸变化后的重排推迟到当前 layout 结束之后执行，避免在 OnLayoutChangeListener 里改 LayoutParams 被吞 */
@@ -138,6 +133,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var lastDefinitions: List<YspClient.Definition> = emptyList()
     private var lastActualFn: String = ""
     private var currentQualityName: String = ""
+    private var decoderMode: DecoderMode = DecoderMode.AUTO
     private var cardKind: CardKind = CardKind.NONE
 
     private val retryBackoff = RetryBackoff()
@@ -177,6 +173,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
         player = NativePlayer(this, this)
         player.setDefn(initialDefn)
+        decoderMode = PlaybackSettings.decoderMode(this)
+        player.setDecoderMode(decoderMode)
 
         programOverlay = ProgramOverlay(this)
         ProgramGuide.onUpdated = guideListener
@@ -198,10 +196,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onChannelSelected = { selectChannelFromDrawer(it) },
             onChannelPreview = { previewChannelInDrawer(it) },
             onQualitySelected = { selectQualityFromDrawer(it) },
-            onQualityPreview = { previewQualityInDrawer(it) },
+            onDecoderModeSelected = { selectDecoderMode(it) },
             onVisibilityChanged = { onDrawerVisibilityChanged(it) },
         )
         created.setDefinitions(lastDefinitions, lastActualFn)
+        created.setDecoderMode(decoderMode)
         drawerHost.addView(created.view, fullScreenParams())
         created.updateLayoutForScreenWidth(rootView.width)
         channelDrawer = created
@@ -520,7 +519,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun previewChannelInDrawer(channel: Channel) {
         val targetIdx = Channels.indexOfPid(channels, channel.pid)
         if (targetIdx < 0) return
-        cancelPendingDrawerQuality()
         cancelDelayedRetry()
         retryBackoff.reset()
         channelIndex = targetIdx
@@ -533,24 +531,25 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.postDelayed(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
     }
 
-    /** 侧边栏画质页上下键实时切画质：右上角画质标立刻更新，取流做轻微去抖，无需再按确定 */
-    private fun previewQualityInDrawer(definition: YspClient.Definition) {
-        cancelPendingDrawerSwitch()
-        currentQualityName = definition.name
-        programOverlay.updateQuality(currentQualityName)
-        pendingDrawerQuality = definition
-        handler.removeCallbacks(drawerQualityRunnable)
-        handler.postDelayed(drawerQualityRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
+    private fun selectQualityFromDrawer(definition: YspClient.Definition) {
+        if (definition.fn != player.defn || !isPlaying) {
+            applyQualityInternal(definition)
+        }
     }
 
-    private fun selectQualityFromDrawer(definition: YspClient.Definition) {
-        val pending = pendingDrawerQuality
-        cancelPendingDrawerQuality()
-        if (pending?.fn == definition.fn) {
-            applyQualityInternal(definition, fromDrawer = false)
-        } else if (definition.fn != player.defn || !isPlaying) {
-            applyQualityInternal(definition, fromDrawer = false)
-        }
+    /**
+     * 换解码方式：按设备记住，重新起播当前频道让新清单生效。
+     * 严格档位只在该类解码器里选；AUTO 保留完整的硬解 → 软解兜底。
+     */
+    private fun selectDecoderMode(mode: DecoderMode) {
+        if (mode == decoderMode) return
+        decoderMode = mode
+        PlaybackSettings.saveDecoderMode(this, mode)
+        player.setDecoderMode(mode)
+        channelDrawer?.setDecoderMode(mode)
+        val channel = channels.getOrNull(channelIndex) ?: return
+        Log.d(TAG, "decoder mode -> $mode")
+        loadChannel(channel, title = "正在切换解码方式", subtitle = "请稍候…")
     }
 
     private fun flushPendingDrawerSwitch() {
@@ -560,22 +559,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             handler.removeCallbacks(drawerSwitchRunnable)
             commitChannelSwitch(channel)
         }
-        val def = pendingDrawerQuality
-        if (def != null) {
-            pendingDrawerQuality = null
-            handler.removeCallbacks(drawerQualityRunnable)
-            applyQualityInternal(def, fromDrawer = true)
-        }
     }
 
     private fun cancelPendingDrawerSwitch() {
         pendingDrawerSwitchChannel = null
         handler.removeCallbacks(drawerSwitchRunnable)
-    }
-
-    private fun cancelPendingDrawerQuality() {
-        pendingDrawerQuality = null
-        handler.removeCallbacks(drawerQualityRunnable)
     }
 
     private fun commitChannelSwitch(channel: Channel) {
@@ -609,7 +597,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.switch(channel)
     }
 
-    private fun applyQualityInternal(definition: YspClient.Definition, fromDrawer: Boolean) {
+    private fun applyQualityInternal(definition: YspClient.Definition) {
         val fn = definition.fn
         val channel = channels.getOrNull(channelIndex) ?: return
         if (qualityState.isStableTarget(fn)) {
@@ -617,7 +605,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (decision != null) {
                 Log.d(TAG, "quality switch cancelled, back to ${decision.targetFn}")
                 revertQuality(channel, decision)
-                if (isPlaying && !fromDrawer) showProgramOverlay(channel)
+                if (isPlaying) showProgramOverlay(channel)
             } else if (!isPlaying) {
                 loadChannel(channel)
             }
@@ -633,7 +621,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             loadChannel(channel)
             return
         }
-        if (!fromDrawer) showProgramOverlay(channel)
+        showProgramOverlay(channel)
         beginSwitchHint(channel.name, "切换画质…")
         player.switchQuality(fn)
     }
@@ -1105,7 +1093,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         super.onStop()
         watchNetwork(false)
         cancelPendingDrawerSwitch()
-        cancelPendingDrawerQuality()
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()

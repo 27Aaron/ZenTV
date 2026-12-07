@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.TestCodecInfo
+import com.zentv.app.data.DecoderMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -63,6 +64,63 @@ class VendorCodecSelectorTest {
     @Test
     fun hardwareFirstByRankThenSoftwareThenKnownBad() {
         assertEquals(freshOrder, videoOrder())
+    }
+
+    // ---- 解码偏好：自动 / 硬解 / 软解 ----
+
+    @Test
+    fun softwareModeOnlyOffersSoftwareDecoders() {
+        selector.setMode(DecoderMode.SOFTWARE)
+        assertEquals(listOf(soft.name), videoOrder())
+    }
+
+    @Test
+    fun hardwareModeOffersEveryHardwareDecoderAndKeepsKnownBadLast() {
+        selector.setMode(DecoderMode.HARDWARE)
+        assertEquals(
+            listOf(intel, qcom, nvidia, vendor, broken).map { it.name },
+            videoOrder(),
+        )
+    }
+
+    @Test
+    fun switchingModeReRanksInsteadOfReusingTheCachedList() {
+        assertEquals(freshOrder, videoOrder())
+
+        selector.setMode(DecoderMode.SOFTWARE)
+        assertEquals(listOf(soft.name), videoOrder())
+
+        selector.setMode(DecoderMode.AUTO)
+        assertEquals(freshOrder, videoOrder())
+    }
+
+    @Test
+    fun aStrictModeFallsBackToAllDecodersWhenTheDeviceHasNoSuchKind() {
+        videoDecoders = listOf(qcom, nvidia)
+        selector.setMode(DecoderMode.SOFTWARE)
+        assertEquals(listOf(qcom.name, nvidia.name), videoOrder())
+
+        videoDecoders = listOf(soft)
+        selector.setMode(DecoderMode.HARDWARE)
+        assertEquals(listOf(soft.name), videoOrder())
+    }
+
+    @Test
+    fun aStrictModeDoesNotSwitchToTheOtherKindWhenItsOnlyDecoderFails() {
+        // 明确的「只用软解」：软解也放不出来就交给页面报错重连，不偷偷换回硬解
+        selector.setMode(DecoderMode.SOFTWARE)
+        assertEquals(listOf(soft.name), videoOrder())
+
+        assertFalse(selector.demote(soft.name, MimeTypes.VIDEO_H264))
+        assertEquals(listOf(soft.name), videoOrder())
+    }
+
+    @Test
+    fun audioIgnoresTheDecoderMode() {
+        val audio = TestCodecInfo.audio("c2.android.aac.decoder")
+        audioDecoders = listOf(audio)
+        selector.setMode(DecoderMode.SOFTWARE)
+        assertEquals(listOf(audio.name), audioOrder())
     }
 
     @Test
