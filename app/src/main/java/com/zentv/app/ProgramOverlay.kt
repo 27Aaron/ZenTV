@@ -43,6 +43,7 @@ class ProgramOverlay(private val context: Context) {
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoHideRunnable = Runnable { hide() }
+    private val headerReflowRunnable = Runnable { updateChannelNameMaxWidth() }
     private val tickRunnable = object : Runnable {
         override fun run() {
             if (!isShown) return
@@ -180,14 +181,20 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        // 频道名再长也要给画质/状态胶囊和时钟让位：名字用省略号收尾，别把后面的信息挤出屏幕
+        // 频道名再长也要给画质/状态胶囊和时钟让位：名字用省略号收尾，别把后面的信息挤出屏幕；
+        // 推迟到当前 layout 结束之后再改 maxWidth，避免在 OnLayoutChangeListener 里直接 requestLayout 被丢弃
         val headerReflow = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            updateChannelNameMaxWidth()
+            val expected = computeChannelNameMaxWidth()
+            if (expected > 0 && channelNameView.maxWidth != expected) {
+                handler.removeCallbacks(headerReflowRunnable)
+                handler.post(headerReflowRunnable)
+            }
         }
         topBar.addOnLayoutChangeListener(headerReflow)
         channelNameView.addOnLayoutChangeListener(headerReflow)
         qualityBadgeView.addOnLayoutChangeListener(headerReflow)
         statusBadgeView.addOnLayoutChangeListener(headerReflow)
+        clockView.addOnLayoutChangeListener(headerReflow)
 
         // ---- 底部柔和羽化遮罩：当前节目 + 起止时间、进度条、下一档 ----
         programTitleView = TextView(context).apply {
@@ -484,9 +491,9 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /** 顶部一行从左到右是「频道名 画质 状态 … 时钟」，名字最多占到其余部分，超出省略 */
-    private fun updateChannelNameMaxWidth() {
+    private fun computeChannelNameMaxWidth(): Int {
         val barWidth = topBar.width
-        if (barWidth <= 0) return
+        if (barWidth <= 0) return 0
         var reserved = topBar.paddingLeft + topBar.paddingRight + clockView.width + context.dp(16)
         if (qualityBadgeView.visibility == View.VISIBLE) {
             reserved += qualityBadgeView.width + context.dp(10)
@@ -494,8 +501,14 @@ class ProgramOverlay(private val context: Context) {
         if (statusBadgeView.visibility == View.VISIBLE) {
             reserved += statusBadgeView.width + context.dp(8)
         }
-        val maxWidth = (barWidth - reserved).coerceAtLeast(context.dp(80))
-        if (channelNameView.maxWidth != maxWidth) channelNameView.maxWidth = maxWidth
+        return (barWidth - reserved).coerceAtLeast(context.dp(80))
+    }
+
+    private fun updateChannelNameMaxWidth() {
+        val maxWidth = computeChannelNameMaxWidth()
+        if (maxWidth > 0 && channelNameView.maxWidth != maxWidth) {
+            channelNameView.maxWidth = maxWidth
+        }
     }
 
     private fun renderPrograms(current: Program?, next: Program?, nowSec: Long, tzOffsetMs: Int) {
