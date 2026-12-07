@@ -1,6 +1,5 @@
 package com.zentv.app
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -21,7 +20,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -33,18 +31,16 @@ import com.zentv.app.data.SnapshotLoader
 import com.zentv.app.data.YspClient
 import com.zentv.app.player.AudioCapability.isPlayable
 import java.util.TimeZone
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * 播放页左侧选台侧边栏（严格四色体系：纯黑、品牌红、纯白、中性灰）。
  *
  * - 顶部标签：选中为红色加粗 + 红色短底杠，未选中为纯白；
  * - 频道列表采用首尾相连的环形滚轮：当前选中频道永远固定在正中央，上下始终完整露出相邻频道；
- * - 上下键在频道列表与画质列表中都直接实时切换（无需再按确定），动态音浪同步跟随；
+ * - 最后一页是设置：[SettingsPanel] 按「画质」等分组展示，上下键在选项间循环移动，动态音浪同步跟随；
  * - 展开后常驻不自动收起，按确定/返回/菜单键或点右侧区域收起并恢复全屏。
  */
 class ChannelDrawer(
@@ -63,16 +59,24 @@ class ChannelDrawer(
 
     /** 环形频道滚轮固定的 7 个槽位（偏移 -3..+3，中间 5 个可见、首尾 2 个供丝滑过渡） */
     private val wheelSlots = ArrayList<ChannelRow>(WHEEL_SLOT_COUNT)
-    private val qualityRows = ArrayList<QualityRow>()
-    private val qualityRowPool = ArrayList<QualityRow>()
     private val activePlayingIndicators = ArrayList<PlayingBarsView>()
-    private val emptyQualityTip: TextView by lazy { createEmptyQualityTip() }
+
+    /** 设置页排在分组标签最后：画质、解码方式、画面比例都在这里分组展示 */
+    private val settingsPanel = SettingsPanel(
+        context,
+        onSelected = { entry ->
+            close()
+            if (entry is SettingsEntry.Quality) onQualitySelected(entry.definition)
+        },
+        onPreview = { entry ->
+            if (entry is SettingsEntry.Quality) onQualityPreview(entry.definition)
+        },
+    )
 
     private val root: FrameLayout
     private val panel: LinearLayout
     private val wheelViewport: FrameLayout
     private val wheelTrack: FrameLayout
-    private val qualityListContainer: LinearLayout
     private val groupTabs = ArrayList<GroupTab>()
 
     private val slideInterpolator = DecelerateInterpolator(1.6f)
@@ -82,7 +86,7 @@ class ChannelDrawer(
     /** 侧边栏常驻不收起，进度条要自己往前爬：15 秒一格，只动进度和时间，不重建行 */
     private val progressTicker = object : Runnable {
         override fun run() {
-            if (!isOpen || activeGroupIndex == qualityIndex) return
+            if (!isOpen || isSettingsTab) return
             refreshProgress()
             handler.postDelayed(this, PROGRESS_TICK_MS)
         }
@@ -101,9 +105,6 @@ class ChannelDrawer(
     private var centerChannelIndex = 0
     private var playingPid: String? = null
 
-    private var activeQualities: List<YspClient.Definition> = emptyList()
-    private var focusedQualityIndex = 0
-
     private var containerWidthPx = context.resources.displayMetrics.widthPixels
     private var lastScreenWidth = -1
     private var lastViewportHeight = -1
@@ -111,14 +112,10 @@ class ChannelDrawer(
     /** 频道名这一列可用的宽度，长名字在这之前省略，别把右边的音浪挤出去 */
     private var titleTextWidth = 0
 
-    /** 当前频道的画质清单，服务端下发，随频道变化 */
-    private var definitions: List<YspClient.Definition> = emptyList()
+    /** 设置页排在分组标签最后 */
+    private val settingsIndex: Int get() = groups.size
 
-    /** 服务端实际给的那一档，画质页拿它标正在播放的动态音浪 */
-    private var currentFn: String = ""
-
-    /** 画质页排在分组标签最后 */
-    private val qualityIndex: Int get() = groups.size
+    private val isSettingsTab: Boolean get() = activeGroupIndex == settingsIndex
 
     val view: View
         get() = root
@@ -150,7 +147,7 @@ class ChannelDrawer(
         }
 
         groupTabs += groups.mapIndexed { index, group -> createGroupTab(group, index) }
-        groupTabs += createGroupTab("画质", qualityIndex)
+        groupTabs += createGroupTab("设置", settingsIndex)
         panel.addView(
             LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -180,12 +177,6 @@ class ChannelDrawer(
             row.slotIndex = slotIndex
         }
 
-        qualityListContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-        }
-
         val topFade = View(context).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -210,7 +201,7 @@ class ChannelDrawer(
                 ),
             )
             addView(
-                qualityListContainer,
+                settingsPanel.view,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -270,7 +261,7 @@ class ChannelDrawer(
 
         return object : FrameLayout(context) {
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-                if (activeGroupIndex == qualityIndex || activeChannels.size <= 1) return false
+                if (isSettingsTab || activeChannels.size <= 1) return false
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downY = ev.y
@@ -291,7 +282,7 @@ class ChannelDrawer(
             }
 
             override fun onTouchEvent(ev: MotionEvent): Boolean {
-                if (activeGroupIndex == qualityIndex || activeChannels.size <= 1) {
+                if (isSettingsTab || activeChannels.size <= 1) {
                     return super.onTouchEvent(ev)
                 }
                 val stepPx = rowHeightPx().toFloat().coerceAtLeast(1f)
@@ -377,7 +368,7 @@ class ChannelDrawer(
 
     /** 节目单到达后就地刷新滚轮上的节目名、时间、进度条与快照 */
     fun refreshPrograms() {
-        if (!isOpen || activeGroupIndex == qualityIndex) return
+        if (!isOpen || isSettingsTab) return
         bindWheelSlots()
     }
 
@@ -386,6 +377,7 @@ class ChannelDrawer(
         isOpen = false
         stopProgressTicker()
         stopPlayingAnimations()
+        settingsPanel.setVisible(false)
         wheelTrack.animate().setUpdateListener(null).cancel()
         wheelTrack.translationY = 0f
         updateWheelSlotAlpha()
@@ -408,6 +400,7 @@ class ChannelDrawer(
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
         stopPlayingAnimations()
+        settingsPanel.stopAnimations()
         wheelTrack.animate().setUpdateListener(null).cancel()
         root.animate().cancel()
         isOpen = false
@@ -420,17 +413,10 @@ class ChannelDrawer(
         }
     }
 
+    /** 服务端下发的画质清单交给设置页；不可播的档位（如杜比 AVS 3A）在这里就滤掉 */
     fun setDefinitions(list: List<YspClient.Definition>, current: String) {
-        val changed = definitions != list || currentFn != current
-        definitions = list
-        currentFn = current
-        if (changed && isOpen && activeGroupIndex == qualityIndex) {
-            renderActiveGroup()
-        }
+        settingsPanel.setQualities(list.filter { isPlayable(it) }, current)
     }
-
-    private fun visibleDefinitions(): List<YspClient.Definition> =
-        definitions.filter { isPlayable(it) }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
         if (!isOpen) return false
@@ -449,11 +435,11 @@ class ChannelDrawer(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                    if (activeGroupIndex == qualityIndex) stepQuality(-1) else stepChannel(-1)
+                    if (isSettingsTab) settingsPanel.step(-1) else stepChannel(-1)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                    if (activeGroupIndex == qualityIndex) stepQuality(1) else stepChannel(1)
+                    if (isSettingsTab) settingsPanel.step(1) else stepChannel(1)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER,
@@ -468,12 +454,10 @@ class ChannelDrawer(
         return false
     }
 
-    /** 按确定键：若停在别的分组还没切过则先切过去，然后收起侧边栏放大全屏 */
+    /** 按确定键：频道分组收起并换台；设置页收起并让当前选项生效 */
     private fun confirmCurrentSelection() {
-        if (activeGroupIndex == qualityIndex) {
-            val def = activeQualities.getOrNull(focusedQualityIndex)
-            close()
-            if (def != null) onQualitySelected(def)
+        if (isSettingsTab) {
+            settingsPanel.selectFocused()
         } else {
             val ch = activeChannels.getOrNull(centerChannelIndex)
             close()
@@ -515,17 +499,6 @@ class ChannelDrawer(
         }
     }
 
-    /** 画质列表按上下键：首尾循环并立刻切换画质，动态音浪同步跟随，无需再按确定 */
-    private fun stepQuality(delta: Int) {
-        val count = activeQualities.size
-        if (count <= 1) return
-        focusedQualityIndex = circularIndex(focusedQualityIndex, delta, count)
-        val target = activeQualities[focusedQualityIndex]
-        currentFn = target.fn
-        updateQualityRowStates()
-        onQualityPreview(target)
-    }
-
     private fun switchGroup(delta: Int) {
         if (groupTabs.size <= 1) return
         selectGroup((activeGroupIndex + delta + groupTabs.size) % groupTabs.size)
@@ -535,7 +508,7 @@ class ChannelDrawer(
     private fun selectGroup(index: Int) {
         activeGroupIndex = index
         renderActiveGroup()
-        if (activeGroupIndex != qualityIndex) {
+        if (!isSettingsTab) {
             val target = activeChannels.getOrNull(centerChannelIndex)
             if (target != null && target.pid != playingPid) {
                 playingPid = target.pid
@@ -660,16 +633,6 @@ class ChannelDrawer(
         activePlayingIndicators.clear()
     }
 
-    private fun recycleQualityRows() {
-        for (row in qualityRows) {
-            row.root.setOnClickListener(null)
-            row.playingBars.setRunning(false)
-            qualityRowPool.add(row)
-        }
-        qualityRows.clear()
-        qualityListContainer.removeAllViews()
-    }
-
     private fun renderActiveGroup() {
         groupTabs.forEachIndexed { index, tab ->
             val selected = index == activeGroupIndex
@@ -682,17 +645,15 @@ class ChannelDrawer(
         wheelTrack.animate().cancel()
         wheelTrack.translationY = 0f
 
-        if (activeGroupIndex == qualityIndex) {
+        if (isSettingsTab) {
             stopProgressTicker()
             wheelTrack.visibility = View.GONE
-            qualityListContainer.visibility = View.VISIBLE
             for (slot in wheelSlots) {
                 SnapshotLoader.clearTarget(slot.thumbView)
             }
-            renderQualityList()
+            settingsPanel.setVisible(true)
         } else {
-            recycleQualityRows()
-            qualityListContainer.visibility = View.GONE
+            settingsPanel.setVisible(false)
             wheelTrack.visibility = View.VISIBLE
             val groupName = groups.getOrNull(activeGroupIndex) ?: return
             activeChannels = channelsByGroup[groupName].orEmpty()
@@ -817,46 +778,6 @@ class ChannelDrawer(
             slot.root.setOnClickListener {
                 close()
                 onChannelSelected(channel)
-            }
-        }
-    }
-
-    private fun renderQualityList() {
-        recycleQualityRows()
-        activeQualities = visibleDefinitions()
-        if (activeQualities.isEmpty()) {
-            qualityListContainer.addView(emptyQualityTip)
-            return
-        }
-        val currentIdx = activeQualities.indexOfFirst { it.fn == currentFn }
-        focusedQualityIndex = if (currentIdx >= 0) currentIdx else 0
-        activeQualities.forEachIndexed { idx, def ->
-            val row = obtainQualityRow(def.name) {
-                focusedQualityIndex = idx
-                currentFn = def.fn
-                close()
-                onQualitySelected(def)
-            }
-            qualityRows.add(row)
-            qualityListContainer.addView(row.root)
-        }
-        updateQualityRowStates()
-    }
-
-    private fun updateQualityRowStates() {
-        stopPlayingAnimations()
-        qualityRows.forEachIndexed { idx, row ->
-            val selected = idx == focusedQualityIndex
-            val isCurrent = activeQualities.getOrNull(idx)?.fn == currentFn
-            row.nameView.setTextColor(if (selected) BRAND_RED else Color.WHITE)
-            row.nameView.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            if (isCurrent) {
-                row.playingBars.visibility = View.VISIBLE
-                row.playingBars.setRunning(isOpen)
-                activePlayingIndicators.add(row.playingBars)
-            } else {
-                row.playingBars.setRunning(false)
-                row.playingBars.visibility = View.GONE
             }
         }
     }
@@ -1050,62 +971,6 @@ class ChannelDrawer(
         return GroupTab(container, label, indicator)
     }
 
-    private fun obtainQualityRow(
-        label: CharSequence,
-        onClick: () -> Unit,
-    ): QualityRow {
-        val row = if (qualityRowPool.isNotEmpty()) {
-            qualityRowPool.removeAt(qualityRowPool.lastIndex)
-        } else {
-            createQualityRow()
-        }
-        row.nameView.text = label
-        row.root.setOnClickListener { onClick() }
-        return row
-    }
-
-    private fun createQualityRow(): QualityRow {
-        val rowRoot = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            isClickable = true
-            isFocusable = false
-            setPadding(context.dp(12), context.dp(16), context.dp(12), context.dp(16))
-            background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = context.dp(6) }
-        }
-        val nameView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, QUALITY_TEXT_SP)
-            setTextColor(Color.WHITE)
-            maxLines = 1
-        }
-        val playingBars = PlayingBarsView(context, BRAND_RED).apply {
-            visibility = View.GONE
-        }
-        rowRoot.addView(nameView)
-        rowRoot.addView(
-            playingBars,
-            LinearLayout.LayoutParams(
-                context.dp(BARS_WIDTH_DP),
-                context.dp(BARS_HEIGHT_DP),
-            ).apply { marginStart = context.dp(10) },
-        )
-        return QualityRow(rowRoot, nameView, playingBars)
-    }
-
-    private fun createEmptyQualityTip(): TextView {
-        return TextView(context).apply {
-            text = "暂时没有可选的画质"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(GRAY_MUTED)
-            gravity = Gravity.CENTER
-            setPadding(context.dp(12), context.dp(24), context.dp(12), context.dp(24))
-        }
-    }
-
     private class GroupTab(
         val container: LinearLayout,
         val label: TextView,
@@ -1122,12 +987,6 @@ class ChannelDrawer(
         val programView: TextView,
         val timeView: TextView,
         var slotIndex: Int = 0,
-    )
-
-    private class QualityRow(
-        val root: LinearLayout,
-        val nameView: TextView,
-        val playingBars: PlayingBarsView,
     )
 
     /** 缩略图底部极细进度条（onDraw 零分配）。 */
@@ -1156,75 +1015,6 @@ class ChannelDrawer(
             canvas.drawRect(0f, 0f, w, h, trackPaint)
             if (progress > 0f) {
                 canvas.drawRect(0f, 0f, (w * progress).coerceIn(h, w), h, fillPaint)
-            }
-        }
-    }
-
-    /**
-     * 正在播放频道/画质旁的三柱动态音浪符号（零三方依赖、onDraw 零分配）：
-     * 只在侧边栏展开且挂在窗口上时运行动画，关闭或回收入池立即停掉，不占后台电量和 CPU。
-     */
-    private class PlayingBarsView(context: Context, color: Int) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
-            style = Paint.Style.FILL
-        }
-        private val barRect = RectF()
-        private var phase: Float = 0.2f
-        private var wantRunning: Boolean = false
-        private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = BARS_CYCLE_MS
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener { anim ->
-                phase = anim.animatedValue as Float
-                invalidate()
-            }
-        }
-
-        fun setRunning(running: Boolean) {
-            wantRunning = running
-            syncAnimator()
-        }
-
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            syncAnimator()
-        }
-
-        override fun onDetachedFromWindow() {
-            animator.cancel()
-            super.onDetachedFromWindow()
-        }
-
-        override fun onVisibilityChanged(changedView: View, visibility: Int) {
-            super.onVisibilityChanged(changedView, visibility)
-            syncAnimator()
-        }
-
-        private fun syncAnimator() {
-            val active = wantRunning && isAttachedToWindow && visibility == VISIBLE
-            if (active) {
-                if (!animator.isRunning) animator.start()
-            } else if (animator.isRunning) {
-                animator.cancel()
-            }
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val barW = w / 5f
-            val gap = barW
-            val radius = barW / 2f
-            for (i in 0 until 3) {
-                val angle = 2.0 * PI * phase + BAR_PHASE_OFFSETS[i]
-                val fraction = 0.25f + 0.75f * (0.5f + 0.5f * sin(angle).toFloat())
-                val barH = (h * fraction).coerceAtLeast(barW)
-                val left = i * (barW + gap)
-                barRect.set(left, h - barH, left + barW, h)
-                canvas.drawRoundRect(barRect, radius, radius, paint)
             }
         }
     }
@@ -1269,17 +1059,9 @@ class ChannelDrawer(
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x55FFFFFF
 
-        private const val BARS_WIDTH_DP = 13
-        private const val BARS_HEIGHT_DP = 13
-        private const val BARS_MARGIN_START_DP = 8
-        private const val BARS_CYCLE_MS = 900L
-        private val BAR_PHASE_OFFSETS = doubleArrayOf(0.0, 2.1, 4.2)
-
         private const val TAB_TEXT_SP = 17f
         private const val TAB_INDICATOR_W_DP = 14
         private const val TAB_INDICATOR_H_DP = 2
-
-        private const val QUALITY_TEXT_SP = 20f
 
         /** 首尾相连的环形下标换算（支持任意正负偏移，结果始终落在 0..size-1）。 */
         internal fun circularIndex(center: Int, offset: Int, size: Int): Int {

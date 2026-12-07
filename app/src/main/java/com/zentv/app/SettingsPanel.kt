@@ -1,0 +1,363 @@
+package com.zentv.app
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.zentv.app.data.YspClient
+
+/** 设置页里的一项。画质移动光标就预览；解码方式、画面比例这类等收起侧边栏才生效 */
+internal sealed interface SettingsEntry {
+    val key: String
+    val activatesOnFocus: Boolean
+
+    data class Quality(val definition: YspClient.Definition) : SettingsEntry {
+        override val key: String get() = "quality:${definition.fn}"
+        override val activatesOnFocus: Boolean get() = true
+    }
+}
+
+/**
+ * 设置页：分组标题 + 选项行，整页可滚动。
+ *
+ * 交互沿用选台滚轮那一套「光标即操作」：上下键在选项之间循环移动，
+ * 确定键选中并让侧边栏收起。分组标题不可选中，上下键会跳过它们。
+ * 选项多起来之后选中行会自动滚到可见位置。
+ */
+internal class SettingsPanel(
+    private val context: Context,
+    private val onSelected: (SettingsEntry) -> Unit,
+    private val onPreview: (SettingsEntry) -> Unit,
+) {
+    private class Section(val title: String, val entries: List<SettingsEntry>)
+
+    private class OptionRow(
+        val root: LinearLayout,
+        val label: TextView,
+        val bars: PlayingBarsView,
+    )
+
+    private val content = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, context.dp(CONTENT_TOP_PADDING_DP), 0, context.dp(CONTENT_BOTTOM_PADDING_DP))
+    }
+
+    private val scrollView = ScrollView(context).apply {
+        isFillViewport = true
+        isVerticalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
+        isFocusable = false
+        addView(
+            content,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+    }
+
+    private val root = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+        addView(
+            scrollView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            ),
+        )
+    }
+
+    private val emptyTip: TextView by lazy { createEmptyTip() }
+    private val rows = ArrayList<OptionRow>()
+    private val rowPool = ArrayList<OptionRow>()
+
+    private var sections: List<Section> = emptyList()
+    private var entries: List<SettingsEntry> = emptyList()
+    private var qualities: List<YspClient.Definition> = emptyList()
+    private var currentFn: String = ""
+    private var activeKey: String? = null
+    private var focusedKey: String? = null
+    private var focusedIndex = 0
+    private var isVisible = false
+    private var dirty = true
+
+    val view: View get() = root
+
+    init {
+        scrollView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (isVisible) scrollToFocused()
+        }
+    }
+
+    /** 服务端下发的画质清单。不可播的档位由调用方先滤掉 */
+    fun setQualities(list: List<YspClient.Definition>, current: String) {
+        qualities = list
+        currentFn = current
+        rebuild()
+        dirty = true
+        if (isVisible) render()
+    }
+
+    fun setVisible(visible: Boolean) {
+        if (isVisible == visible) {
+            if (visible) {
+                if (dirty) render() else {
+                    updateRowStates()
+                    postScrollToFocused()
+                }
+            }
+            return
+        }
+        isVisible = visible
+        root.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) {
+            stopAnimations()
+        } else if (dirty) {
+            render()
+        } else {
+            updateRowStates()
+            postScrollToFocused()
+        }
+    }
+
+    /** 上下键：首尾循环移动光标，画质这种即时生效的选项跟着预览 */
+    fun step(delta: Int) {
+        val count = entries.size
+        if (count <= 1) return
+        focusedIndex = ChannelDrawer.circularIndex(focusedIndex, delta, count)
+        val entry = entries[focusedIndex]
+        focusedKey = entry.key
+        if (entry.activatesOnFocus) activeKey = entry.key
+        updateRowStates()
+        postScrollToFocused()
+        onPreview(entry)
+    }
+
+    /** 确定键/点击：当前选项生效 */
+    fun selectFocused() {
+        val entry = entries.getOrNull(focusedIndex) ?: return
+        focusedKey = entry.key
+        if (entry.activatesOnFocus) activeKey = entry.key
+        updateRowStates()
+        onSelected(entry)
+    }
+
+    fun stopAnimations() {
+        for (row in rows) row.bars.setRunning(false)
+    }
+
+    private fun rebuild() {
+        val qualityEntries = qualities.map { SettingsEntry.Quality(it) }
+        sections = if (qualityEntries.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(Section("画质", qualityEntries))
+        }
+        entries = sections.flatMap { it.entries }
+        activeKey = qualityEntries.firstOrNull { it.definition.fn == currentFn }?.key
+
+        if (entries.isEmpty()) {
+            focusedIndex = 0
+            focusedKey = null
+            return
+        }
+        var index = -1
+        for (key in listOfNotNull(focusedKey, activeKey)) {
+            val found = entries.indexOfFirst { it.key == key }
+            if (found >= 0) {
+                index = found
+                break
+            }
+        }
+        if (index < 0) index = 0
+        focusedIndex = index
+        focusedKey = entries[index].key
+    }
+
+    private fun render() {
+        dirty = false
+        recycleRows()
+        content.removeAllViews()
+        if (entries.isEmpty()) {
+            content.addView(emptyTip)
+            postScrollToFocused()
+            return
+        }
+        var index = 0
+        for (section in sections) {
+            content.addView(createSectionHeader(section.title))
+            for (entry in section.entries) {
+                val row = obtainRow()
+                row.label.text = labelOf(entry)
+                val rowIndex = index
+                row.root.setOnClickListener { selectRow(rowIndex) }
+                rows.add(row)
+                content.addView(row.root)
+                index++
+            }
+        }
+        updateRowStates()
+        postScrollToFocused()
+    }
+
+    private fun selectRow(index: Int) {
+        val entry = entries.getOrNull(index) ?: return
+        focusedIndex = index
+        focusedKey = entry.key
+        if (entry.activatesOnFocus) activeKey = entry.key
+        updateRowStates()
+        postScrollToFocused()
+        onSelected(entry)
+    }
+
+    private fun updateRowStates() {
+        for ((index, row) in rows.withIndex()) {
+            val entry = entries.getOrNull(index) ?: continue
+            val focused = index == focusedIndex
+            row.label.setTextColor(if (focused) BRAND_RED else Color.WHITE)
+            row.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
+            if (entry.key == activeKey) {
+                row.bars.visibility = View.VISIBLE
+                row.bars.setRunning(isVisible)
+            } else {
+                row.bars.setRunning(false)
+                row.bars.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun labelOf(entry: SettingsEntry): CharSequence = when (entry) {
+        is SettingsEntry.Quality -> entry.definition.name
+    }
+
+    private fun recycleRows() {
+        for (row in rows) {
+            row.root.setOnClickListener(null)
+            row.bars.setRunning(false)
+            rowPool.add(row)
+        }
+        rows.clear()
+    }
+
+    private fun obtainRow(): OptionRow {
+        val row = if (rowPool.isNotEmpty()) {
+            rowPool.removeAt(rowPool.lastIndex)
+        } else {
+            createRow()
+        }
+        return row
+    }
+
+    private fun createRow(): OptionRow {
+        val rowRoot = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = false
+            setPadding(
+                context.dp(ROW_H_PADDING_DP),
+                context.dp(ROW_VERTICAL_PADDING_DP),
+                context.dp(ROW_H_PADDING_DP),
+                context.dp(ROW_VERTICAL_PADDING_DP),
+            )
+            background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = context.dp(ROW_BOTTOM_MARGIN_DP) }
+        }
+        val label = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, OPTION_TEXT_SP)
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val bars = PlayingBarsView(context, BRAND_RED).apply {
+            visibility = View.GONE
+        }
+        rowRoot.addView(
+            label,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        rowRoot.addView(
+            bars,
+            LinearLayout.LayoutParams(
+                context.dp(BARS_WIDTH_DP),
+                context.dp(BARS_HEIGHT_DP),
+            ).apply { marginStart = context.dp(BARS_MARGIN_START_DP) },
+        )
+        return OptionRow(rowRoot, label, bars)
+    }
+
+    private fun createSectionHeader(title: String): TextView =
+        TextView(context).apply {
+            text = title
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, SECTION_TEXT_SP)
+            setTextColor(GRAY_MUTED)
+            maxLines = 1
+            setPadding(
+                context.dp(ROW_H_PADDING_DP),
+                context.dp(SECTION_TOP_PADDING_DP),
+                context.dp(ROW_H_PADDING_DP),
+                context.dp(SECTION_BOTTOM_PADDING_DP),
+            )
+        }
+
+    private fun createEmptyTip(): TextView =
+        TextView(context).apply {
+            text = "暂时没有可选的画质"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(GRAY_MUTED)
+            gravity = Gravity.CENTER
+            setPadding(context.dp(12), context.dp(24), context.dp(12), context.dp(24))
+        }
+
+    private fun postScrollToFocused() {
+        scrollView.post { scrollToFocused() }
+    }
+
+    /** 选中行完整可见就不动；被挡住时把它滚到视口正中 */
+    private fun scrollToFocused() {
+        if (!isVisible) return
+        val row = rows.getOrNull(focusedIndex) ?: return
+        val viewportH = scrollView.height
+        val rowH = row.root.height
+        if (viewportH <= 0 || rowH <= 0) return
+        val top = row.root.top
+        val bottom = top + rowH
+        val scrollY = scrollView.scrollY
+        if (top >= scrollY && bottom <= scrollY + viewportH) return
+        val target = top - (viewportH - rowH) / 2
+        val maxScroll = (content.height - viewportH).coerceAtLeast(0)
+        scrollView.smoothScrollTo(0, target.coerceIn(0, maxScroll))
+    }
+
+    private companion object {
+        private const val OPTION_TEXT_SP = 20f
+        private const val SECTION_TEXT_SP = 13f
+        private const val ROW_H_PADDING_DP = 12
+        private const val ROW_VERTICAL_PADDING_DP = 14
+        private const val ROW_BOTTOM_MARGIN_DP = 4
+        private const val SECTION_TOP_PADDING_DP = 14
+        private const val SECTION_BOTTOM_PADDING_DP = 4
+        private const val CONTENT_TOP_PADDING_DP = 6
+        private const val CONTENT_BOTTOM_PADDING_DP = 18
+
+        // 严格四色体系：纯黑 (#000000)、品牌红 (#FF4D4F)、纯白 (#FFFFFF)、中性灰
+        private const val BRAND_RED = 0xFFFF4D4F.toInt()
+        private const val GRAY_MUTED = 0xFF9A9A9A.toInt()
+    }
+}
