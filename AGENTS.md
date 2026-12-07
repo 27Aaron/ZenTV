@@ -77,7 +77,9 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 - `data/PlaybackSettings.kt`：按设备记住解码方式和画面比例（`ysp_prefs` 里的 `decoder_mode` / `aspect_mode`）。
 - `PlayerActivity.kt`：唯一入口和播放页壳子，启动直达上次观看频道（首次为 CCTV1），负责沉浸式全屏、保持亮屏、
   黑色加载遮罩、底部居中的频道卡片、全屏画面按比例铺、遥控器按键与触屏手势换台、按两次返回退出、自动恢复和重试退避。
-  侧边栏第一次打开时才创建；退后台、`onTrimMemory`/`onLowMemory` 时释放快照；根布局尺寸变化时重排侧边栏和右侧预览。
+  侧边栏首帧出来 1.5 秒后在空闲时预建视图树（不绑缩略图、不发请求），第一次按菜单键不用现场造视图：
+  实测建视图在按键路径上要 25 ms（嵌套 100 多个视图），挪走后第一次打开只花重绑的 1~2 ms，老盒子上差距按倍数放大。
+  退后台、`onTrimMemory`/`onLowMemory` 时释放快照；根布局尺寸变化时重排侧边栏和右侧预览。
   侧边栏开合时画面在预览位和全屏之间按 200 ms 过渡（`updatePreviewBounds(animate = true)`）：
   逐帧改的是画面容器和遮罩的布局，SurfaceView 的 Surface 对象不变，ExoPlayer 不会因此重配解码器。
   Android 7 以前 SurfaceView 的窗口位置异步更新，逐帧改尺寸会看到画面边缘跟不上，那些设备上仍然一步到位。

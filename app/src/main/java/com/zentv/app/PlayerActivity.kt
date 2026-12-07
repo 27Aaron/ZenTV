@@ -64,8 +64,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var channels: List<Channel>
     private lateinit var channelPids: List<String>
     private lateinit var player: NativePlayer
-    /** 侧边栏首次要打开时才建，启动时不占这份视图和缩略图开销 */
+    /** 首帧出来之后在空闲时先建好，第一次打开不用现场造这份视图；缩略图仍然等到打开时才绑 */
     private var channelDrawer: ChannelDrawer? = null
+    private var drawerPrewarmScheduled = false
     private lateinit var drawerHost: FrameLayout
     private val drawerOpen: Boolean get() = channelDrawer?.isOpen == true
     private lateinit var programOverlay: ProgramOverlay
@@ -202,7 +203,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 侧边栏第一次要打开时才创建，7 行滚轮视图和缩略图绑定推迟到用户按确定键 */
+    /** 侧边栏需要时才创建；缩略图绑定推迟到用户按确定键 */
     private fun ensureChannelDrawer(): ChannelDrawer {
         channelDrawer?.let { return it }
         val created = ChannelDrawer(
@@ -223,6 +224,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         created.updateLayoutForScreenWidth(rootView.width)
         channelDrawer = created
         return created
+    }
+
+    /**
+     * 首次出画后把侧边栏的视图树先建好（只建视图，不绑缩略图、不发请求）：
+     * 第一次按菜单键不用再花时间造视图，滑动从按键当帧就能开始。老盒子上这一步能到上百毫秒。
+     */
+    private fun scheduleDrawerPrewarm() {
+        if (channelDrawer != null || drawerPrewarmScheduled) return
+        drawerPrewarmScheduled = true
+        handler.postDelayed({
+            drawerPrewarmScheduled = false
+            if (!isFinishing && !isDestroyed) ensureChannelDrawer()
+        }, DRAWER_PREWARM_DELAY_MS)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1075,6 +1089,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             }
         }
         requestPrograms()
+        scheduleDrawerPrewarm()
     }
 
     override fun onPausedByOtherApp() {
@@ -1325,6 +1340,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CARD_FADE_MS = 120L
         private const val CARD_FADE_RISE_DP = 6
         private const val PREVIEW_MORPH_MS = 200L
+        private const val DRAWER_PREWARM_DELAY_MS = 1500L
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
         private const val SHRUNK_VIDEO_LEFT_PAD_DP = 18
