@@ -196,8 +196,10 @@ guard 和 cKey 用同一个服务器时间：老盒子开机后系统时间常�
 
 **`libstdc++.so`**：新系统不再自带，`libckeygenerator.so` 会加载失败。
 包里带了一个桩 `app/src/main/jniLibs/<abi>/libstdcxxstub.so`，它的 soname 就是 `libstdc++.so`。
-`CKey.ensureLibStdCxx()` 先 `System.loadLibrary("stdcxxstub")` 把桩加载进来，链接器解析依赖是按 soname 找已经加载的库，
-`libckeygenerator.so` 的依赖就落在桩上，系统里有没有自带的都一样。
+`CKey.loadCKeyGenerator()` 先直接 `System.loadLibrary("ckeygenerator")` 走系统自带的 `libstdc++.so`，
+只有加载报 `UnsatisfiedLinkError` 时才加载 `stdcxxstub` 兜底重试。
+**不能先于引擎加载空桩**：Android 6 及以前只有一个全局链接器命名空间，先加载空桩会顶掉系统的 `/system/lib/libstdc++.so`，
+导致进程内后续加载的厂商解码库（如小米电视 4 上的 Amlogic `libOmxCore.so`）调到空桩里的 `operator new` 直接 `SIGSEGV`。
 桩的函数体是空的：`libckeygenerator.so` 和 `libckguard.so` 不从这个库导入任何符号，正常情况下永远调不到。
 源码和编译脚本在 `tools/libstdcxx-stub/`，改了 `stub.cpp` 才需要重新生成。
 

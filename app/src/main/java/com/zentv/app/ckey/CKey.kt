@@ -149,8 +149,7 @@ object CKey {
         if (loaded) return true
         if (loadError != null) return false
         return try {
-            ensureLibStdCxx()
-            System.loadLibrary("ckeygenerator")
+            loadCKeyGenerator()
             loaded = true
             true
         } catch (t: LinkageError) {
@@ -163,11 +162,37 @@ object CKey {
         }
     }
 
-    private fun ensureLibStdCxx() {
+    /**
+     * 先直接加载引擎，优先走系统自带的 libstdc++.so；只有加载报缺库（新系统不再自带）时才加载空桩兜底。
+     * Android 6 及以前所有库共享同一个全局链接器命名空间：先加载空桩会顶掉系统的 libstdc++.so，
+     * 导致进程内后续加载的厂商解码库（如 Amlogic 的 libOmxCore.so）调到空桩里的 operator new 直接 SIGSEGV。
+     */
+    private fun loadCKeyGenerator() {
+        loadWithFallback(
+            loadPrimary = { System.loadLibrary("ckeygenerator") },
+            loadFallback = ::ensureLibStdCxx,
+        )
+    }
+
+    internal fun loadWithFallback(loadPrimary: () -> Unit, loadFallback: () -> Boolean) {
         try {
+            loadPrimary()
+        } catch (first: UnsatisfiedLinkError) {
+            if (loadFallback()) {
+                loadPrimary()
+            } else {
+                throw first
+            }
+        }
+    }
+
+    private fun ensureLibStdCxx(): Boolean {
+        return try {
             System.loadLibrary("stdcxxstub")
+            true
         } catch (t: Throwable) {
-            Log.w(TAG, "libstdc++ stub unavailable, relying on the system one", t)
+            Log.w(TAG, "libstdc++ stub unavailable", t)
+            false
         }
     }
 

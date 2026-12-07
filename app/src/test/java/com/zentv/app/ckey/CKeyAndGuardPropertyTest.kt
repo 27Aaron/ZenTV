@@ -122,6 +122,51 @@ class CKeyAndGuardPropertyTest {
         assertNull(BssIdentity.parseModuleBase(sequenceOf("1234-5678 r--p 00000000 00:00 0 /data/libckeygenerator.so.tmp")))
     }
 
+    @Test
+    fun ckeyLoadsPrimaryDirectlyWithoutTouchingStdCxxStubWhenSystemHasIt() {
+        val events = mutableListOf<String>()
+        CKey.loadWithFallback(
+            loadPrimary = { events += "primary" },
+            loadFallback = {
+                events += "stub"
+                true
+            },
+        )
+        assertEquals(listOf("primary"), events)
+    }
+
+    @Test
+    fun ckeyLoadsStdCxxStubAndRetriesOnlyAfterPrimaryUnsatisfiedLinkError() {
+        val events = mutableListOf<String>()
+        var attempts = 0
+        CKey.loadWithFallback(
+            loadPrimary = {
+                attempts++
+                events += "primary#$attempts"
+                if (attempts == 1) throw UnsatisfiedLinkError("libstdc++.so not found")
+            },
+            loadFallback = {
+                events += "stub"
+                true
+            },
+        )
+        assertEquals(listOf("primary#1", "stub", "primary#2"), events)
+    }
+
+    @Test
+    fun ckeyRethrowsOriginalErrorWhenStdCxxStubUnavailable() {
+        val original = UnsatisfiedLinkError("libstdc++.so not found")
+        try {
+            CKey.loadWithFallback(
+                loadPrimary = { throw original },
+                loadFallback = { false },
+            )
+            fail("应抛出原始 UnsatisfiedLinkError")
+        } catch (e: UnsatisfiedLinkError) {
+            assertEquals(original, e)
+        }
+    }
+
     // ---- 原始 GuardCodec 参考实现（用于逐字节等价验证） ----
 
     private fun referenceEncodeWith(frame: ByteArray, pad: Int, rnd: ByteArray): String {
