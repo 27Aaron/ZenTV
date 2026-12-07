@@ -2,6 +2,7 @@ package com.zentv.app.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -28,6 +29,7 @@ object SnapshotLoader {
     private const val MAX_IMAGE_BYTES = 512 * 1024
     private const val MAX_DECODE_WIDTH = 320
     private const val MAX_DECODE_HEIGHT = 180
+    private const val FADE_IN_MS = 120L
 
     private class CachedBitmap(val bitmap: Bitmap, val fetchedAtMs: Long)
 
@@ -71,7 +73,7 @@ object SnapshotLoader {
     fun bind(target: ImageView, url: String) {
         if (url.isEmpty() || !isSafeImageUrl(url)) {
             target.tag = null
-            target.setImageDrawable(null)
+            clearBitmap(target)
             return
         }
         val prevTag = target.tag as? String
@@ -80,7 +82,7 @@ object SnapshotLoader {
         val cached = synchronized(cache) { cache.get(url) }
         val now = SystemClock.elapsedRealtime()
         if (cached != null) {
-            target.setImageBitmap(cached.bitmap)
+            applyBitmap(target, cached.bitmap)
             if (now - cached.fetchedAtMs < CACHE_TTL_MS) return
             // 缓存已过期：先留着旧图不闪烁，后台静默拉一张新的
             enqueue(url, target)
@@ -88,7 +90,7 @@ object SnapshotLoader {
         }
 
         if (prevTag != url) {
-            target.setImageDrawable(null)
+            clearBitmap(target)
         }
         enqueue(url, target)
     }
@@ -96,6 +98,33 @@ object SnapshotLoader {
     /** 释放引用、避免复用池里的视图再被迟到回调改图 */
     fun clearTarget(target: ImageView) {
         target.tag = null
+        clearBitmap(target)
+    }
+
+    /**
+     * 新图从占位底色上淡入，别让缩略图一帧蹦出来；
+     * 同一张图重绑、或同一地址的 60 秒静默刷新直接换，不闪。
+     */
+    private fun applyBitmap(target: ImageView, bitmap: Bitmap) {
+        val showing = (target.drawable as? BitmapDrawable)?.bitmap
+        target.animate().cancel()
+        if (showing === bitmap) {
+            target.alpha = 1f
+            return
+        }
+        if (showing != null) {
+            target.alpha = 1f
+            target.setImageBitmap(bitmap)
+            return
+        }
+        target.alpha = 0f
+        target.setImageBitmap(bitmap)
+        target.animate().alpha(1f).setDuration(FADE_IN_MS).start()
+    }
+
+    private fun clearBitmap(target: ImageView) {
+        target.animate().cancel()
+        target.alpha = 1f
         target.setImageDrawable(null)
     }
 
@@ -120,7 +149,7 @@ object SnapshotLoader {
                 for (ref in waiters) {
                     val view = ref.get() ?: continue
                     if (view.tag == url) {
-                        view.setImageBitmap(bitmap)
+                        applyBitmap(view, bitmap)
                     }
                 }
             }
