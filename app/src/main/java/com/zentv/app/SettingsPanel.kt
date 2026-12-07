@@ -33,12 +33,12 @@ internal sealed interface SettingsEntry {
 }
 
 /**
- * 设置页：分组标题 + 选项行，整页可滚动。
+ * 设置页：分组标题 + 一行三项的选项格，整页可滚动。
  *
- * 上下键只移动光标，确定键才让选项生效并收起侧边栏。
- * 画质也不在光标上即时生效：从上往下走到「解码方式」要经过其他画质档位，
+ * 上下键只移动光标（按显示顺序从左到右、从上到下），确定键才让选项生效并收起侧边栏。
+ * 画质也不在光标上即时生效：从画质往下走到「解码方式」会经过其他画质档位，
  * 光标即生效会在半路把画质改掉，长辈很难察觉自己动了什么。
- * 分组标题不可选中，上下键会跳过它们；选项多起来之后光标行会自动滚到可见位置。
+ * 画质的主名字和分辨率分两行，三列并排；字号按面板宽度统一选一档，不逐项变化。
  */
 internal class SettingsPanel(
     private val context: Context,
@@ -50,15 +50,15 @@ internal class SettingsPanel(
         val emptyText: String? = null,
     )
 
-    private class OptionRow(
+    private class OptionCell(
         val root: LinearLayout,
         val label: TextView,
-        val bars: PlayingBarsView,
+        val detail: TextView,
     )
 
     private val content = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_VERTICAL
+        gravity = Gravity.TOP
         setPadding(0, context.dp(CONTENT_TOP_PADDING_DP), 0, context.dp(CONTENT_BOTTOM_PADDING_DP))
     }
 
@@ -79,7 +79,7 @@ internal class SettingsPanel(
     private val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
-        // 底部留出滚轮那层黑色羽化的高度，版本号别被渐变吃掉
+        // 版本号离底边留一点，别贴着面板边缘
         setPadding(0, 0, 0, context.dp(ROOT_BOTTOM_PADDING_DP))
         addView(
             scrollView,
@@ -91,8 +91,8 @@ internal class SettingsPanel(
         )
     }
 
-    private val rows = ArrayList<OptionRow>()
-    private val rowPool = ArrayList<OptionRow>()
+    private val cells = ArrayList<OptionCell>()
+    private val cellPool = ArrayList<OptionCell>()
 
     private var sections: List<Section> = emptyList()
     private var entries: List<SettingsEntry> = emptyList()
@@ -105,6 +105,8 @@ internal class SettingsPanel(
     private var focusedIndex = 0
     private var isVisible = false
     private var dirty = true
+    private var mainTextSp = OPTION_TEXT_SP
+    private var lastRootWidth = -1
 
     val view: View get() = root
 
@@ -120,6 +122,21 @@ internal class SettingsPanel(
         }
         scrollView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (isVisible) scrollToFocused()
+        }
+        // 一行三项：面板窄（小屏手机横屏）时统一缩一档字号，宽窄只影响字号，不逐项变化
+        root.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val width = right - left
+            if (width <= 0 || width == lastRootWidth) return@addOnLayoutChangeListener
+            lastRootWidth = width
+            val nextSp = if (width / COLUMNS_PER_ROW < context.dp(COMPACT_COLUMN_WIDTH_DP)) {
+                COMPACT_OPTION_TEXT_SP
+            } else {
+                OPTION_TEXT_SP
+            }
+            if (nextSp != mainTextSp) {
+                mainTextSp = nextSp
+                for (cell in cells) cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
+            }
         }
     }
 
@@ -137,7 +154,7 @@ internal class SettingsPanel(
         if (decoderMode == mode) return
         decoderMode = mode
         activeKeys = computeActiveKeys()
-        if (isVisible) updateRowStates()
+        if (isVisible) updateCellStates()
     }
 
     /** 页面确认后的画面比例，同样只移动音浪 */
@@ -145,14 +162,14 @@ internal class SettingsPanel(
         if (aspectMode == mode) return
         aspectMode = mode
         activeKeys = computeActiveKeys()
-        if (isVisible) updateRowStates()
+        if (isVisible) updateCellStates()
     }
 
     fun setVisible(visible: Boolean) {
         if (isVisible == visible) {
             if (visible) {
                 if (dirty) render() else {
-                    updateRowStates()
+                    updateCellStates()
                     postScrollToFocused()
                 }
             }
@@ -160,23 +177,23 @@ internal class SettingsPanel(
         }
         isVisible = visible
         root.visibility = if (visible) View.VISIBLE else View.GONE
-        if (!visible) {
-            stopAnimations()
-        } else if (dirty) {
-            render()
-        } else {
-            updateRowStates()
-            postScrollToFocused()
+        if (visible) {
+            if (dirty) {
+                render()
+            } else {
+                updateCellStates()
+                postScrollToFocused()
+            }
         }
     }
 
-    /** 上下键：首尾循环移动光标，不改变任何设置 */
+    /** 上下键：按显示顺序首尾循环移动光标，不改变任何设置 */
     fun step(delta: Int) {
         val count = entries.size
         if (count <= 1) return
         focusedIndex = ChannelDrawer.circularIndex(focusedIndex, delta, count)
         focusedKey = entries[focusedIndex].key
-        updateRowStates()
+        updateCellStates()
         postScrollToFocused()
     }
 
@@ -185,12 +202,8 @@ internal class SettingsPanel(
         val entry = entries.getOrNull(focusedIndex) ?: return
         focusedKey = entry.key
         markActive(entry)
-        updateRowStates()
+        updateCellStates()
         onSelected(entry)
-    }
-
-    fun stopAnimations() {
-        for (row in rows) row.bars.setRunning(false)
     }
 
     private fun rebuild() {
@@ -258,7 +271,7 @@ internal class SettingsPanel(
 
     private fun render() {
         dirty = false
-        recycleRows()
+        recycleCells()
         content.removeAllViews()
         var index = 0
         for (section in sections) {
@@ -267,17 +280,38 @@ internal class SettingsPanel(
                 section.emptyText?.let { content.addView(createSectionTip(it)) }
                 continue
             }
-            for (entry in section.entries) {
-                val row = obtainRow()
-                row.label.text = labelOf(entry)
-                val rowIndex = index
-                row.root.setOnClickListener { selectRow(rowIndex) }
-                rows.add(row)
-                content.addView(row.root)
-                index++
+            var start = 0
+            while (start < section.entries.size) {
+                val end = minOf(start + COLUMNS_PER_ROW, section.entries.size)
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    weightSum = COLUMNS_PER_ROW.toFloat()
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                }
+                for (i in start until end) {
+                    val entry = section.entries[i]
+                    val cell = obtainCell()
+                    cell.label.text = mainLabelOf(entry)
+                    val detail = subLabelOf(entry)
+                    cell.detail.text = detail
+                    // 没有分辨率的格也用 INVISIBLE 占住同样高度，三列主名字才对得齐
+                    cell.detail.visibility = if (detail.isEmpty()) View.INVISIBLE else View.VISIBLE
+                    cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
+                    val rowIndex = index
+                    cell.root.setOnClickListener { selectRow(rowIndex) }
+                    cells.add(cell)
+                    row.addView(cell.root)
+                    index++
+                }
+                content.addView(row)
+                start = end
             }
         }
-        updateRowStates()
+        updateCellStates()
         postScrollToFocused()
     }
 
@@ -286,93 +320,109 @@ internal class SettingsPanel(
         focusedIndex = index
         focusedKey = entry.key
         markActive(entry)
-        updateRowStates()
+        updateCellStates()
         postScrollToFocused()
         onSelected(entry)
     }
 
-    private fun updateRowStates() {
-        for ((index, row) in rows.withIndex()) {
+    private fun updateCellStates() {
+        for ((index, cell) in cells.withIndex()) {
             val entry = entries.getOrNull(index) ?: continue
             val focused = index == focusedIndex
-            row.label.setTextColor(if (focused) BRAND_RED else Color.WHITE)
-            row.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
-            if (entry.key in activeKeys) {
-                row.bars.visibility = View.VISIBLE
-                row.bars.setRunning(isVisible)
-            } else {
-                row.bars.setRunning(false)
-                row.bars.visibility = View.GONE
-            }
+            val active = entry.key in activeKeys
+            // 生效中和光标停着都用红色；光标再加粗，一眼能看出要操作的是哪一个
+            cell.label.setTextColor(if (focused || active) BRAND_RED else Color.WHITE)
+            cell.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
         }
     }
 
-    private fun labelOf(entry: SettingsEntry): CharSequence = when (entry) {
-        is SettingsEntry.Quality -> entry.definition.name
+    /** 画质名拆成主名字和分辨率：「高清 540P」→ 高清 / 540P，分辨率用小一号字放在下面 */
+    private fun mainLabelOf(entry: SettingsEntry): CharSequence = when (entry) {
+        is SettingsEntry.Quality -> qualityParts(entry.definition.name).first
         is SettingsEntry.Decoder -> entry.label
         is SettingsEntry.Aspect -> entry.label
     }
 
-    private fun recycleRows() {
-        for (row in rows) {
-            row.root.setOnClickListener(null)
-            row.bars.setRunning(false)
-            rowPool.add(row)
-        }
-        rows.clear()
+    private fun subLabelOf(entry: SettingsEntry): String = when (entry) {
+        is SettingsEntry.Quality -> qualityParts(entry.definition.name).second
+        is SettingsEntry.Decoder, is SettingsEntry.Aspect -> ""
     }
 
-    private fun obtainRow(): OptionRow {
-        val row = if (rowPool.isNotEmpty()) {
-            rowPool.removeAt(rowPool.lastIndex)
+    private fun qualityParts(name: String): Pair<String, String> {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return "" to ""
+        val bySpace = trimmed.split(Regex("\\s+"), limit = 2)
+        if (bySpace.size == 2 && bySpace[1].isNotBlank()) return bySpace[0] to bySpace[1]
+        // 服务端偶尔不给空格：「高清540P」
+        val digit = trimmed.indexOfFirst { it.isDigit() }
+        if (digit > 0) return trimmed.substring(0, digit).trim() to trimmed.substring(digit).trim()
+        return trimmed to ""
+    }
+
+    private fun recycleCells() {
+        for (cell in cells) {
+            cell.root.setOnClickListener(null)
+            cellPool.add(cell)
+        }
+        cells.clear()
+    }
+
+    private fun obtainCell(): OptionCell {
+        val cell = if (cellPool.isNotEmpty()) {
+            cellPool.removeAt(cellPool.lastIndex)
         } else {
-            createRow()
+            createCell()
         }
-        return row
+        return cell
     }
 
-    private fun createRow(): OptionRow {
-        val rowRoot = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isClickable = true
-            isFocusable = false
-            setPadding(
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(ROW_VERTICAL_PADDING_DP),
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(ROW_VERTICAL_PADDING_DP),
-            )
-            background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = context.dp(ROW_BOTTOM_MARGIN_DP) }
-        }
+    private fun createCell(): OptionCell {
         val label = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, OPTION_TEXT_SP)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
             setTextColor(Color.WHITE)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
         }
-        val bars = PlayingBarsView(context, BRAND_RED).apply {
-            visibility = View.GONE
+        val detail = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, DETAIL_TEXT_SP)
+            setTextColor(GRAY_MUTED)
+            maxLines = 1
+            gravity = Gravity.CENTER
         }
-        rowRoot.addView(
-            label,
-            LinearLayout.LayoutParams(
+        val cellRoot = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = false
+            setPadding(
+                context.dp(CELL_H_PADDING_DP),
+                context.dp(CELL_VERTICAL_PADDING_DP),
+                context.dp(CELL_H_PADDING_DP),
+                context.dp(CELL_VERTICAL_PADDING_DP),
+            )
+            background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
+            layoutParams = LinearLayout.LayoutParams(
+                0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
-        )
-        rowRoot.addView(
-            bars,
-            LinearLayout.LayoutParams(
-                context.dp(BARS_WIDTH_DP),
-                context.dp(BARS_HEIGHT_DP),
-            ).apply { marginStart = context.dp(BARS_MARGIN_START_DP) },
-        )
-        return OptionRow(rowRoot, label, bars)
+                1f,
+            )
+            addView(
+                label,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(
+                detail,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    context.dp(DETAIL_ROW_HEIGHT_DP),
+                ).apply { topMargin = context.dp(DETAIL_TOP_MARGIN_DP) },
+            )
+        }
+        return OptionCell(cellRoot, label, detail)
     }
 
     private fun createSectionHeader(title: String): TextView =
@@ -382,9 +432,9 @@ internal class SettingsPanel(
             setTextColor(GRAY_MUTED)
             maxLines = 1
             setPadding(
-                context.dp(ROW_H_PADDING_DP),
+                context.dp(CELL_H_PADDING_DP),
                 context.dp(SECTION_TOP_PADDING_DP),
-                context.dp(ROW_H_PADDING_DP),
+                context.dp(CELL_H_PADDING_DP),
                 context.dp(SECTION_BOTTOM_PADDING_DP),
             )
         }
@@ -396,9 +446,9 @@ internal class SettingsPanel(
             setTextColor(GRAY_MUTED)
             maxLines = 1
             setPadding(
-                context.dp(ROW_H_PADDING_DP),
+                context.dp(CELL_H_PADDING_DP),
                 context.dp(8),
-                context.dp(ROW_H_PADDING_DP),
+                context.dp(CELL_H_PADDING_DP),
                 context.dp(14),
             )
         }
@@ -418,7 +468,7 @@ internal class SettingsPanel(
             setTextColor(GRAY_MUTED)
             gravity = Gravity.CENTER
             maxLines = 1
-            setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
+            setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
         }
     }
 
@@ -432,43 +482,59 @@ internal class SettingsPanel(
         scrollView.post { scrollToFocused() }
     }
 
-    /** 选中行完整可见就不动；被挡住时把它滚到视口正中 */
+    /** 选中格完整可见就不动；被挡住时把它滚到视口正中 */
     private fun scrollToFocused() {
         if (!isVisible) return
-        val row = rows.getOrNull(focusedIndex) ?: return
+        val cell = cells.getOrNull(focusedIndex) ?: return
         val viewportH = scrollView.height
-        val rowH = row.root.height
-        if (viewportH <= 0 || rowH <= 0) return
-        val top = row.root.top
-        val bottom = top + rowH
+        val cellH = cell.root.height
+        if (viewportH <= 0 || cellH <= 0) return
+        val top = topInContent(cell.root)
+        val bottom = top + cellH
         val scrollY = scrollView.scrollY
         if (top >= scrollY && bottom <= scrollY + viewportH) return
-        val target = top - (viewportH - rowH) / 2
+        val target = top - (viewportH - cellH) / 2
         val maxScroll = (content.height - viewportH).coerceAtLeast(0)
         scrollView.smoothScrollTo(0, target.coerceIn(0, maxScroll))
     }
 
+    /** 选项格藏在横向行里，top 是相对父容器的，要一路加到 content 才能和滚动位置比 */
+    private fun topInContent(view: View): Int {
+        var top = 0
+        var current: View = view
+        while (current !== content) {
+            top += current.top
+            current = current.parent as? View ?: break
+        }
+        return top
+    }
+
     private companion object {
-        private const val OPTION_TEXT_SP = 20f
+        private const val COLUMNS_PER_ROW = 3
+        private const val OPTION_TEXT_SP = 18f
+        private const val COMPACT_OPTION_TEXT_SP = 14f
+        private const val COMPACT_COLUMN_WIDTH_DP = 84
+        private const val DETAIL_TEXT_SP = 11f
         private const val SECTION_TEXT_SP = 13f
-        private const val ROW_H_PADDING_DP = 12
-        private const val ROW_VERTICAL_PADDING_DP = 14
-        private const val ROW_BOTTOM_MARGIN_DP = 4
-        private const val SECTION_TOP_PADDING_DP = 14
-        private const val SECTION_BOTTOM_PADDING_DP = 4
+        private const val CELL_H_PADDING_DP = 4
+        private const val CELL_VERTICAL_PADDING_DP = 14
+        private const val DETAIL_ROW_HEIGHT_DP = 16
+        private const val DETAIL_TOP_MARGIN_DP = 2
+        private const val SECTION_TOP_PADDING_DP = 18
+        private const val SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_TOP_PADDING_DP = 6
         private const val CONTENT_BOTTOM_PADDING_DP = 18
-        private const val ROOT_BOTTOM_PADDING_DP = 24
+        private const val ROOT_BOTTOM_PADDING_DP = 8
         private const val VERSION_TEXT_SP = 12f
 
         private val DECODER_OPTIONS = listOf(
-            DecoderMode.AUTO to "自动（推荐）",
+            DecoderMode.AUTO to "自动",
             DecoderMode.HARDWARE to "硬解",
             DecoderMode.SOFTWARE to "软解",
         )
 
         private val ASPECT_OPTIONS = listOf(
-            AspectMode.FIT to "适应屏幕（推荐）",
+            AspectMode.FIT to "适应屏幕",
             AspectMode.STRETCH to "拉伸铺满",
             AspectMode.CROP to "裁剪铺满",
         )

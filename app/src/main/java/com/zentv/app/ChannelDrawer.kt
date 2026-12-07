@@ -404,7 +404,6 @@ class ChannelDrawer(
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
         stopPlayingAnimations()
-        settingsPanel.stopAnimations()
         wheelTrack.animate().setUpdateListener(null).cancel()
         root.animate().cancel()
         isOpen = false
