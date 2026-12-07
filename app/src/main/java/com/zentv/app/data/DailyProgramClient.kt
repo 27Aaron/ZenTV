@@ -47,6 +47,23 @@ internal object DailyProgramClient {
         return formatYmd(cal)
     }
 
+    /** 北京时间的昨天 `YYYYMMDD`：半夜补「昨天开播、现在还在播」的那档时用 */
+    internal fun previousDateYmd(nowSec: Long): String {
+        val cal = beijingCalendar(nowSec)
+        cal.add(Calendar.DAY_OF_MONTH, -1)
+        return formatYmd(cal)
+    }
+
+    /** 北京时间当天 0 点的秒数：判断前一天最后一档是不是真的一直播到了午夜 */
+    internal fun dayStartSec(nowSec: Long): Long {
+        val cal = beijingCalendar(nowSec)
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis / 1000L
+    }
+
     private fun beijingCalendar(nowSec: Long): Calendar =
         Calendar.getInstance(TimeZone.getTimeZone(BEIJING_TZ), Locale.US).apply {
             timeInMillis = nowSec * 1000L

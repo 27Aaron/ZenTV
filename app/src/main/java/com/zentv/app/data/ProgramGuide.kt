@@ -35,6 +35,9 @@ object ProgramGuide {
     /** 没有节目正好落在「现在」时，最多把这么多秒之前结束的那档当成正在播 */
     internal const val ENDED_GRACE_SEC = 600L
 
+    /** 跨日补出来的那档最长多久（再长说明前后两份节目单对不上，不硬拼） */
+    internal const val MAX_CARRY_SEC = 12 * 3600L
+
     private const val GUID_LENGTH = 32
 
     private class DailyCache(val dateYmd: String, val programs: List<Program>)
@@ -48,6 +51,15 @@ object ProgramGuide {
     private val dailyPrograms = ConcurrentHashMap<String, DailyCache>()
     private val dailyInFlight = HashSet<String>()
     private val dailyFailedAt = HashMap<String, Long>()
+
+    /**
+     * 跨日正在播：午夜前开播、现在还在这档里的节目。
+     * 主接口的节目单是按「当天」给的，这档的节目名和时长都查不到，只有列表里下一档的开始时间；
+     * 用它去前一天的全天节目单里把名字找回来，时长补到下一档开始（服务端把跨日的节目在 0 点截断了）。
+     */
+    private val midnightCarry = ConcurrentHashMap<String, Program>()
+    private val midnightInFlight = HashSet<String>()
+    private val midnightFailedAt = HashMap<String, Long>()
 
     private val dailyExecutor by lazy {
         ThreadPoolExecutor(
@@ -89,15 +101,36 @@ object ProgramGuide {
     /** 服务器时间（秒），和节目单里的时间戳同一套时钟 */
     fun nowSec(): Long = YspClient.serverNowSec()
 
-    /** 正在播出的那档（主列表没有时，回退看已缓存的单日全天兜底） */
-    fun current(pid: String, nowSec: Long = nowSec()): Program? =
-        pickCurrent(programs[pid].orEmpty(), nowSec)
-            ?: dailyPrograms[pid]?.let { pickCurrent(it.programs, nowSec) }
+    /** 正在播出的那档（主列表没有时，回退看跨日补出来的和已缓存的单日全天兜底） */
+    fun current(pid: String, nowSec: Long = nowSec()): Program? {
+        val main = programs[pid].orEmpty()
+        pickCurrent(main, nowSec)?.let { return it }
+        // 半夜那一段：主列表的第一档还在后面，说明正在播的这档是昨天开播的，主接口没给
+        val first = main.firstOrNull()
+        if (first != null && nowSec < first.startAt) {
+            val carry = midnightCarry[pid]
+            if (carry != null && nowSec >= carry.startAt && nowSec < carry.startAt + carry.durationSec) {
+                return carry
+            }
+            ensureMidnightCarry(pid, first.startAt, nowSec)
+        }
+        return dailyPrograms[pid]?.let { pickCurrent(it.programs, nowSec) }
+    }
 
     /** 下一档（临近午夜主列表没有下一档时，自动回退看已拉取的次日节目单） */
     fun next(pid: String, nowSec: Long = nowSec()): Program? =
         pickNext(programs[pid].orEmpty(), nowSec)
             ?: dailyPrograms[pid]?.let { pickNext(it.programs, nowSec) }
+
+    /**
+     * 侧边栏缩略图地址。服务端给的是**按频道**的实时截图，同一个频道每档节目都是同一个地址，
+     * 所以「现在这档」缺失或没给图时，列表里任意一条的地址照样是这台台的画面，不用留空。
+     */
+    fun snapshotUrl(pid: String, nowSec: Long = nowSec()): String {
+        val list = programs[pid].orEmpty()
+        pickCurrent(list, nowSec)?.snapshotUrl?.takeIf { it.isNotEmpty() }?.let { return it }
+        return list.firstOrNull { it.snapshotUrl.isNotEmpty() }?.snapshotUrl.orEmpty()
+    }
 
     /**
      * 清掉已经跨日的单日节目单缓存和失败记录：
@@ -111,6 +144,13 @@ object ProgramGuide {
             val cache = dailyPrograms[pid] ?: continue
             if (!isDailyDateAllowed(cache.dateYmd, today, target)) {
                 dailyPrograms.remove(pid, cache)
+            }
+        }
+        // 跨日补出来的那档过了就扔；它只在下一档开始前有用
+        for (pid in midnightCarry.keys.toList()) {
+            val carry = midnightCarry[pid] ?: continue
+            if (nowSec >= carry.startAt + carry.durationSec) {
+                midnightCarry.remove(pid, carry)
             }
         }
         synchronized(dailyInFlight) {
@@ -165,6 +205,57 @@ object ProgramGuide {
                 synchronized(dailyInFlight) { dailyInFlight.remove(key) }
             }
         }
+    }
+
+    /**
+     * 主列表第一档开始之前，当前这档是午夜前开播的：去前一天的全天节目单把名字找回来。
+     * 一天只在半夜这一小段里按频道各发一次，拉到了就缓存到下一档开始为止。
+     */
+    private fun ensureMidnightCarry(pid: String, nextStartAt: Long, nowSec: Long) {
+        val yesterday = DailyProgramClient.previousDateYmd(nowSec)
+        val key = "$pid:$yesterday"
+        val nowMs = SystemClock.elapsedRealtime()
+        synchronized(midnightInFlight) {
+            if (midnightCarry[pid]?.let { it.startAt + it.durationSec == nextStartAt } == true) return
+            if (key in midnightInFlight) return
+            val failedAt = midnightFailedAt[key]
+            if (failedAt != null && nowMs - failedAt < DAILY_RETRY_BACKOFF_MS) return
+            midnightInFlight.add(key)
+        }
+        dailyExecutor.execute {
+            try {
+                val list = DailyProgramClient.fetch(pid, yesterday)
+                val carry = carryProgram(list.lastOrNull(), nextStartAt, DailyProgramClient.dayStartSec(nowSec))
+                if (carry != null) {
+                    midnightCarry[pid] = carry
+                    synchronized(midnightInFlight) { midnightFailedAt.remove(key) }
+                    Log.d(TAG, "跨日正在播 pid=$pid ${carry.title}（${carry.durationSec / 60} 分钟）")
+                    handler.post { onUpdated?.invoke() }
+                } else {
+                    synchronized(midnightInFlight) { midnightFailedAt[key] = SystemClock.elapsedRealtime() }
+                }
+            } catch (t: Throwable) {
+                synchronized(midnightInFlight) { midnightFailedAt[key] = SystemClock.elapsedRealtime() }
+                Log.w(TAG, "跨日节目单取不到 pid=$pid date=$yesterday: $t")
+            } finally {
+                synchronized(midnightInFlight) { midnightInFlight.remove(key) }
+            }
+        }
+    }
+
+    /**
+     * 前一天全天节目单的最后一档 + 当天第一档的开始时间 → 跨过午夜的那档节目：
+     * 开始时间取前一天那档，时长补到当天第一档开始（服务端把跨日的节目在 0 点截断了）。
+     * 前一天最后一档得一直播到午夜才算「跨日还在播」（半夜停播的台不硬拼），
+     * 时长明显不合理时也返回 null。
+     */
+    internal fun carryProgram(lastYesterday: Program?, nextStartAt: Long, midnightSec: Long): Program? {
+        val last = lastYesterday ?: return null
+        val lastEnd = safeAdd(last.startAt, last.durationSec)
+        if (last.startAt <= 0L || lastEnd < midnightSec - ENDED_GRACE_SEC) return null
+        val duration = nextStartAt - last.startAt
+        if (duration !in 1..MAX_CARRY_SEC) return null
+        return Program(last.title, last.startAt, duration)
     }
 
     internal fun clampTtl(intervalSec: Long): Long =

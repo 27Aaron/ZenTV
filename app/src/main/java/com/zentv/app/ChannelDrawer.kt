@@ -989,13 +989,13 @@ class ChannelDrawer(
                 slot.timeView.visibility = View.VISIBLE
                 slot.progressBar.setProgress(ProgramOverlay.computeProgress(current.startAt, current.durationSec, now))
                 slot.progressBar.visibility = View.VISIBLE
-                SnapshotLoader.bind(slot.thumbView, current.snapshotUrl)
             } else {
                 slot.programView.visibility = View.GONE
                 slot.timeView.visibility = View.GONE
                 slot.progressBar.visibility = View.GONE
-                SnapshotLoader.clearTarget(slot.thumbView)
             }
+            // 快照地址是按频道的实时截图，每档节目都是同一个；没有「正在播」时也照样有图
+            SnapshotLoader.bind(slot.thumbView, ProgramGuide.snapshotUrl(channel.pid, now))
 
             slot.root.setOnClickListener {
                 if (selectOnTap) {

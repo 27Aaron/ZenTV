@@ -133,6 +133,44 @@ class DataAndEpgPropertyTest {
     }
 
     @Test
+    fun midnightCarryStitchesTheProgramThatCrossesMidnight() {
+        // 前一天最后一档 23:53 开播，服务端把跨日节目截在 00:00；今天第一档 01:17
+        val yesterdayLast = Program("好戏看浙里", 100_000L, 420L)
+        val midnight = yesterdayLast.startAt + yesterdayLast.durationSec
+        val nextStartsAt = 100_000L + 84 * 60
+        val carry = ProgramGuide.carryProgram(yesterdayLast, nextStartsAt, midnight)
+        assertNotNull(carry)
+        assertEquals("好戏看浙里", carry!!.title)
+        assertEquals(yesterdayLast.startAt, carry.startAt)
+        assertEquals(84 * 60L, carry.durationSec)
+        // 补出来的这档在 0 点到下一档开始之间能当成「正在播」
+        assertEquals("好戏看浙里", ProgramGuide.pickCurrent(listOf(carry), 100_000L + 30 * 60)?.title)
+
+        // 下一档比前一档还早：数据对不上，不拼
+        assertNull(ProgramGuide.carryProgram(yesterdayLast, yesterdayLast.startAt - 1, midnight))
+        // 超过上限的一夜（前后两份节目单对不上）不拼
+        assertNull(
+            ProgramGuide.carryProgram(
+                yesterdayLast,
+                yesterdayLast.startAt + ProgramGuide.MAX_CARRY_SEC + 1,
+                midnight,
+            ),
+        )
+        // 前一天最后一档没撑到午夜：这台半夜停播，不硬拼
+        assertNull(
+            ProgramGuide.carryProgram(
+                Program("早收台", 90_000L, 600L),
+                nextStartsAt,
+                midnight,
+            ),
+        )
+        // 没有前一天的数据
+        assertNull(ProgramGuide.carryProgram(null, nextStartsAt, midnight))
+        // 开始时间非法的数据
+        assertNull(ProgramGuide.carryProgram(Program("坏数据", 0, 600), nextStartsAt, midnight))
+    }
+
+    @Test
     fun yspClientUrlAndServerTimeInvariants() {
         val channel = Channel("CCTV1", "600001859", "2024078201", "央视")
         val url = YspClient.buildUrl(

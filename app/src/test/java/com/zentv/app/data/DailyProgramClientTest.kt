@@ -35,6 +35,14 @@ class DailyProgramClientTest {
     }
 
     @Test
+    fun previousDateYmdCrossesMonthYearAndLeapDay() {
+        assertEquals("20261207", DailyProgramClient.previousDateYmd(beijingEpoch(2026, 12, 8, 0, 21)))
+        assertEquals("20261231", DailyProgramClient.previousDateYmd(beijingEpoch(2027, 1, 1, 0, 10)))
+        assertEquals("20280229", DailyProgramClient.previousDateYmd(beijingEpoch(2028, 3, 1, 0, 10)))
+        assertEquals("20260228", DailyProgramClient.previousDateYmd(beijingEpoch(2026, 3, 1, 0, 10)))
+    }
+
+    @Test
     fun parseProtobufDecodesSortsAndValidatesBounds() {
         val item2 = encodeItem("第二档", startAt = 1796576760L, endAt = 1796582160L, duration = 0L)
         val item1 = encodeItem("第一档", startAt = 1796573100L, endAt = 1796576760L, duration = 3660L)
