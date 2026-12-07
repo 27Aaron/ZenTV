@@ -52,17 +52,22 @@ Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` �
 - `data/SnapshotLoader.kt`：侧边栏节目快照的加载与缓存：降采样到 320×180、按字节计的 3 MB LRU、60 秒静默刷新、
   相同 URL 并发去重；退后台或内存吃紧时 `trim()` 连缓存和排队任务一起放掉。
 - `PlayerActivity.kt`：唯一入口和播放页壳子，启动直达上次观看频道（首次为 CCTV1），负责沉浸式全屏、保持亮屏、
-  黑色加载遮罩、底部居中的频道卡片、遥控器按键与触屏手势换台、按两次返回退出、自动恢复和重试退避。
+  黑色加载遮罩、底部居中的频道卡片、全屏画面按比例铺（适应 / 拉伸 / 裁剪）、遥控器按键与触屏手势换台、
+  按两次返回退出、自动恢复和重试退避。
   侧边栏第一次打开时才创建；退后台、`onTrimMemory`/`onLowMemory` 时释放快照；根布局尺寸变化时重排侧边栏和右侧预览。
-- `ChannelDrawer.kt`：播放页左侧半透明选台侧边栏，确定键/菜单键呼出，支持左右切换分组（央视 / 卫视 / 国际 / 画质），
-  展开后常驻，按确定/返回/菜单键或点右侧区域收起。画质那一页的档位由服务端下发。
+- `ChannelDrawer.kt`：播放页左侧半透明选台侧边栏，确定键/菜单键呼出，支持左右切换分组（央视 / 卫视 / 国际 / 设置），
+  展开后常驻，按确定/返回/菜单键或点右侧区域收起。最后一页是 `SettingsPanel`：画质、解码方式、画面比例分组展示。
   滚轮每 15 秒推进正在播的进度；长频道名在音浪前省略；上下边缘的过渡槽位按露出比例淡出，静止时不露残字。
+- `SettingsPanel.kt`：设置页的分组列表和交互。上下键只移动光标，确定键才让选项生效并收起侧边栏；
+  选项多时自动把光标行滚到可见位置，底部固定显示版本号。`PlayingBarsView.kt`：滚轮和设置页共用的红色音浪。
+- `data/PlaybackSettings.kt`：按设备记住解码方式和画面比例（`ysp_prefs` 里的 `decoder_mode` / `aspect_mode`）。
 - `UiExt.kt`：通用的 `dp()` 换算、`isTv()` 和沉浸式隐藏系统栏工具。
 - `com/qq/taf/jce/`：JCE 报文的编解码（`JceInputStream` / `JceOutputStream` / `JceStruct`）；
   `com/tencent/videolite/android/datamodel/cctvjce/`：节目单用到的报文结构。
 - `ckey/`：cKey 生成与身份处理（`CKey.kt` / `BssIdentity.kt` / `IdentityContext.kt` / `IdentityPm.kt`）。
   细节见下面「身份」一节。
-- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、音频焦点都在这里。
+- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、解码偏好、
+  画面缩放方式、视频比例回调和音频焦点都在这里。
 - `player/VendorCodecSelector.kt`：解码器清单的排序，以及「出过事就换人」的记录。见下面「看门狗和解码器」一节。
 - `player/AudioCapability.kt`：判断某一档的音轨放不放得出来。
 - `com/tencent/qqlive/tvkplayer/vinfo/ckey/`：cKey 的 JNI 桥和 guard 的 Kotlin 实现（`CKeyFacade` / `CKeyGuard` / `GuardCodec` / `comm/`）。
@@ -119,6 +124,11 @@ Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` �
 
 `VendorCodecSelector` 给 ExoPlayer 的解码器清单排序：**没出过事的硬解 → 软解 → 这次运行里出过事的 → 已知有问题的硬解**。
 厂商解码器按已知稳定性排名（`KNOWN_CODEC_RANKS`）；落到 `omx.google.h264.decoder` 这类软解会明显卡，所以能用的硬解排在前面。
+
+设置页的「解码方式」是给用户和排查用的：`AUTO`（默认，完整排序和换人）、`HARDWARE`、`SOFTWARE`。
+严格档位只在该类解码器里选，设备上一个这类都没有时才退回全部候选；不会在硬解全挂后偷偷切到软解，
+因为用户明确选了只用哪一类。档位按设备记住，切换后重播当前频道让新清单生效，排序缓存按档位区分。
+有单元测试（`VendorCodecSelectorTest`）。
 
 ExoPlayer 自带的回退（`setEnableDecoderFallback`）只管**初始化失败**。老盒子上更常见的是另外两种：
 初始化成功、跑起来才报错；初始化成功却不出帧（ExoPlayer 照样报「就绪」，只有声音，界面一直停在「正在打开…」）。
@@ -182,12 +192,23 @@ minSdk 21 时 AGP 默认就是这么打的，`build.gradle.kts` 里写明了，�
 正式包名为 `com.zentv.app`，应用名为 `ZenTV`。**包名不影响 cKey 身份**，
 那几处身份字段是固定值，不看我们自己的包名。
 
+## 设置页
+
+选台侧边栏最后一页是「设置」，按「画质 / 解码方式 / 画面比例」分组，底部固定显示 `ZenTV <版本号>`。
+
+- **上下键只移动光标，确定键才生效**。画质原来跟着光标即时切换，但设置页有三个分组，
+  从画质往下走到解码方式会经过其他画质档位，半路把画质改掉很难察觉；统一改成确认后生效。
+  滚轮换台仍然保持光标即切。
+- 分组标题不可选，上下键跳过；选中行被挡住时自动滚到视口中间。
+- 版本号用页面自己的 Context 读，不能用 cKey 的 `IdentityContext`（它会把包名报成服务方的）。
+- 画质分组只摆设备放得出来的档位（`AudioCapability.isPlayable`）；没有可选画质时显示「暂时没有可选的画质」。
+
 ## 画质
 
 服务端在 liveinfo 的 `formats` 里下发该频道能用的画质，每条一路流：`fn`（取流参数 `defn` 的取值）、
 `fnname`（界面显示名，服务端下发的那句话）、流 id、`acode`（音轨编码，16 是 AVS Audio Vivid 3A）。
 画质列表直接用这份清单，不要写死。默认取 `fhd`（1080P），
-老设备嫌吃力可以在侧边栏最后一页降到 720P 或 540P。
+老设备嫌吃力可以在设置页的画质分组降到 720P 或 540P。画质选项按确定键生效，不跟光标即时切换。
 
 选过的档位按设备记住。**要的那一档服务端真给了、并且真放出了画面，才记住它。**
 另外有两道保护，为的是不掉进「一直撞在同一个坏档位上」：
@@ -202,6 +223,20 @@ minSdk 21 时 AGP 默认就是这么打的，`build.gradle.kts` 里写明了，�
 - 杜比音效那一档（`sfhd`，`acode=16`，音轨是 AVS Audio Vivid 3A，
   TS 里是私有流 `stream_type=0xD5`）**ExoPlayer 解不了**：TS 解析器不认私有流，
   取流后根本没有音频轨，只有画面。所以画质列表里不摆这一档，见 `player/AudioCapability.kt`。
+
+## 画面比例
+
+设置页的第三组，按设备记住（`aspect_mode`），即时生效，不重新取流。默认「适应屏幕」。
+
+- **适应屏幕（`FIT`）**：保持视频原始比例，屏幕比例对不上时居中留黑边。长屏手机左右留黑边，
+  4:3 电视上下留黑边。实现上把画面容器缩到按视频比例算出的矩形（`PlayerActivity.computeVideoRect`），
+  SurfaceView 跟着容器走；解码器仍然拉满 Surface，因为 Surface 本身已经是视频比例。
+- **拉伸铺满（`STRETCH`）**：画面容器占满整屏，解码器用 `SCALE_TO_FIT` 拉满，比例会变形。
+- **裁剪铺满（`CROP`）**：画面容器占满整屏，解码器用 `SCALE_TO_FIT_WITH_CROPPING` 保持比例铺满并裁掉溢出部分。
+
+缩放方式通过 `Renderer.MSG_SET_SCALING_MODE` 发给视频渲染器（只对 SurfaceView 有效）。
+首帧出来、换台换分辨率时 `NativePlayer` 回调 `onVideoAspectChanged`，页面按新比例重排一次。
+布局计算有单元测试（`SnapshotAndLayoutTest`）。侧边栏展开时的右侧缩小预览始终按原始比例，不受这个设置影响。
 
 ## 节目单
 
@@ -242,6 +277,7 @@ JCE 那套代码不靠反射：报文结构都是直接 new 出来填字段，�
 - `configChanges` 接住转向：页面不重建，流不重载。尺寸变化（转向、分屏、折叠屏展开、投屏分辨率切换）时
   根布局监听会重算侧边栏宽度、右侧缩小预览和停靠浮层，不用等下一次打开侧边栏。
 - Android 16 起，大屏（平板、折叠屏展开）会无视这条限制，跟着设备转。
+- 屏幕不是 16:9 时（长屏手机、4:3 电视），画面怎么铺由设置页的「画面比例」决定，默认适应屏幕、留黑边不变形。
 - 手机上的操作：轻点屏幕呼出选台侧边栏，上滑下一个台、下滑上一个台，连按两次返回退出。
 - 侧边栏里的条目**点一下就选**。系统的默认做法是「点一下还没聚焦的条目只拿焦点、不算点击」，得点第二次；
   `ChannelDrawer.createListItem` 在抬手之前先把焦点拿了，这一下才照常算点击。
@@ -281,6 +317,7 @@ python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 J
 
 - 正式发布密钥托管（Gradle 侧已支持 `keystore.properties` 与 `ZENTV_KEYSTORE_*` 环境变量，正式发版前生成并妥善备份长期 keystore 即可）。
 - 真机验证：解码器排名表和解码器出错换人都只在模拟器上验过，老盒子的真机上可能落到软解。
+- 画面比例的真机验证：只在电视模拟器上用 `wm size` 改成 4:3 逻辑分辨率验过适应 / 拉伸 / 裁剪，长屏手机和真实 4:3 电视还没上过手。
 - 针对特定频道画质档位的逐个核验。
 - 节目单只做了「正在播出 + 下一档」。整天的节目单、回看（那些「已过期/可回看」的状态是回看功能的）都没做，也没必要做。
 - 换台还能再快一点：现在每次换台是「一次 liveinfo + 一次 m3u8」。可以预取下一路的 m3u8（DNS + TLS 预热）省掉握手和首包 RTT。
