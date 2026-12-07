@@ -6,7 +6,7 @@
     python3 tools/icons/build.py                     生成 app/src/main/res 下的全部位图
     python3 tools/icons/build.py --preview           另出一张预览 build/icons-preview.png
     python3 tools/icons/build.py --store             另出应用商店要的两张图到 design/store/
-    python3 tools/icons/build.py --png               位图存成 PNG 而不是 WebP（体积大三倍多，一般用不着）
+    python3 tools/icons/build.py --png               位图存成 PNG 而不是无损 WebP
     python3 tools/icons/build.py --extract 原图.jpg   换图时才用：黑底 JPG → design/zentv-logo.png
 
 尺寸都是官方规格，写在下面的常量里，来由见 AGENTS.md 的「图标和电视横幅」。
@@ -17,7 +17,7 @@ import math
 import pathlib
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageFilter
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RES = ROOT / "app" / "src" / "main" / "res"
@@ -33,15 +33,24 @@ SCALE = dict(DENSITIES)
 ADAPTIVE_DP = 108
 VIEWPORT_DP = 72
 SAFE_DP = 66
-# 字标宽度占露出区域的比例，跟原图构图一致，且四个角稳稳落在 66dp 安全圆里。
-LOGO_IN_VIEWPORT = 0.80
+# 字标宽度占露出区域的比例：左右留出宽裕的黑底呼吸边距，
+# 四个角稳稳落在 66dp 安全圆里（23.7dp <= 33dp）。
+LOGO_IN_VIEWPORT = 0.64
+# 放 drawable-nodpi 里的单份高清前景层（等同 xxxhdpi 的 432px）：
+# 避免 xhdpi/hdpi 电视和 Android 12+ 160dp 启动图加载低密度位图再放大拉糊。
+ADAPTIVE_PX = 432
 
-# ---- 旧版图标（Android 7.1 及以前，没有自适应图标）----
+# ---- 旧版图标（Android 7.1 及以前，以及不走自适应图标的电视桌面）----
 LEGACY_DP = 48
-# 底板不铺满 48dp：同期图标的视觉分量是方块 40dp、圆形 44dp，方圆取中间
-TILE_DP = 42
-# 底板是超椭圆 |x|^n + |y|^n = 1，n=5 就是常见的「方圆」，跟原图的圆角一致
+# 底板铺满整个 48dp 画布（方圆超椭圆自带圆角），不额外留透明外边，
+# 避免在小米电视等电视桌面上比旁边铺满格子的系统图标小一圈。
+TILE_DP = 48
+# 底板是超椭圆 |x|^n + |y|^n = 1，n=5 就是常见的「方圆」
 TILE_CURVE = 5
+# 放 mipmap-nodpi 里的单份高清旧版图标：
+# 小米电视等 Android 6/7 电视桌面（xhdpi）会把图标放大到 ~180px 渲染，
+# 若按传统 96px xhdpi 出图，ZenTV 字高只有 16px，放大必糊；256px 无损 WebP 可保证桌面清晰。
+LEGACY_PX = 256
 
 # ---- 电视横幅（android:banner）----
 BANNER_DP = (160, 90)
@@ -58,6 +67,12 @@ STORE_BANNER_PX = (1280, 720)
 # 底色：自适应图标的背景层、旧版图标和横幅的底板，纯黑
 BACKGROUND_RGB = (0, 0, 0)
 
+# 桌面小图标的清晰度微调（保留原柔和渐变立体字标风格，补偿大幅缩小后的对比度损失）
+ICON_SATURATION = 1.15
+ICON_BRIGHTNESS = 1.03
+ICON_SHARPEN_PERCENT = 70
+BANNER_SHARPEN_PERCENT = 45
+
 # res 下的位图存什么格式，--png 改成 png
 FORMAT = "webp"
 
@@ -72,10 +87,13 @@ EXTRACT_MIN_RUN = 8
 MASTER_LOGO_PX = 960
 
 
-def load_master():
-    rgba = np.asarray(Image.open(MASTER).convert("RGBA")).astype(np.float32) / 255
-    alpha = rgba[..., 3]
-    return rgba[..., :3] * alpha[..., None], alpha
+def load_master_image():
+    """加载母版并抚平笔画内部倒角阴影处的轻微半透凹陷，同时保留外缘平滑抗锯齿。"""
+    rgba = np.asarray(Image.open(MASTER).convert("RGBA")).astype(np.float32) / 255.0
+    rgb = rgba[..., :3]
+    alpha = np.clip((rgba[..., 3] - 0.02) / 0.90, 0.0, 1.0)
+    out = np.dstack([np.clip(rgb * 255.0, 0, 255), np.clip(alpha * 255.0, 0, 255)]).round().astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
 
 
 def extract(source):
@@ -98,9 +116,8 @@ def extract(source):
     premul = rgb.astype(np.float32) / 255.0
     premul[soft_alpha <= 0.0] = 0.0
 
-    # 用精确面积平均缩到母版尺寸，再反解直通 RGB，保证边缘抗锯齿丝滑且无黑边
     dst_size = (MASTER_LOGO_PX, round(height * MASTER_LOGO_PX / width))
-    color, coverage = place(premul, soft_alpha, dst_size, (0.0, 0.0, float(dst_size[0]), float(dst_size[1])))
+    color, coverage = place_area(premul, soft_alpha, dst_size, (0.0, 0.0, float(dst_size[0]), float(dst_size[1])))
     straight = unpremultiply(color, coverage)
     out = np.dstack([np.clip(straight, 0, 1) * 255, np.clip(coverage, 0, 1) * 255]).round().astype(np.uint8)
     MASTER.parent.mkdir(parents=True, exist_ok=True)
@@ -111,21 +128,19 @@ def extract(source):
     )
 
 
-def place(premul, alpha, size, rect):
-    """
-    把整张母版放进 size = (宽, 高) 的画布，母版的外框落在 rect = (x0, y0, x1, y1)（像素坐标，可以是小数）。
-    面积平均重采样，位置是精确的：字标不会被取整挤偏半个像素。
-    返回 (预乘颜色 高×宽×3, alpha 高×宽)，画布之外按透明处理。
-    """
+def place_area(premul, alpha, size, rect):
+    """精确面积平均重采样，用于从高分辨率原图生成母版。"""
     width, height = size
     src_height, src_width = alpha.shape
     scale_x = (rect[2] - rect[0]) / src_width
     scale_y = (rect[3] - rect[1]) / src_height
 
     def axis(values, length_src, length_dst, start, scale, axis):
-        """沿 axis 轴做面积平均。累积和 I 在整数处是前 k 个像素的和，中间线性插值。"""
         integral = np.concatenate(
-            [np.zeros(values.shape[:axis] + (1,) + values.shape[axis + 1 :], np.float64), np.cumsum(values, axis=axis, dtype=np.float64)],
+            [
+                np.zeros(values.shape[:axis] + (1,) + values.shape[axis + 1 :], np.float64),
+                np.cumsum(values, axis=axis, dtype=np.float64),
+            ],
             axis=axis,
         )
         edges = np.clip((np.arange(length_dst + 1) - start) / scale, 0, length_src)
@@ -133,8 +148,6 @@ def place(premul, alpha, size, rect):
         frac = (edges - low).reshape([length_dst + 1 if i == axis else 1 for i in range(values.ndim)])
         at_low = np.take(integral, low, axis=axis)
         sampled = at_low + frac * (np.take(integral, low + 1, axis=axis) - at_low)
-        # 落在画布外的部分被 clip 掉了，所以这里算出来的已经是「区间内的和」：出了母版范围自然就是 0。
-        # 一个目标像素盖住 1/scale 个源像素，和乘 scale 才是平均
         first = [slice(1, None) if i == axis else slice(None) for i in range(values.ndim)]
         last = [slice(0, -1) if i == axis else slice(None) for i in range(values.ndim)]
         return (sampled[tuple(first)] - sampled[tuple(last)]) * scale
@@ -143,6 +156,43 @@ def place(premul, alpha, size, rect):
     color = axis(mid, src_height, height, rect[1], scale_y, axis=0)
     mid = axis(alpha, src_width, width, rect[0], scale_x, axis=1)
     return color, axis(mid, src_height, height, rect[1], scale_y, axis=0)
+
+
+def render_centered_logo(master, size, logo_width_px, sharpen_percent=0, saturation=1.0, brightness=1.0):
+    """
+    2× 超采样 + Lanczos 重采样把母版居中放到 size = (宽, 高) 的纯黑画布上。
+    返回 (黑底上的预乘 RGB 浮点数组 高×宽×3, alpha 浮点数组 高×宽)。
+    """
+    width, height = size
+    aspect = master.width / master.height
+    ss_w, ss_h = width * 2, height * 2
+    lw = max(1, round(logo_width_px * 2))
+    lh = max(1, round(lw / aspect))
+    resized = master.resize((lw, lh), Image.Resampling.LANCZOS)
+
+    bg = Image.new("RGBA", (ss_w, ss_h), (*BACKGROUND_RGB, 255))
+    x0 = (ss_w - lw) // 2
+    y0 = (ss_h - lh) // 2
+    bg.alpha_composite(resized, (x0, y0))
+
+    rgb_img = bg.convert("RGB")
+    if saturation != 1.0:
+        rgb_img = ImageEnhance.Color(rgb_img).enhance(saturation)
+    if brightness != 1.0:
+        rgb_img = ImageEnhance.Brightness(rgb_img).enhance(brightness)
+    rgb_img = rgb_img.resize((width, height), Image.Resampling.LANCZOS)
+    if sharpen_percent > 0:
+        radius = 0.9 if min(width, height) <= 256 else 1.0
+        rgb_img = rgb_img.filter(ImageFilter.UnsharpMask(radius=radius, percent=sharpen_percent, threshold=2))
+
+    alpha_canvas = Image.new("L", (ss_w, ss_h), 0)
+    alpha_canvas.paste(resized.getchannel("A"), (x0, y0))
+    alpha_img = alpha_canvas.resize((width, height), Image.Resampling.LANCZOS)
+
+    return (
+        np.asarray(rgb_img).astype(np.float32) / 255.0,
+        np.asarray(alpha_img).astype(np.float32) / 255.0,
+    )
 
 
 def unpremultiply(color, alpha):
@@ -160,9 +210,7 @@ def res(folder, name):
 def save(path, rgb, alpha=None):
     """
     存 8 位位图，后缀是 .webp 还是 .png 就存哪种，返回 (路径, 字节数)。
-    颜色是 0..1 的浮点；alpha 为 None 存不透明的图。
-    res 下的位图默认是有损 WebP（质量 95）：alpha 一个字节不动，颜色放大八倍也看不出差别，
-    17 张加起来 33 KB，PNG 要 112 KB。
+    WebP 使用无损编码（lossless=True）：不做 4:2:0 色度抽样，细笔画和彩色边缘完全不发虚。
     """
     encoding = path.suffix.lstrip(".")
     data = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
@@ -171,11 +219,10 @@ def save(path, rgb, alpha=None):
     else:
         data = np.dstack([data, np.clip(np.round(alpha * 255), 0, 255).astype(np.uint8)])
         image = Image.fromarray(data, "RGBA")
-    # 换过格式的话，另一种格式的旧文件还留着：同名资源放两份，构建会报重复
     path.with_suffix(".png" if encoding == "webp" else ".webp").unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     if encoding == "webp":
-        image.save(path, "WEBP", quality=95, method=6, sharp_yuv=True)
+        image.save(path, "WEBP", lossless=True, quality=100, method=6)
     else:
         image.save(path, optimize=True)
     return path, path.stat().st_size
@@ -189,22 +236,16 @@ def squircle(size, extent_px, curve, samples=12):
     return 1 - outside.reshape(size, samples, size, samples).mean(axis=(1, 3))
 
 
-def centered_box(size, logo_width, aspect):
-    """字标宽 logo_width 像素、在 size = (宽, 高) 的画布里居中时，母版外框的位置。"""
-    logo_height = logo_width / aspect
-    width, height = size
-    return (
-        (width - logo_width) / 2,
-        (height - logo_height) / 2,
-        (width + logo_width) / 2,
-        (height + logo_height) / 2,
-    )
-
-
-def banner_canvas(premul, alpha, size):
+def banner_canvas(master, size):
     """电视横幅：ZenTV 字标居中，纯黑底板。返回不透明 RGB。"""
-    aspect = alpha.shape[1] / alpha.shape[0]
-    color, _ = place(premul, alpha, size, centered_box(size, LOGO_IN_BANNER * size[0], aspect))
+    color, _ = render_centered_logo(
+        master,
+        size,
+        LOGO_IN_BANNER * size[0],
+        sharpen_percent=BANNER_SHARPEN_PERCENT,
+        saturation=1.08,
+        brightness=1.02,
+    )
     return color
 
 
@@ -216,30 +257,56 @@ def check_safe_zone(aspect):
         raise SystemExit(f"字标的角离中心 {reach:.1f}dp，超出安全区的 {SAFE_DP / 2}dp：把 LOGO_IN_VIEWPORT 调小")
 
 
-def build(premul, alpha):
-    aspect = alpha.shape[1] / alpha.shape[0]
+def remove_legacy_density_duplicates():
+    """清理旧的多密度分桶图标文件，防止与 nodpi 同名重复。"""
+    for density, _ in DENSITIES:
+        for folder, name in (
+            (f"drawable-{density}", "ic_launcher_foreground"),
+            (f"drawable-{density}", "ic_launcher_monochrome"),
+            (f"mipmap-{density}", "ic_launcher"),
+        ):
+            for ext in ("webp", "png"):
+                p = RES / folder / f"{name}.{ext}"
+                p.unlink(missing_ok=True)
+            d = RES / folder
+            if d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
+
+
+def build(master):
+    remove_legacy_density_duplicates()
     files = []
 
-    for density, scale in DENSITIES:
-        # 自适应图标的前景层：108dp 见方的画布，中间只有字标，其余透明
-        side = round(ADAPTIVE_DP * scale)
-        color, a = place(
-            premul, alpha, (side, side), centered_box((side, side), LOGO_IN_VIEWPORT * VIEWPORT_DP * scale, aspect)
-        )
-        files.append(save(res(f"drawable-{density}", "ic_launcher_foreground"), unpremultiply(color, a), a))
-        # 单色层（Android 13 起的主题图标）：系统只取 alpha，颜色自己上，所以给纯白的形状
-        files.append(save(res(f"drawable-{density}", "ic_launcher_monochrome"), np.ones_like(color), a))
+    # 自适应图标前景层与单色层：单份 432px 无损 WebP 放 drawable-nodpi
+    viewport_px = ADAPTIVE_PX * VIEWPORT_DP / ADAPTIVE_DP
+    color, a = render_centered_logo(
+        master,
+        (ADAPTIVE_PX, ADAPTIVE_PX),
+        LOGO_IN_VIEWPORT * viewport_px,
+        sharpen_percent=ICON_SHARPEN_PERCENT,
+        saturation=ICON_SATURATION,
+        brightness=ICON_BRIGHTNESS,
+    )
+    files.append(save(res("drawable-nodpi", "ic_launcher_foreground"), unpremultiply(color, a), a))
+    files.append(save(res("drawable-nodpi", "ic_launcher_monochrome"), np.ones_like(color), a))
 
-        # 旧版图标：黑色方圆底板，字标宽度是底板的 60%
-        side = round(LEGACY_DP * scale)
-        color, _ = place(premul, alpha, (side, side), centered_box((side, side), LOGO_IN_VIEWPORT * TILE_DP * scale, aspect))
-        # 底板是纯黑，字标压上去之后，颜色就是字标的预乘色；不透明度是底板的覆盖率
-        files.append(save(res(f"mipmap-{density}", "ic_launcher"), color, squircle(side, TILE_DP * scale, TILE_CURVE)))
+    # 旧版图标：单份 256px 无损 WebP 放 mipmap-nodpi，避免老电视桌面把低密度小图拉糊
+    tile_px = LEGACY_PX * TILE_DP / LEGACY_DP
+    color, _ = render_centered_logo(
+        master,
+        (LEGACY_PX, LEGACY_PX),
+        LOGO_IN_VIEWPORT * tile_px,
+        sharpen_percent=ICON_SHARPEN_PERCENT,
+        saturation=ICON_SATURATION,
+        brightness=ICON_BRIGHTNESS,
+    )
+    files.append(save(res("mipmap-nodpi", "ic_launcher"), color, squircle(LEGACY_PX, tile_px, TILE_CURVE)))
 
+    # 电视横幅：保留 xhdpi（官方要求）与 xxxhdpi
     for density in BANNER_DENSITIES:
         scale = SCALE[density]
         size = tuple(round(dp * scale) for dp in BANNER_DP)
-        color = banner_canvas(premul, alpha, size)
+        color = banner_canvas(master, size)
         files.append(save(res(f"mipmap-{density}", "tv_banner"), color))
 
     for path, size in files:
@@ -247,9 +314,8 @@ def build(premul, alpha):
     print(f"共 {len(files)} 张，{sum(size for _, size in files) / 1024:.1f} KB")
 
 
-def preview(premul, alpha):
-    """build/icons-preview.png：上排旧版图标（各密度原大），中排几种蒙版下的自适应图标和主题图标，下排横幅。"""
-    aspect = alpha.shape[1] / alpha.shape[0]
+def preview(master):
+    """build/icons-preview.png：上排旧版图标，中排几种蒙版下的自适应图标和主题图标，下排横幅。"""
     gap = 16
 
     def row(items):
@@ -267,7 +333,14 @@ def preview(premul, alpha):
 
     side = 216
     viewport = side * VIEWPORT_DP / ADAPTIVE_DP
-    color, a = place(premul, alpha, (side, side), centered_box((side, side), LOGO_IN_VIEWPORT * viewport, aspect))
+    color, a = render_centered_logo(
+        master,
+        (side, side),
+        LOGO_IN_VIEWPORT * viewport,
+        sharpen_percent=ICON_SHARPEN_PERCENT,
+        saturation=ICON_SATURATION,
+        brightness=ICON_BRIGHTNESS,
+    )
     color = unpremultiply(color, a)
 
     def over(background, mask):
@@ -279,7 +352,6 @@ def preview(premul, alpha):
         over(BACKGROUND_RGB, squircle(side, viewport, 5)),
         over(BACKGROUND_RGB, squircle(side, viewport, 12)),
     ]
-    # 主题图标：单色层染上壁纸取出的颜色，压在浅色、深色两种底上
     circle = squircle(side, viewport, 2)
     themed = []
     for ink, paper in (((60, 70, 90), (222, 229, 245)), ((220, 228, 245), (45, 50, 65))):
@@ -288,7 +360,7 @@ def preview(premul, alpha):
         themed.append(np.dstack([paper * (1 - a[..., None]) + ink * a[..., None], circle]))
 
     rows = [
-        row([load(res(f"mipmap-{density}", "ic_launcher")) for density, _ in DENSITIES]),
+        row([load(res("mipmap-nodpi", "ic_launcher"))]),
         row(shaped + themed),
         row([load(res(f"mipmap-{density}", "tv_banner")) for density in BANNER_DENSITIES]),
     ]
@@ -304,17 +376,22 @@ def preview(premul, alpha):
     print(out)
 
 
-def store(premul, alpha):
+def store(master):
     """design/store/：Play 商店的图标（512×512，铺满，圆角由商店自己加）和电视横幅（1280×720）。商店只收 PNG。"""
-    aspect = alpha.shape[1] / alpha.shape[0]
     out = ROOT / "design" / "store"
-    # 商店把整个方块圆角之后显示，不像桌面只露出中间 72dp，所以字标的比例按整个方块算
     side = STORE_ICON_PX
-    color, a = place(premul, alpha, (side, side), centered_box((side, side), LOGO_IN_VIEWPORT * side, aspect))
-    save(out / "icon-512.png", unpremultiply(color, a) * a[..., None], np.ones((side, side), np.float32))
+    color, _ = render_centered_logo(
+        master,
+        (side, side),
+        LOGO_IN_VIEWPORT * side,
+        sharpen_percent=BANNER_SHARPEN_PERCENT,
+        saturation=1.08,
+        brightness=1.02,
+    )
+    save(out / "icon-512.png", color, np.ones((side, side), np.float32))
 
     width, height = STORE_BANNER_PX
-    color = banner_canvas(premul, alpha, (width, height))
+    color = banner_canvas(master, (width, height))
     save(out / "tv-banner-1280x720.png", color)
     print(out)
 
@@ -324,20 +401,20 @@ def main():
     parser.add_argument("--extract", metavar="JPG", help="从黑底原图重新抠出 design/zentv-logo.png")
     parser.add_argument("--preview", action="store_true", help="另出一张预览图")
     parser.add_argument("--store", action="store_true", help="另出应用商店要的两张图")
-    parser.add_argument("--png", action="store_true", help="位图存成 PNG 而不是 WebP")
+    parser.add_argument("--png", action="store_true", help="位图存成 PNG 而不是无损 WebP")
     args = parser.parse_args()
     global FORMAT
     FORMAT = "png" if args.png else "webp"
     if args.extract:
         extract(args.extract)
-    premul, alpha = load_master()
-    aspect = alpha.shape[1] / alpha.shape[0]
+    master = load_master_image()
+    aspect = master.width / master.height
     check_safe_zone(aspect)
-    build(premul, alpha)
+    build(master)
     if args.preview:
-        preview(premul, alpha)
+        preview(master)
     if args.store:
-        store(premul, alpha)
+        store(master)
 
 
 if __name__ == "__main__":
