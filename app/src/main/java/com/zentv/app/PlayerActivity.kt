@@ -761,7 +761,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setVideoScalingMode(mode.scalingMode())
         channelDrawer?.setAspectMode(mode)
         Log.d(TAG, "aspect mode -> $mode")
-        updatePreviewBounds(shrunk = drawerOpen)
+        // 画面容器按新的比例重排，和侧边栏开合同一条 200 ms，别一帧跳过去
+        updatePreviewBounds(shrunk = drawerOpen, animate = true)
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -979,7 +980,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun updatePreviewBounds(shrunk: Boolean, animate: Boolean = false) {
         val rect = computePreviewRect(shrunk) ?: return
         val inFlight = previewAnimator?.isRunning == true
-        // 过渡途中同一目标又被要求一次（首帧回调常落在这 100 ms 里）：不打断，免得画面一顿
+        // 过渡途中同一目标又被要求一次（首帧回调常落在这 200 ms 里）：不打断，免得画面一顿
         if (inFlight && previewTargetShrunk == shrunk && previewTargetRect == rect) return
         cancelPreviewAnimation()
         val from = lastVideoRect
@@ -1527,8 +1528,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val COVER_FADE_MS = 150L
         private const val CARD_FADE_MS = 120L
         private const val CARD_FADE_RISE_DP = 6
-        /** 画面在预览位和全屏之间过渡：和侧边栏滑入滑出、浮层停靠归位同一条 100 ms，改要一起改 */
-        private const val PREVIEW_MORPH_MS = 100L
+        /** 画面在预览位和全屏之间过渡：和侧边栏滑入滑出、浮层停靠归位同一条 200 ms，改要一起改 */
+        private const val PREVIEW_MORPH_MS = 200L
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
         /** 主方向判定：纵向位移要是横向的 1.5 倍以上才算调亮度/音量 */
         private const val VERTICAL_DOMINANCE = 1.5f

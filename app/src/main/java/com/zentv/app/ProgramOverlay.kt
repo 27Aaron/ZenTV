@@ -114,7 +114,7 @@ class ProgramOverlay(private val context: Context) {
     private var dockedLeftInset: Int = 0
     private var docked: Boolean = false
 
-    /** 侧边栏展开时浮层滑向停靠位；和画面过渡用同一条 100 ms 曲线 */
+    /** 侧边栏展开时浮层滑向停靠位；和画面过渡用同一条 200 ms 曲线 */
     private var dockAnimator: ValueAnimator? = null
 
     /** 停靠程度：0 = 完全停靠（紧凑字号、没有遮罩），1 = 全屏铺满。停靠和归位时逐帧插值 */
@@ -353,7 +353,7 @@ class ProgramOverlay(private val context: Context) {
      */
     fun setDocked(isDocked: Boolean, leftInsetPx: Int, channel: Channel?) {
         if (!isDocked) {
-            // 收起侧边栏：浮层跟着画面一起从停靠位滑回全屏位，字号、内边距和遮罩一并在 100 ms 里长回来。
+            // 收起侧边栏：浮层跟着画面一起从停靠位滑回全屏位，字号、内边距和遮罩一并在 200 ms 里长回来。
             // 停靠时本来就是隐藏的（没有频道、或没地方停），直接恢复布局收掉，不用白滑一趟。
             val wasDocked = docked
             val morphHome = isShown && wasDocked
@@ -362,7 +362,8 @@ class ProgramOverlay(private val context: Context) {
             loadingHint = null
             if (morphHome) {
                 animateDockingLayout(targetInset = 0, targetFraction = 1f)
-                scheduleAutoHide(DEFAULT_DURATION_MS)
+                // 归位落位后再停 1 秒就淡出：侧边栏里已经看过这些信息，不用再占着画面
+                scheduleAutoHide(DOCK_MORPH_MS + HOME_LINGER_MS)
             } else {
                 cancelDockAnimation()
                 applyDockingLayout()
@@ -374,7 +375,7 @@ class ProgramOverlay(private val context: Context) {
         docked = true
         dockedLeftInset = leftInsetPx
         if (wasDocked) {
-            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这 100 ms 里）就不打断
+            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这 200 ms 里）就不打断
             if (dockAnimator?.isRunning != true) applyDockingLayout()
         } else {
             // 从全宽切到停靠：和画面收缩一起滑过去，别让浮层在滑动中跳一下
@@ -472,7 +473,7 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 停靠和归位共用：左边距和停靠程度（字号、内边距、遮罩）一起按同一条 100 ms 曲线走，
+     * 停靠和归位共用：左边距和停靠程度（字号、内边距、遮罩）一起按同一条 200 ms 曲线走，
      * 和右侧画面在预览位和全屏之间的过渡同步，看起来就是浮层「归位」。
      */
     private fun animateDockingLayout(targetInset: Int, targetFraction: Float) {
@@ -784,8 +785,10 @@ class ProgramOverlay(private val context: Context) {
         const val MANUAL_DURATION_MS = 5000L
 
         private const val TICK_INTERVAL_MS = 15_000L
-        /** 停靠/归位：和侧边栏滑入滑出、画面放大缩回同一条 100 ms，改要一起改 */
-        private const val DOCK_MORPH_MS = 100L
+        /** 停靠/归位：和侧边栏滑入滑出、画面放大缩回同一条 200 ms，改要一起改 */
+        private const val DOCK_MORPH_MS = 200L
+        /** 侧边栏收起、浮层归位落位后还显示多久再淡出 */
+        private const val HOME_LINGER_MS = 1000L
         private const val FADE_IN_MS = 160L
         private const val FADE_OUT_MS = 220L
 

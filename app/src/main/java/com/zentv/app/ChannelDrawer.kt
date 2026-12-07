@@ -1232,8 +1232,8 @@ class ChannelDrawer(
     }
 
     companion object {
-        /** 面板滑入滑出，和右侧画面（PREVIEW_MORPH_MS）、停靠浮层（DOCK_MORPH_MS）同一条 100 ms，改要一起改 */
-        private const val OPEN_CLOSE_MS = 100L
+        /** 面板滑入滑出，和右侧画面（PREVIEW_MORPH_MS）、停靠浮层（DOCK_MORPH_MS）同一条 200 ms，改要一起改 */
+        private const val OPEN_CLOSE_MS = 200L
         /** 滚轮松手对格位（纵向），跟上面那套开合编排无关，要更跟手 */
         private const val SLIDE_MS = 150L
         /** 面板左滑收起：纵向位移是横向的 1.5 倍以上就归滚轮，不拦 */
@@ -1241,8 +1241,8 @@ class ChannelDrawer(
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */
         private const val CLOSE_DRAG_FRACTION = 0.25f
         private const val CLOSE_FLING_VELOCITY = 700f
-        /** 没到收起线松手退回：和画面、浮层退回预览位一样走 100 ms，三样一起回位 */
-        private const val SNAP_BACK_MS = 100L
+        /** 没到收起线松手退回：面板比画面/浮层（200 ms）稍快一点回位，手感更利落 */
+        private const val SNAP_BACK_MS = 150L
         private const val PROGRESS_TICK_MS = 15_000L
         private const val MINUTES_PER_DAY = 24 * 60L
 
