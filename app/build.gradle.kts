@@ -34,8 +34,8 @@ android {
         applicationId = "com.zentv.app"
         minSdk = 21
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.3.0"
 
         // 只打包这两个 ABI：cKey 相关的 .so 只有 arm64-v8a 和 armeabi-v7a 两份。
         // 这两个名字是 AOSP 里的平台 ABI 名（arm64-v8a 是 64 位 ARM，armeabi-v7a 是 32 位 ARM），

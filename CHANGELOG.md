@@ -2,6 +2,18 @@
 
 ## [未发布]
 
+## [0.3.0] - 2026-12-07
+
+### 新增
+- 手机横屏时左半屏上下滑调亮度、右半屏上下滑调音量，居中显示名字、数值和红色进度，停手约 0.9 秒淡出。亮度只改本应用窗口（退出应用恢复系统亮度，最低留 5%），音量直接调系统媒体流。
+- 手机第一次出画时在画面正中显示 5 秒操作提示，只显示一次，碰一下屏幕提前收起；电视不显示。
+- 侧边栏可以横向左滑收起：跟着手指拖动，拖过面板宽度四分之一或甩得够快就收起，拖得不够就弹回；纵向拖动仍然交给滚轮。
+- 横屏时避开屏幕挖孔/刘海：安全区加进侧边栏内边距，标签、缩略图、节目名和设置页底部都不会被挖孔挡住；画面本身仍然铺满整屏。
+
+### 变更
+- 手机全屏下的上下滑不再换台，换台从侧边栏里选；左右半屏的上下滑改调亮度和音量。手势第一步先判主方向，横着划不会顺手改数值，多指按下整次忽略。
+- 手机上的分组标签上下内边距从 4dp 加到 12dp（连同文字约 48dp），更好点；电视保持原来的紧凑高度。
+
 ## [0.2.2] - 2026-12-07
 
 ### 变更
@@ -50,7 +62,9 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.2.1...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.3.0
+[0.2.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.2.2
 [0.2.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.2.1
 [0.2.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.2.0
 [0.1.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.1.0
