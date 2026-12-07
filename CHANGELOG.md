@@ -15,5 +15,5 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/zentv/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/27Aaron/zentv/releases/tag/v0.1.0
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.1.0

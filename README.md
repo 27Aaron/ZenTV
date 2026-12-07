@@ -22,7 +22,7 @@
 ## 安装与要求
 
 - 支持 Android 5.0 及以上的电视盒子与安卓手机，打开默认横屏。
-- 前往 [Releases](https://github.com/27Aaron/zentv/releases) 下载最新 APK 安装即可。
+- 前往 [Releases](https://github.com/27Aaron/ZenTV/releases) 下载最新 APK 安装即可。
 
 ## 更多
 
