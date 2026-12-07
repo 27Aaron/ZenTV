@@ -54,6 +54,36 @@ class SnapshotAndLayoutTest {
     }
 
     @Test
+    fun inFlightTrackerPreventsStaleGenerationFromClearingNewRequest() {
+        val tracker = SnapshotLoader.InFlightTracker<String>()
+        val url = "http://livescreecshot.ysp.cctv.cn/ving/1_p300_170"
+
+        // 第一代发起下载并在途
+        val gen1 = tracker.enqueue(url, "view-1")
+        assertNotNull(gen1)
+        assertNull(tracker.enqueue(url, "view-1b")) // 同代并发去重
+        assertTrue(tracker.claim(url, gen1!!) { true })
+
+        // trim() 发生后同一 URL 再次绑定（第二代）
+        val genAfterReset = tracker.reset()
+        assertEquals(gen1 + 1, genAfterReset)
+        val gen2 = tracker.enqueue(url, "view-2")
+        assertEquals(genAfterReset, gen2)
+
+        // 第一代的旧下载晚点完成：不能删掉第二代的在途记录
+        assertTrue(tracker.complete(url, gen1).isEmpty())
+
+        // 第二代仍然能正常认领并收到等待者列表
+        assertTrue(tracker.claim(url, gen2!!) { it == "view-2" })
+        assertEquals(listOf("view-2"), tracker.complete(url, gen2))
+
+        // 无存活等待者时 claim 应放弃并清理记录
+        val gen3 = tracker.enqueue(url, "stale-view")!!
+        assertFalse(tracker.claim(url, gen3) { false })
+        assertNotNull(tracker.enqueue(url, "fresh-view"))
+    }
+
+    @Test
     fun shrunkVideoRectFitsWithinRightPaneAndPreservesAspectRatio() {
         // 1920x1080 电视：左侧 800px 侧边栏，右侧 1120px
         val rect = PlayerActivity.computeShrunkVideoRect(

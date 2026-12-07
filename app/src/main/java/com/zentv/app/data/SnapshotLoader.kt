@@ -37,12 +37,8 @@ object SnapshotLoader {
             (value.bitmap.allocationByteCount / 1024).coerceAtLeast(1)
     }
 
-    /** 正在拉取中的 URL → 等待这张图的 ImageView（弱引用，避免持有已销毁页面） */
-    private val inFlight = HashMap<String, MutableList<WeakReference<ImageView>>>()
-
-    /** 每次释放缓存都加一，用来让已经在跑的下载任务完成后不再往缓存里塞图 */
-    @Volatile
-    private var generation = 0
+    /** 正在拉取中的 URL 与代次（弱引用等待者，避免持有已销毁页面，也防止旧代次完成时误删新代次） */
+    private val inFlight = InFlightTracker<WeakReference<ImageView>>()
 
     private val executor = ThreadPoolExecutor(
         2,
@@ -56,17 +52,14 @@ object SnapshotLoader {
 
     /**
      * 退到后台或者系统内存吃紧时把缓存和排队任务一起放掉。
-     * 正在跑的最多两个任务会在完成时发现 [generation] 变了，不再回填缓存。
+     * 正在跑的最多两个任务会在完成时发现代次变了，不再误删新一代在途记录，也不再回填缓存。
      * 只能在主线程调用（会清 ImageView 之外的状态，本身线程安全）。
      */
     fun trim() {
-        synchronized(cache) {
-            generation++
-            cache.evictAll()
-        }
+        inFlight.reset()
         executor.queue.clear()
-        synchronized(inFlight) {
-            inFlight.clear()
+        synchronized(cache) {
+            cache.evictAll()
         }
     }
 
@@ -106,35 +99,23 @@ object SnapshotLoader {
     }
 
     private fun enqueue(url: String, target: ImageView) {
-        val shouldStart: Boolean
-        synchronized(inFlight) {
-            val waiters = inFlight[url]
-            if (waiters != null) {
-                waiters.add(WeakReference(target))
-                shouldStart = false
-            } else {
-                inFlight[url] = mutableListOf(WeakReference(target))
-                shouldStart = true
-            }
-        }
-        if (!shouldStart) return
+        val gen = inFlight.enqueue(url, WeakReference(target)) ?: return
 
-        val gen = generation
         executor.execute {
-            if (gen != generation) return@execute
+            if (gen != inFlight.generation) return@execute
             // 排队期间用户可能已经划走：真正发请求前再确认一次，没有活着的等待者就直接放弃，
             // 免得快速连划几十个台时把早已离屏的缩略图全部下载、解码一遍再丢掉。
-            if (!claimFetch(url)) return@execute
+            if (!inFlight.claim(url, gen) { it.get()?.tag == url }) return@execute
             val bitmap = fetchAndDecode(url)
-            val waiters = synchronized(inFlight) { inFlight.remove(url) }.orEmpty()
-            if (bitmap == null || gen != generation) return@execute
+            val waiters = inFlight.complete(url, gen)
+            if (bitmap == null || gen != inFlight.generation || waiters.isEmpty()) return@execute
             synchronized(cache) {
-                if (gen == generation) {
+                if (gen == inFlight.generation) {
                     cache.put(url, CachedBitmap(bitmap, SystemClock.elapsedRealtime()))
                 }
             }
             mainHandler.post {
-                if (gen != generation) return@post
+                if (gen != inFlight.generation) return@post
                 for (ref in waiters) {
                     val view = ref.get() ?: continue
                     if (view.tag == url) {
@@ -146,19 +127,54 @@ object SnapshotLoader {
     }
 
     /**
-     * 检查队列里还有没有仍挂着 [url] 的 ImageView。
-     * 有就继续下载；没有就连同 inFlight 记录一起清掉——检查和移除必须在同一把锁里，
-     * 否则刚清掉又来了新的 bind，新的等待者会永远等不到图。
+     * 跟踪正在拉取的 URL 及其代次：
+     * [reset] 抬高代次并清空在途表后，旧代次的下载完成时只能移除自己这一代的记录，
+     * 不会把新代次刚刚入队的同 URL 请求误删导致永久丢失缩略图。
      */
-    private fun claimFetch(url: String): Boolean = synchronized(inFlight) {
-        val waiters = inFlight[url]
-        if (waiters == null) {
-            false
-        } else if (waiters.any { it.get()?.tag == url }) {
-            true
-        } else {
-            inFlight.remove(url)
-            false
+    internal class InFlightTracker<T> {
+        private class Entry<T>(val gen: Int, val waiters: MutableList<T>)
+
+        private val entries = HashMap<String, Entry<T>>()
+
+        @Volatile
+        var generation: Int = 0
+            private set
+
+        @Synchronized
+        fun enqueue(url: String, waiter: T): Int? {
+            val gen = generation
+            val existing = entries[url]
+            if (existing != null && existing.gen == gen) {
+                existing.waiters.add(waiter)
+                return null
+            }
+            entries[url] = Entry(gen, mutableListOf(waiter))
+            return gen
+        }
+
+        @Synchronized
+        fun claim(url: String, gen: Int, isAlive: (T) -> Boolean): Boolean {
+            if (gen != generation) return false
+            val entry = entries[url] ?: return false
+            if (entry.gen != gen) return false
+            if (entry.waiters.any(isAlive)) return true
+            entries.remove(url)
+            return false
+        }
+
+        @Synchronized
+        fun complete(url: String, gen: Int): List<T> {
+            val entry = entries[url] ?: return emptyList()
+            if (entry.gen != gen) return emptyList()
+            entries.remove(url)
+            return entry.waiters
+        }
+
+        @Synchronized
+        fun reset(): Int {
+            generation++
+            entries.clear()
+            return generation
         }
     }
 
