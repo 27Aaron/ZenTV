@@ -70,6 +70,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var channelDrawer: ChannelDrawer? = null
     private var drawerPrewarmScheduled = false
     private lateinit var drawerHost: FrameLayout
+    /** 屏幕边缘挖孔的安全区（px）；横屏时由窗口的 displayCutout 报上来，交给侧边栏避让 */
+    private var cutoutLeft = 0
+    private var cutoutTop = 0
+    private var cutoutBottom = 0
     private val drawerOpen: Boolean get() = channelDrawer?.isOpen == true
     private lateinit var programOverlay: ProgramOverlay
     private lateinit var rootView: FrameLayout
@@ -216,6 +220,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
+    /** 记下窗口报上来的挖孔安全区；侧边栏可能还没建（首帧后 1.5 秒才预建），建好时补一次 */
+    private fun updateCutoutInsets(left: Int, top: Int, bottom: Int) {
+        if (left == cutoutLeft && top == cutoutTop && bottom == cutoutBottom) return
+        cutoutLeft = left
+        cutoutTop = top
+        cutoutBottom = bottom
+        channelDrawer?.setCutoutInsets(left, top, bottom)
+    }
+
     /** 侧边栏需要时才创建；缩略图绑定推迟到用户按确定键 */
     private fun ensureChannelDrawer(): ChannelDrawer {
         channelDrawer?.let { return it }
@@ -233,6 +246,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         created.setDefinitions(lastDefinitions, lastActualFn)
         created.setDecoderMode(decoderMode)
         created.setAspectMode(aspectMode)
+        created.setCutoutInsets(cutoutLeft, cutoutTop, cutoutBottom)
         drawerHost.addView(created.view, fullScreenParams())
         created.updateLayoutForScreenWidth(rootView.width)
         channelDrawer = created
@@ -389,7 +403,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 Gravity.CENTER,
             ),
         )
-        drawerHost = FrameLayout(this)
+        drawerHost = FrameLayout(this).apply {
+            // 横屏时屏幕边缘的挖孔（刘海、前摄开孔）可能正压在侧边栏上，把安全区交给侧边栏避让。
+            // 画面本身仍然铺满整屏，不避让。
+            setOnApplyWindowInsetsListener { _, insets ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    insets.displayCutout?.let {
+                        updateCutoutInsets(it.safeInsetLeft, it.safeInsetTop, it.safeInsetBottom)
+                    }
+                }
+                insets
+            }
+        }
         root.addView(drawerHost, fullScreenParams())
         root.addView(programOverlay.view, fullScreenParams())
         root.addView(

@@ -118,6 +118,11 @@ class ChannelDrawer(
 
     private var containerWidthPx = context.resources.displayMetrics.widthPixels
     private var lastScreenWidth = -1
+
+    /** 挖孔安全区（px），由播放页按窗口的 displayCutout 传进来，见 [setCutoutInsets] */
+    private var cutoutLeft = 0
+    private var cutoutTop = 0
+    private var cutoutBottom = 0
     private var lastViewportHeight = -1
 
     /** 频道名这一列的可用宽度，长名字在这之前省略，别把右边的音浪挤出去 */
@@ -250,7 +255,12 @@ class ChannelDrawer(
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
             isClickable = true
-            setPadding(context.dp(PANEL_LEFT_PADDING_DP), context.dp(18), context.dp(PANEL_RIGHT_PADDING_DP), context.dp(10))
+            setPadding(
+                context.dp(PANEL_LEFT_PADDING_DP),
+                context.dp(PANEL_TOP_PADDING_DP),
+                context.dp(PANEL_RIGHT_PADDING_DP),
+                context.dp(PANEL_BOTTOM_PADDING_DP),
+            )
         }
 
         groupTabs += groups.mapIndexed { index, group -> createGroupTab(group, index) }
@@ -666,6 +676,31 @@ class ChannelDrawer(
         titleTextWidth
     }
 
+    /**
+     * 屏幕边缘的挖孔/刘海安全区。
+     *
+     * 面板贴着屏幕左边缘，横屏时挖孔正好可能压在上面；面板宽度不变，只把内边距往里让，
+     * 右侧缩小预览和节目浮层都是按 [panelWidth] 从屏幕边缘算的，面板本身不能挪。
+     * 面板只碰到左、上、下三个边，右侧安全区用不上。
+     */
+    fun setCutoutInsets(left: Int, top: Int, bottom: Int) {
+        if (left == cutoutLeft && top == cutoutTop && bottom == cutoutBottom) return
+        cutoutLeft = left
+        cutoutTop = top
+        cutoutBottom = bottom
+        applyPanelPadding()
+        applyWheelDensity()
+    }
+
+    private fun applyPanelPadding() {
+        panel.setPadding(
+            context.dp(PANEL_LEFT_PADDING_DP) + cutoutLeft,
+            context.dp(PANEL_TOP_PADDING_DP) + cutoutTop,
+            context.dp(PANEL_RIGHT_PADDING_DP),
+            context.dp(PANEL_BOTTOM_PADDING_DP) + cutoutBottom,
+        )
+    }
+
     /** 窗口尺寸变化（分屏、折叠屏展开、投屏分辨率切换）时按实际容器宽度重算面板和滚轮尺寸 */
     fun updateLayoutForScreenWidth(availableWidthPx: Int = 0) {
         val screenWidth = resolveContainerWidth(availableWidthPx)
@@ -691,6 +726,7 @@ class ChannelDrawer(
         titleTextWidth = (
             computePanelWidth() -
                 context.dp(PANEL_LEFT_PADDING_DP + PANEL_RIGHT_PADDING_DP) -
+                cutoutLeft -
                 context.dp(ROW_H_PADDING_DP * 2) -
                 thumbW -
                 context.dp(NAME_MARGIN_START_DP)
@@ -1161,6 +1197,8 @@ class ChannelDrawer(
         private const val PANEL_WIDTH_RATIO = 0.355f
         private const val PANEL_LEFT_PADDING_DP = 18
         private const val PANEL_RIGHT_PADDING_DP = 6
+        private const val PANEL_TOP_PADDING_DP = 18
+        private const val PANEL_BOTTOM_PADDING_DP = 10
         private const val EDGE_FADE_DP = 28
 
         // 严格四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰
