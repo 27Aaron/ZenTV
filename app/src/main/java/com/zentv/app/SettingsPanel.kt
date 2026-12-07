@@ -67,6 +67,8 @@ internal class SettingsPanel(
     private val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
+        // 底部留出滚轮那层黑色羽化的高度，版本号别被渐变吃掉
+        setPadding(0, 0, 0, context.dp(ROOT_BOTTOM_PADDING_DP))
         addView(
             scrollView,
             LinearLayout.LayoutParams(
@@ -94,6 +96,15 @@ internal class SettingsPanel(
     val view: View get() = root
 
     init {
+        createVersionFooter()?.let { footer ->
+            root.addView(
+                footer,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
         scrollView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (isVisible) scrollToFocused()
         }
@@ -325,6 +336,31 @@ internal class SettingsPanel(
             setPadding(context.dp(12), context.dp(24), context.dp(12), context.dp(24))
         }
 
+    /**
+     * 设置页最底部的版本号。老人报问题时第一句就得问版本，电视上又不好查，
+     * 所以固定放在这里，不跟着列表滚动。
+     *
+     * 必须用页面自己的 Context 读：cKey 那边有个 IdentityContext 会把包名报成服务方的，
+     * 拿它查会读到别人的版本。
+     */
+    private fun createVersionFooter(): TextView? {
+        val version = appVersionName() ?: return null
+        return TextView(context).apply {
+            text = "${context.getString(R.string.app_name)} $version"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, VERSION_TEXT_SP)
+            setTextColor(GRAY_MUTED)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun appVersionName(): String? =
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+
     private fun postScrollToFocused() {
         scrollView.post { scrollToFocused() }
     }
@@ -355,6 +391,8 @@ internal class SettingsPanel(
         private const val SECTION_BOTTOM_PADDING_DP = 4
         private const val CONTENT_TOP_PADDING_DP = 6
         private const val CONTENT_BOTTOM_PADDING_DP = 18
+        private const val ROOT_BOTTOM_PADDING_DP = 24
+        private const val VERSION_TEXT_SP = 12f
 
         // 严格四色体系：纯黑 (#000000)、品牌红 (#FF4D4F)、纯白 (#FFFFFF)、中性灰
         private const val BRAND_RED = 0xFFFF4D4F.toInt()
