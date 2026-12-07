@@ -74,13 +74,13 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         val barW = w / 5f
-        val gap = barW
         val radius = barW / 2f
         for (i in 0 until 3) {
             val angle = 2.0 * PI * phase + BAR_PHASE_OFFSETS[i]
             val fraction = 0.25f + 0.75f * (0.5f + 0.5f * sin(angle).toFloat())
             val barH = (h * fraction).coerceAtLeast(barW)
-            val left = i * (barW + gap)
+            // 三根柱子和它们之间的两个间隙一样宽
+            val left = i * (barW + barW)
             barRect.set(left, h - barH, left + barW, h)
             canvas.drawRoundRect(barRect, radius, radius, paint)
         }

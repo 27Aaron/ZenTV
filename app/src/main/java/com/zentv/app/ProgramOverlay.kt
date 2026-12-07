@@ -56,14 +56,45 @@ class ProgramOverlay(private val context: Context) {
         setColor(QUALITY_BADGE_FILL)
         cornerRadius = context.dp(5).toFloat()
     }
-    private val root: FrameLayout
+    private val root: FrameLayout = FrameLayout(context).apply {
+        isClickable = false
+        isFocusable = false
+        visibility = View.GONE
+        alpha = 0f
+    }
     private val topBar: LinearLayout
     private val bottomBar: LinearLayout
     private val topScrim = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
     private val bottomScrim = FeatheredScrimDrawable(BOTTOM_SCRIM_COLORS, SCRIM_STOPS, topToBottom = false)
-    private val channelNameView: TextView
-    private val qualityBadgeView: TextView
-    private val statusBadgeView: TextView
+    private val channelNameView: TextView = TextView(context).apply {
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, CHANNEL_TEXT_SP)
+        setTypeface(typeface, Typeface.BOLD)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+    }
+    private val qualityBadgeView: TextView = TextView(context).apply {
+        setTextColor(BADGE_TEXT_COLOR)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
+        maxLines = 1
+        gravity = Gravity.CENTER
+        setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
+        background = qualityBadgeBackground
+        visibility = View.GONE
+    }
+    private val statusBadgeView: TextView = TextView(context).apply {
+        setTextColor(STATUS_BADGE_TEXT)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
+        maxLines = 1
+        gravity = Gravity.CENTER
+        setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
+        background = GradientDrawable().apply {
+            setColor(STATUS_BADGE_FILL)
+            cornerRadius = context.dp(5).toFloat()
+        }
+        visibility = View.GONE
+    }
     private val clockView: TextView
     private val programRow: LinearLayout
     private val programTitleView: TextView
@@ -84,46 +115,7 @@ class ProgramOverlay(private val context: Context) {
         get() = root
 
     init {
-        root = FrameLayout(context).apply {
-            isClickable = false
-            isFocusable = false
-            visibility = View.GONE
-            alpha = 0f
-        }
-
         // ---- 顶部柔和羽化遮罩：左上「频道名 + 画质标签」，右上「时钟」 ----
-        channelNameView = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, CHANNEL_TEXT_SP)
-            setTypeface(typeface, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
-        }
-
-        qualityBadgeView = TextView(context).apply {
-            setTextColor(BADGE_TEXT_COLOR)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
-            maxLines = 1
-            gravity = Gravity.CENTER
-            setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
-            background = qualityBadgeBackground
-            visibility = View.GONE
-        }
-
-        statusBadgeView = TextView(context).apply {
-            setTextColor(STATUS_BADGE_TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
-            maxLines = 1
-            gravity = Gravity.CENTER
-            setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
-            background = GradientDrawable().apply {
-                setColor(STATUS_BADGE_FILL)
-                cornerRadius = context.dp(5).toFloat()
-            }
-            visibility = View.GONE
-        }
-
         val leftHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -542,11 +534,12 @@ class ProgramOverlay(private val context: Context) {
                 }
             }
         } else {
-            // 没有下一档时占位留白而不 GONE，避免切台时节目名与进度条上下跳动
-            nextProgramView.visibility = if (current != null) View.INVISIBLE else View.GONE
+            // 没有下一档时占位留白而不 GONE，避免切台时节目名与进度条上下跳动。
+            // 走到这里 current 一定有值：它和 next 都为空的情况在方法开头就返回了
+            nextProgramView.visibility = View.INVISIBLE
             (nextProgramView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
                 val expectedTop = context.dp(9)
-                if (current != null && lp.topMargin != expectedTop) {
+                if (lp.topMargin != expectedTop) {
                     lp.topMargin = expectedTop
                     nextProgramView.layoutParams = lp
                 }
@@ -596,7 +589,8 @@ class ProgramOverlay(private val context: Context) {
             paint.colorFilter = colorFilter
         }
 
-        @Deprecated("Deprecated in Java")
+        // 基类的 getOpacity 从 API 29 起废弃，但仍然是抽象方法，不实现编不过；它没有可替代的写法，所以 replaceWith 留空
+        @Deprecated("Deprecated in Java", replaceWith = ReplaceWith(""))
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
@@ -739,7 +733,7 @@ class ProgramOverlay(private val context: Context) {
             if (durationSec <= 0L) return 0f
             if (nowSec <= startAt) return 0f
             val elapsed = nowSec - startAt
-            if (elapsed < 0L || elapsed >= durationSec) return 1f
+            if (elapsed !in 0L..<durationSec) return 1f
             return (elapsed.toDouble() / durationSec.toDouble()).toFloat().coerceIn(0f, 1f)
         }
 

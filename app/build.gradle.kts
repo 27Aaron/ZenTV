@@ -1,10 +1,11 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
     id("com.android.application")
 }
 
-val keystoreProps = Properties().apply {
+val keystoreProps: Properties = Properties().apply {
     val file = rootProject.file("keystore.properties")
     if (file.isFile) {
         file.inputStream().use(::load)
@@ -15,7 +16,7 @@ fun signingValue(propKey: String, envKey: String): String? =
     keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
         ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
 
-val releaseStoreFile = signingValue("storeFile", "ZENTV_KEYSTORE_FILE")?.let { rootProject.file(it) }
+val releaseStoreFile: File? = signingValue("storeFile", "ZENTV_KEYSTORE_FILE")?.let { rootProject.file(it) }
 val releaseStorePassword = signingValue("storePassword", "ZENTV_KEYSTORE_PASSWORD")
 val releaseKeyAlias = signingValue("keyAlias", "ZENTV_KEY_ALIAS")
 val releaseKeyPassword = signingValue("keyPassword", "ZENTV_KEY_PASSWORD")

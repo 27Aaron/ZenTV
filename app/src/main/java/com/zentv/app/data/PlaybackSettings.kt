@@ -36,7 +36,7 @@ object PlaybackSettings {
 
     fun decoderMode(context: Context): DecoderMode {
         val raw = prefs(context).getString(KEY_DECODER_MODE, null) ?: return DecoderMode.AUTO
-        return DecoderMode.values().firstOrNull { it.name == raw } ?: DecoderMode.AUTO
+        return DecoderMode.entries.firstOrNull { it.name == raw } ?: DecoderMode.AUTO
     }
 
     fun saveDecoderMode(context: Context, mode: DecoderMode) {
@@ -46,7 +46,7 @@ object PlaybackSettings {
 
     fun aspectMode(context: Context): AspectMode {
         val raw = prefs(context).getString(KEY_ASPECT_MODE, null) ?: return AspectMode.FIT
-        return AspectMode.values().firstOrNull { it.name == raw } ?: AspectMode.FIT
+        return AspectMode.entries.firstOrNull { it.name == raw } ?: AspectMode.FIT
     }
 
     fun saveAspectMode(context: Context, mode: AspectMode) {

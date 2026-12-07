@@ -21,6 +21,23 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒。
 
+**VSCode 的 Kotlin 插件（JetBrains 的 Kotlin LSP）的「问题」面板比命令行编译严，面板要保持干净**：
+它报的检查项大多只在插件里有，`compileDebugKotlin` 不报的不代表面板不报（清理这批警告之前面板里有 15 条，命令行只报出其中 1 条）。
+改完 Kotlin 代码（包括 `.gradle.kts`）跑一遍，有警告时退出码是 1：
+
+```bash
+python3 tools/kotlin-warnings/lspdiag.py                  # 仓库里全部 .kt 和 .kts，约 5 秒
+python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
+```
+
+它连的是插件已经在跑的语言服务，所以要先在 VSCode 里打开这个仓库。
+修掉一条常常会露出下一条（把 `init` 块里的声明和赋值合并之后，下一条又被标出来），所以改完要再跑，到 0 为止。
+写新代码时避开它常报的几样：`for (i in 0 until xs.size)` 配 `xs[i]`（用 `withIndex()`）、空的 `if` 分支、
+`Enum.values()`（用 `entries`）、`if (x.isEmpty()) a else x`（用 `ifEmpty`）、编译器能证明多余的非空判断，
+以及 `*.gradle.kts` 里从 Java 调用推出来的值不写类型。
+有两处去不掉、只能压掉，理由写在代码里：`TRIM_MEMORY_RUNNING_LOW`（Android 14 及以前还会发）和
+自定义 `Drawable` 的 `getOpacity()`（基类里它还是抽象方法）。
+
 **开发环境可以用 `flake.nix`**：`nix develop` 进去之后 JDK 21、`adb`、`apksigner` 都在 PATH 里，
 不用开 Android Studio，也不用设 `JAVA_HOME`；重生成图标时用 `nix develop .#icons`（带 Pillow 和 numpy 的 Python）。
 **`flake.nix` 和 `flake.lock` 必须是 git 跟踪的文件**：nix 只看得到 git 跟踪的文件，新加的还没 `git add` 的话 `nix develop` 会报找不到。
@@ -77,7 +94,8 @@ Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` �
 - `com/tencent/qqlive/tvkplayer/vinfo/ckey/`：cKey 的 JNI 桥和 guard 的 Kotlin 实现（`CKeyFacade` / `CKeyGuard` / `GuardCodec` / `comm/`）。
   **这些类名和引擎侧一一对应，不能改名**，见 `app/proguard-rules.pro`。
 - `tools/`：不进安装包的脚本。`icons/build.py` 生成图标和横幅（见「图标和电视横幅」），
-  `libstdcxx-stub/` 是 libstdc++ 桩的源码和编译脚本（见「身份」）。
+  `libstdcxx-stub/` 是 libstdc++ 桩的源码和编译脚本（见「身份」），
+  `kotlin-warnings/lspdiag.py` 列出 Kotlin 插件「问题」面板里的警告（见「构建与运行」）。
 - `app/src/test/`：电脑上跑的单元测试，不进安装包。
 
 ## 播放链路

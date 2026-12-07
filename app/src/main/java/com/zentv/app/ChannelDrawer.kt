@@ -269,7 +269,6 @@ class ChannelDrawer(
         var downY = 0f
         var lastY = 0f
         var dragging = false
-        var draggedSteps = false
 
         return object : FrameLayout(context) {
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -279,7 +278,6 @@ class ChannelDrawer(
                         downY = ev.y
                         lastY = ev.y
                         dragging = false
-                        draggedSteps = false
                     }
                     MotionEvent.ACTION_MOVE -> {
                         if (abs(ev.y - downY) > touchSlop) {
@@ -303,7 +301,6 @@ class ChannelDrawer(
                         downY = ev.y
                         lastY = ev.y
                         dragging = false
-                        draggedSteps = false
                         wheelTrack.animate().cancel()
                         return true
                     }
@@ -325,7 +322,6 @@ class ChannelDrawer(
                             wheelTrack.translationY = tx
                             updateWheelSlotAlpha()
                             if (delta != 0) {
-                                draggedSteps = true
                                 shiftCenterChannel(delta, animate = false, preview = true)
                             }
                         }
@@ -339,9 +335,8 @@ class ChannelDrawer(
                             if (extra != 0) {
                                 wheelTrack.translationY += extra * stepPx
                                 shiftCenterChannel(extra, animate = false, preview = true)
-                            } else if (draggedSteps) {
-                                // 已在拖动中切过台，回到对齐位置即可
                             }
+                            // 不足 45% 不补切，由下面的动画回到对齐位置
                             wheelTrack.animate()
                                 .translationY(0f)
                                 .setDuration(SLIDE_MS)
@@ -625,9 +620,8 @@ class ChannelDrawer(
         val viewportH = wheelViewport.height.takeIf { it > 0 } ?: return
         val rowH = rowHeightPx()
         val centerTop = (viewportH - rowH) / 2
-        for (slotIndex in 0 until wheelSlots.size) {
+        for ((slotIndex, row) in wheelSlots.withIndex()) {
             val offset = slotIndex - WHEEL_CENTER_SLOT
-            val row = wheelSlots[slotIndex]
             val lp = row.root.layoutParams as? FrameLayout.LayoutParams ?: continue
             val expectedTop = centerTop + offset * rowH
             if (lp.topMargin != expectedTop || lp.height != rowH) {
@@ -721,7 +715,7 @@ class ChannelDrawer(
         val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
         val allowCircular = count >= MIN_CIRCULAR_ITEMS
         var programChanged = false
-        for (slotIndex in 0 until wheelSlots.size) {
+        for ((slotIndex, slot) in wheelSlots.withIndex()) {
             val offset = slotIndex - WHEEL_CENTER_SLOT
             val itemIdx = if (allowCircular) {
                 circularIndex(centerChannelIndex, offset, count)
@@ -729,7 +723,6 @@ class ChannelDrawer(
                 centerChannelIndex + offset
             }
             if (itemIdx !in 0 until count) continue
-            val slot = wheelSlots[slotIndex]
             val current = ProgramGuide.current(activeChannels[itemIdx].pid, now)
             if (current == null) {
                 if (slot.programView.visibility == View.VISIBLE) programChanged = true
@@ -759,9 +752,8 @@ class ChannelDrawer(
         val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
         val allowCircular = count >= MIN_CIRCULAR_ITEMS
 
-        for (slotIndex in 0 until wheelSlots.size) {
+        for ((slotIndex, slot) in wheelSlots.withIndex()) {
             val offset = slotIndex - WHEEL_CENTER_SLOT
-            val slot = wheelSlots[slotIndex]
             val itemIdx = if (allowCircular) {
                 circularIndex(centerChannelIndex, offset, count)
             } else {

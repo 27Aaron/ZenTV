@@ -1093,6 +1093,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        // RUNNING_LOW 这一档从 API 35 起废弃，但 Android 14 及以前的系统还会发，老盒子要靠它放掉快照
+        @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             SnapshotLoader.trim()
             if (!drawerOpen) channelDrawer?.clearSnapshots()
@@ -1150,8 +1152,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         super.onDestroy()
     }
 
-    private fun loadingTitle(name: String): String =
-        if (name.isEmpty()) "正在打开" else name
+    private fun loadingTitle(name: String): String = name.ifEmpty { "正在打开" }
 
     private fun giveUpSubtitle(): String {
         val howToSwitch = if (isTelevision) "按上下键或确定键" else "轻点屏幕"
