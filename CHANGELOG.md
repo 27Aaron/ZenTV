@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.4.0] - 2026-12-08
+
 ### 新增
 - 设置页新增「时间显示」（关闭 / 显示）：选「显示」后浮层收起时右上角的时间继续留着，每分钟走一格；时钟还是浮层原来那一个，样式、位置和停靠时的缩放都不变。
 
@@ -76,7 +78,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.3.0...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.4.0
 [0.3.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.3.0
 [0.2.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.2.2
 [0.2.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.2.1
