@@ -360,12 +360,16 @@ class ChannelDrawer(
         updateLayoutForScreenWidth()
         val wasOpen = isOpen
         isOpen = true
-        root.animate().cancel()
+        panel.animate().cancel()
         if (root.visibility != View.VISIBLE) {
-            root.alpha = 0f
+            panel.translationX = -panelWidth.toFloat()
             root.visibility = View.VISIBLE
         }
-        root.animate().alpha(1f).setDuration(FADE_MS).start()
+        panel.animate()
+            .translationX(0f)
+            .setDuration(OPEN_CLOSE_MS)
+            .setInterpolator(slideInterpolator)
+            .start()
         renderActiveGroup()
         ProgramGuide.refresh(context, pids)
         if (!wasOpen) onVisibilityChanged(true)
@@ -386,14 +390,15 @@ class ChannelDrawer(
         wheelTrack.animate().setUpdateListener(null).cancel()
         wheelTrack.translationY = 0f
         updateWheelSlotAlpha()
-        root.animate().cancel()
+        panel.animate().cancel()
         if (immediate) {
-            root.alpha = 0f
+            panel.translationX = -panelWidth.toFloat()
             root.visibility = View.GONE
         } else if (root.visibility == View.VISIBLE) {
-            root.animate()
-                .alpha(0f)
-                .setDuration(FADE_MS)
+            panel.animate()
+                .translationX(-panelWidth.toFloat())
+                .setDuration(OPEN_CLOSE_MS)
+                .setInterpolator(slideInterpolator)
                 .withEndAction {
                     if (!isOpen) root.visibility = View.GONE
                 }
@@ -406,7 +411,7 @@ class ChannelDrawer(
         handler.removeCallbacksAndMessages(null)
         stopPlayingAnimations()
         wheelTrack.animate().setUpdateListener(null).cancel()
-        root.animate().cancel()
+        panel.animate().cancel()
         isOpen = false
     }
 
@@ -1034,7 +1039,7 @@ class ChannelDrawer(
     }
 
     companion object {
-        private const val FADE_MS = 150L
+        private const val OPEN_CLOSE_MS = 200L
         private const val SLIDE_MS = 150L
         private const val PROGRESS_TICK_MS = 15_000L
         private const val MINUTES_PER_DAY = 24 * 60L

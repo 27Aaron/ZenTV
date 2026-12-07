@@ -300,6 +300,7 @@ class ProgramOverlay(private val context: Context) {
         currentChannel = channel
         qualityName = qualityLabel
         loadingHint = loading
+        applyDockingLayout()
         render()
         if (docked && !hasRoomWhenDocked()) {
             hide(immediate = true)
@@ -340,21 +341,25 @@ class ProgramOverlay(private val context: Context) {
      * 侧边栏收起时恢复全宽并隐藏（若紧接着选了新频道/画质，外层会再调用 [show]）。
      */
     fun setDocked(isDocked: Boolean, leftInsetPx: Int, channel: Channel?) {
-        docked = isDocked
-        dockedLeftInset = if (isDocked) leftInsetPx else 0
-        applyDockingLayout()
-        if (isDocked) {
-            if (channel != null && hasRoomWhenDocked()) {
-                currentChannel = channel
-                loadingHint = null
-                render()
-                reveal()
-                scheduleAutoHide(0L)
-            } else {
-                hide(immediate = true)
-            }
-        } else {
+        if (!isDocked) {
+            // 收起侧边栏：先按停靠时的布局淡出，下次显示前再由 show() 恢复全宽布局，
+            // 免得左移和字号在淡出途中跳一下
+            docked = false
+            dockedLeftInset = 0
             loadingHint = null
+            hide(immediate = false)
+            return
+        }
+        docked = true
+        dockedLeftInset = leftInsetPx
+        applyDockingLayout()
+        if (channel != null && hasRoomWhenDocked()) {
+            currentChannel = channel
+            loadingHint = null
+            render()
+            reveal()
+            scheduleAutoHide(0L)
+        } else {
             hide(immediate = true)
         }
     }

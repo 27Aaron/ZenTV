@@ -173,6 +173,32 @@ class SnapshotAndLayoutTest {
     }
 
     @Test
+    fun previewMorphKeepsBothEndpointsAndTheAspectRatioInBetween() {
+        // 16:9 长屏手机上，全屏矩形和右侧预览矩形宽高比相同
+        val full = PlayerActivity.computeVideoRect(2400, 1080, 16f / 9f, AspectMode.FIT)
+        val preview = PlayerActivity.computeShrunkVideoRect(
+            totalWidth = 2400,
+            totalHeight = 1080,
+            leftInset = 900,
+            leftPadding = 40,
+            rightPadding = 50,
+            topReserved = 110,
+            bottomReserved = 190,
+            aspectRatio = 16f / 9f,
+        )!!
+        assertEquals(full, PlayerActivity.lerpVideoRect(full, preview, 0f))
+        assertEquals(preview, PlayerActivity.lerpVideoRect(full, preview, 1f))
+        // 两端宽高比一致，线性插值中途也保持同一比例，过渡时画面不会变形
+        assertEquals(
+            16f / 9f,
+            PlayerActivity.lerpVideoRect(full, preview, 0.5f).let {
+                it.width.toFloat() / it.height.toFloat()
+            },
+            0.01f,
+        )
+    }
+
+    @Test
     fun fitFallsBackTo16By9ForAnInvalidAspectAndNeverGoesNegative() {
         // 还没出帧时 videoAspectRatio 是 16:9；异常值也按 16:9 兜底
         val rect = PlayerActivity.computeVideoRect(1920, 1080, Float.NaN, AspectMode.FIT)

@@ -1,6 +1,8 @@
 package com.zentv.app
 
 import android.annotation.SuppressLint
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
@@ -27,6 +29,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -50,6 +53,7 @@ import com.zentv.app.player.NativePlayer
 import com.zentv.app.player.QualityState
 import com.zentv.app.player.RetryBackoff
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 播放页：全屏窗口、加载遮罩、底部居中的频道提示、遥控器换台按键。
@@ -73,6 +77,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var channelCard: TextView
     private lateinit var shrunkCoverBackground: GradientDrawable
     private var accentPulse: ObjectAnimator? = null
+
+    /** 画面在预览位和全屏之间过渡时的动画与两端矩形；[lastVideoRect] 是最近一帧实际用上的位置 */
+    private var previewAnimator: ValueAnimator? = null
+    private var previewTargetRect: VideoRect? = null
+    private var previewTargetShrunk: Boolean? = null
+    private var lastVideoRect: VideoRect? = null
+    private var previewCornerRadiusPx = 0f
+    private val previewMorphInterpolator = DecelerateInterpolator(1.6f)
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable {
@@ -723,10 +735,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(channelIndex)
         if (open && channel != null) {
             hideCardIf(CardKind.TRANSIENT)
-            updatePreviewBounds(shrunk = true)
+            updatePreviewBounds(shrunk = true, animate = true)
             programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
         } else {
-            updatePreviewBounds(shrunk = false)
+            updatePreviewBounds(shrunk = false, animate = true)
             programOverlay.setDocked(false, 0, null)
         }
     }
@@ -753,43 +765,119 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 侧边栏打开时把视频和不可播/加载遮罩一起等比缩到右侧中央，关掉时按画面比例复原全屏 */
-    private fun updatePreviewBounds(shrunk: Boolean) {
-        if (!shrunk) {
-            val totalW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-            val totalH = rootView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-            val rect = computeVideoRect(
+    /**
+     * 侧边栏打开时把视频和不可播/加载遮罩一起等比缩到右侧中央，关掉时按画面比例复原全屏。
+     *
+     * [animate] 为真时在预览位和全屏之间过渡：每帧改画面容器和遮罩的布局，SurfaceView 的 Surface
+     * 对象不变，ExoPlayer 不会因此重配解码器。Android 7 以前 SurfaceView 的窗口位置跟着 View 渲染
+     * 异步更新，逐帧改尺寸会看到画面边缘跟不上，所以那些设备上仍然一步到位，只让侧边栏自己滑。
+     */
+    private fun updatePreviewBounds(shrunk: Boolean, animate: Boolean = false) {
+        val rect = computePreviewRect(shrunk) ?: return
+        // 过渡途中同一目标又被要求一次（首帧回调常落在这 200 ms 里）：不打断，免得画面一顿
+        if (previewAnimator?.isRunning == true && previewTargetShrunk == shrunk && previewTargetRect == rect) {
+            return
+        }
+        cancelPreviewAnimation()
+        val from = lastVideoRect
+        val canAnimate = animate &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            from != null &&
+            from != rect
+        if (!canAnimate) {
+            applyPreviewRect(rect)
+            applyPreviewStyle(shrunk)
+            return
+        }
+        val toRadius = if (shrunk) dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f
+        val fromRadius = previewCornerRadiusPx
+        applyCoverStyle(shrunk)
+        previewTargetRect = rect
+        previewTargetShrunk = shrunk
+        previewAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = PREVIEW_MORPH_MS
+            interpolator = previewMorphInterpolator
+            addUpdateListener {
+                val fraction = it.animatedFraction
+                applyPreviewRect(lerpVideoRect(from, rect, fraction))
+                setPreviewCornerRadius(fromRadius + (toRadius - fromRadius) * fraction)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (previewAnimator === animation) {
+                        previewTargetRect = null
+                        previewTargetShrunk = null
+                        previewAnimator = null
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    /** 按当前状态算出画面和遮罩要占的矩形；侧边栏展开时可用区域太小就返回 null，保持原样 */
+    private fun computePreviewRect(shrunk: Boolean): VideoRect? {
+        val totalW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val totalH = rootView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        return if (shrunk) {
+            computeShrunkVideoRect(
+                totalWidth = totalW,
+                totalHeight = totalH,
+                leftInset = channelDrawer?.panelWidth ?: 0,
+                leftPadding = dp(SHRUNK_VIDEO_LEFT_PAD_DP),
+                rightPadding = dp(SHRUNK_VIDEO_RIGHT_PAD_DP),
+                topReserved = dp(SHRUNK_VIDEO_TOP_RESERVE_DP),
+                bottomReserved = dp(SHRUNK_VIDEO_BOTTOM_RESERVE_DP),
+                aspectRatio = player.videoAspectRatio,
+            )
+        } else {
+            computeVideoRect(
                 screenWidth = totalW,
                 screenHeight = totalH,
                 aspectRatio = player.videoAspectRatio,
                 mode = aspectMode,
             )
-            applyRectBounds(player.view, rect)
-            applyRectBounds(cover, rect)
-            player.setVideoCornerRadius(0f)
-            cover.setBackgroundColor(Color.BLACK)
-            statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_TITLE_FULL_SP)
-            statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_FULL_SP)
-            return
         }
-        val totalW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val totalH = rootView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-        val rect = computeShrunkVideoRect(
-            totalWidth = totalW,
-            totalHeight = totalH,
-            leftInset = channelDrawer?.panelWidth ?: 0,
-            leftPadding = dp(SHRUNK_VIDEO_LEFT_PAD_DP),
-            rightPadding = dp(SHRUNK_VIDEO_RIGHT_PAD_DP),
-            topReserved = dp(SHRUNK_VIDEO_TOP_RESERVE_DP),
-            bottomReserved = dp(SHRUNK_VIDEO_BOTTOM_RESERVE_DP),
-            aspectRatio = player.videoAspectRatio,
-        ) ?: return
+    }
+
+    /** 圆角和遮罩样式一步到位；过渡途中只有圆角跟着矩形一起插值，字号切目标值 */
+    private fun applyPreviewStyle(shrunk: Boolean) {
+        setPreviewCornerRadius(if (shrunk) dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f)
+        applyCoverStyle(shrunk)
+    }
+
+    private fun applyCoverStyle(shrunk: Boolean) {
+        if (shrunk) {
+            cover.background = shrunkCoverBackground
+        } else {
+            cover.setBackgroundColor(Color.BLACK)
+        }
+        statusTitle.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            if (shrunk) COVER_TITLE_SHRUNK_SP else COVER_TITLE_FULL_SP,
+        )
+        statusSubtitle.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            if (shrunk) COVER_SUB_SHRUNK_SP else COVER_SUB_FULL_SP,
+        )
+    }
+
+    private fun setPreviewCornerRadius(radiusPx: Float) {
+        previewCornerRadiusPx = radiusPx
+        player.setVideoCornerRadius(radiusPx)
+    }
+
+    private fun applyPreviewRect(rect: VideoRect) {
+        lastVideoRect = rect
         applyRectBounds(player.view, rect)
         applyRectBounds(cover, rect)
-        player.setVideoCornerRadius(dp(SHRUNK_VIDEO_RADIUS_DP).toFloat())
-        cover.background = shrunkCoverBackground
-        statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_TITLE_SHRUNK_SP)
-        statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_SHRUNK_SP)
+    }
+
+    private fun cancelPreviewAnimation() {
+        previewAnimator?.cancel()
+        previewAnimator = null
+        previewTargetRect = null
+        previewTargetShrunk = null
     }
 
     private fun applyRectBounds(target: View, rect: VideoRect) {
@@ -1145,6 +1233,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         if (ProgramGuide.onUpdated === guideListener) ProgramGuide.onUpdated = null
         handler.removeCallbacksAndMessages(null)
+        cancelPreviewAnimation()
         stopLoadingPulse()
         programOverlay.destroy()
         channelDrawer?.destroy()
@@ -1173,6 +1262,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CHANNEL_CARD_DURATION_MS = 3000L
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
+        private const val PREVIEW_MORPH_MS = 200L
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
         private const val SHRUNK_VIDEO_LEFT_PAD_DP = 18
@@ -1233,6 +1323,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 val height = (screenWidth / safeRatio).toInt().coerceIn(1, screenHeight)
                 VideoRect(0, (screenHeight - height) / 2, screenWidth, height)
             }
+        }
+
+        /** 两个矩形之间按比例取中间值；两端宽高比相同时中间值也保持同一比例 */
+        internal fun lerpVideoRect(from: VideoRect, to: VideoRect, fraction: Float): VideoRect {
+            fun lerp(a: Int, b: Int): Int = (a + (b - a) * fraction).roundToInt()
+            return VideoRect(
+                left = lerp(from.left, to.left),
+                top = lerp(from.top, to.top),
+                width = lerp(from.width, to.width),
+                height = lerp(from.height, to.height),
+            )
         }
 
         /** 计算右侧缩小预览画面的居中位置和尺寸，保持视频原始比例不裁切、不与上下信息条重叠 */
