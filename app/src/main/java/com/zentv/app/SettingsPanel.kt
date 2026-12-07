@@ -224,7 +224,7 @@ internal class SettingsPanel(
      */
     fun step(delta: Int) {
         if (cursorOnTab) {
-            if (delta > 0 && entries.isNotEmpty()) {
+            if (delta > 0) {
                 setCursorOnTab(false)
                 updateCellStates()
                 postScrollToFocused()
@@ -330,11 +330,7 @@ internal class SettingsPanel(
         }
         activeKeys = computeActiveKeys()
 
-        if (entries.isEmpty()) {
-            focusedIndex = 0
-            focusedKey = null
-            return
-        }
+        // 解码方式/画面比例/时间显示三组固定有选项，entries 至少 8 项，不会为空
         var index = -1
         for (key in listOfNotNull(
             focusedKey,
@@ -492,6 +488,10 @@ internal class SettingsPanel(
     }
 
     private fun createCell(): OptionCell {
+        // 分辨率小字用固定行高跟其他格子对齐；系统字号放大时行高也跟着长，不然文字会被裁掉
+        val detailHeight = (context.dp(DETAIL_ROW_HEIGHT_DP) * context.resources.configuration.fontScale)
+            .toInt()
+            .coerceAtLeast(context.dp(DETAIL_ROW_HEIGHT_DP))
         val label = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
             setTextColor(Color.WHITE)
@@ -536,7 +536,7 @@ internal class SettingsPanel(
                 detail,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    context.dp(DETAIL_ROW_HEIGHT_DP),
+                    detailHeight,
                 ).apply { topMargin = context.dp(DETAIL_TOP_MARGIN_DP) },
             )
         }

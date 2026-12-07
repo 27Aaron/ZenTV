@@ -25,13 +25,11 @@ object YspClient {
      *
      * @param fn 取流参数 defn 的取值
      * @param name 显示名，服务端下发的那句话
-     * @param id 该档位的流 id
      * @param acode 音轨编码，16 是 AVS Audio Vivid 3A
      */
     data class Definition(
         val fn: String,
         val name: String,
-        val id: Long,
         val acode: Int,
     )
 
@@ -73,7 +71,12 @@ object YspClient {
     @Volatile
     private var calibration: Calibration? = null
 
+    @Volatile
     private var checktimeFailedAtMs: Long = -1L
+
+    /** 同一时间只让一个线程去对时，别的线程先用现有校准，不在锁上等网络 */
+    @Volatile
+    private var calibrating = false
 
     /**
      * 取流：确保 cKey 引擎就位 → 对时 → cKey → liveinfo → m3u8 地址。
@@ -152,7 +155,6 @@ object YspClient {
     }
 
     /** 校准服务器时间；最近对过就直接外推，取不到沿用上次结果并短暂退避。 */
-    @Synchronized
     fun serverTime(): Long {
         val nowMs = SystemClock.elapsedRealtime()
         val known = calibration
@@ -161,6 +163,17 @@ object YspClient {
         }
         if (checktimeFailedAtMs >= 0L && nowMs - checktimeFailedAtMs < CHECKTIME_BACKOFF_MS) {
             return serverNowSec()
+        }
+        synchronized(this) {
+            val now = SystemClock.elapsedRealtime()
+            val current = calibration
+            if (current != null && now - current.elapsedMs < CALIBRATION_VALID_MS) return serverNowSec()
+            val failedAt = checktimeFailedAtMs
+            if (failedAt >= 0L && now - failedAt < CHECKTIME_BACKOFF_MS) return serverNowSec()
+            // 已经有一个线程在请求 checktime：它最多要花 QUICK_TIMEOUT 那么久，
+            // 别让换台在锁上陪它等；用上一次校准外推（没有就用本地时间），下一次换台就能用上新结果
+            if (calibrating) return serverNowSec()
+            calibrating = true
         }
         return try {
             val body = Http.get(
@@ -181,6 +194,8 @@ object YspClient {
             checktimeFailedAtMs = SystemClock.elapsedRealtime()
             Log.w(TAG, "checktime failed, " + fallbackSource(known), e)
             serverNowSec()
+        } finally {
+            calibrating = false
         }
     }
 
@@ -210,7 +225,6 @@ object YspClient {
                 Definition(
                     fn = fn,
                     name = name,
-                    id = o.optLong("id"),
                     acode = o.optInt("acode"),
                 )
             )

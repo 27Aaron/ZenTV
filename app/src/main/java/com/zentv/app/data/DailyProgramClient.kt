@@ -153,7 +153,10 @@ internal object DailyProgramClient {
             while (shift < 64) {
                 if (pos >= limit) throw IllegalStateException("protobuf varint 截断")
                 val b = buf[pos++].toInt()
-                result = result or ((b and 0x7F).toLong() shl shift)
+                val bits = b and 0x7F
+                // 第 10 个字节只剩 bit 0 有效，再多的位是溢出，不能悄悄丢掉
+                if (shift == 63 && bits > 1) throw IllegalStateException("protobuf varint 溢出")
+                result = result or (bits.toLong() shl shift)
                 if ((b and 0x80) == 0) return result
                 shift += 7
             }

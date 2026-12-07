@@ -103,7 +103,12 @@ object CKey {
     /** 确保引擎已初始化就位（含 guid 读取、.so 加载、BssIdentity 修正）；应在后台线程调用。 */
     @Synchronized
     fun ensureReady(): Boolean {
-        if (inited) return true
+        if (inited) {
+            // 首次注册可能因为开机没网失败（estStarted 已经复位）。每次取流前补一次；
+            // 注册线程自己会检查 est 文件，已有结果时不会真的跑。
+            if (currentEstId().isEmpty()) appContext?.let { registerEstAsync(it) }
+            return true
+        }
         if (loadError != null) return false
         val identity = appContext ?: return false
         try {

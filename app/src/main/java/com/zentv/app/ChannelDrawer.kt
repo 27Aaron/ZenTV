@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -219,7 +218,12 @@ class ChannelDrawer(
                     }
 
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (!swiping) recycleTracker()
+                        if (!swiping) {
+                            recycleTracker()
+                            // 滑入/回弹动画可能在 ACTION_DOWN 时被取消在半路：没进入横向滑动的
+                            // 手势（点击、纵向滚轮）结束时把面板送回展开位，别让它一直歪着
+                            if (translationX != 0f) snapBack()
+                        }
                     }
                 }
                 return false
@@ -322,7 +326,7 @@ class ChannelDrawer(
         wheelTrack = FrameLayout(context).apply {
             clipChildren = false
         }
-        repeat(WHEEL_SLOT_COUNT) { slotIndex ->
+        repeat(WHEEL_SLOT_COUNT) {
             val row = createChannelRow()
             wheelSlots.add(row)
             wheelTrack.addView(
@@ -333,7 +337,6 @@ class ChannelDrawer(
                     Gravity.TOP,
                 ),
             )
-            row.slotIndex = slotIndex
         }
 
         val topFade = View(context).apply {
@@ -922,7 +925,7 @@ class ChannelDrawer(
                 if (slot.programView.visibility == View.VISIBLE) programChanged = true
                 continue
             }
-            if (slot.programView.text != current.title) {
+            if (slot.programView.visibility != View.VISIBLE || slot.programView.text != current.title) {
                 programChanged = true
                 continue
             }
@@ -1205,7 +1208,6 @@ class ChannelDrawer(
         val playingBars: PlayingBarsView,
         val programView: TextView,
         val timeView: TextView,
-        var slotIndex: Int = 0,
     )
 
     /** 缩略图底部极细进度条（onDraw 零分配）。 */

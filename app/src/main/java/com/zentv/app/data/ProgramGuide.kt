@@ -61,6 +61,9 @@ object ProgramGuide {
     private val midnightInFlight = HashSet<String>()
     private val midnightFailedAt = HashMap<String, Long>()
 
+    /** 确认过「前一天最后一档没有跨到午夜」的频道：当晚不用再拉，免得每个进度 tick 都重试 */
+    private val midnightNoCarry = HashSet<String>()
+
     private val dailyExecutor by lazy {
         ThreadPoolExecutor(
             1,
@@ -92,6 +95,7 @@ object ProgramGuide {
     /** 下面几个时间都是 SystemClock.elapsedRealtime() 的读数，系统时间被校准也不受影响 */
     private var ttlSec = DEFAULT_TTL_SEC
     private var fetchedAtMs = -1L
+    @Volatile
     private var failedAtMs = -1L
     private var fetching = false
 
@@ -159,6 +163,18 @@ object ProgramGuide {
             }
             stale.forEach { dailyFailedAt.remove(it) }
         }
+        // 跨日补拉的键记的是「昨天」，进 0 点后要留到第二天才能清，否则当晚又会重新一遍遍重试
+        val yesterday = DailyProgramClient.previousDateYmd(nowSec)
+        synchronized(midnightInFlight) {
+            midnightFailedAt.keys.removeAll {
+                val date = it.substringAfter(':')
+                date != today && date != yesterday
+            }
+            midnightNoCarry.removeAll {
+                val date = it.substringAfter(':')
+                date != today && date != yesterday
+            }
+        }
     }
 
     internal fun isDailyDateAllowed(
@@ -218,6 +234,7 @@ object ProgramGuide {
         synchronized(midnightInFlight) {
             if (midnightCarry[pid]?.let { it.startAt + it.durationSec == nextStartAt } == true) return
             if (key in midnightInFlight) return
+            if (key in midnightNoCarry) return
             val failedAt = midnightFailedAt[key]
             if (failedAt != null && nowMs - failedAt < DAILY_RETRY_BACKOFF_MS) return
             midnightInFlight.add(key)
@@ -228,10 +245,20 @@ object ProgramGuide {
                 val carry = carryProgram(list.lastOrNull(), nextStartAt, DailyProgramClient.dayStartSec(nowSec))
                 if (carry != null) {
                     midnightCarry[pid] = carry
-                    synchronized(midnightInFlight) { midnightFailedAt.remove(key) }
+                    synchronized(midnightInFlight) {
+                        midnightFailedAt.remove(key)
+                        midnightNoCarry.remove(key)
+                    }
                     Log.d(TAG, "跨日正在播 pid=$pid ${carry.title}（${carry.durationSec / 60} 分钟）")
                     handler.post { onUpdated?.invoke() }
+                } else if (list.isNotEmpty()) {
+                    // 拿到了全天节目单、最后一档确实没跨到午夜：这是当晚的结论，别再反复拉
+                    synchronized(midnightInFlight) {
+                        midnightFailedAt.remove(key)
+                        midnightNoCarry.add(key)
+                    }
                 } else {
+                    // 空列表更像是一次没取到，按失败退避，下次再试
                     synchronized(midnightInFlight) { midnightFailedAt[key] = SystemClock.elapsedRealtime() }
                 }
             } catch (t: Throwable) {

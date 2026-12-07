@@ -109,7 +109,10 @@ def running_servers() -> list:
         def arg(name):
             return arguments.split(name, 1)[1].split(" ", 1)[0].strip() if name in arguments else None
 
-        servers.append((arg("--unix-socket "), arg("--system-path ")))
+        # 没有 --unix-socket 的进程连不上，别让它参与挑选（否则 connect(None) 会抛 TypeError）
+        sock = arg("--unix-socket ")
+        if sock:
+            servers.append((sock, arg("--system-path ")))
     return servers
 
 
@@ -134,7 +137,7 @@ class Lsp:
         try:
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.connect(sock_path)
-        except OSError as exc:
+        except (OSError, TypeError) as exc:
             raise LspError(f"连不上语言服务 {sock_path}：{exc}") from exc
         self.buffer = bytearray()
         self.incoming = queue.Queue()
@@ -172,7 +175,10 @@ class Lsp:
 
     def send(self, message: dict):
         data = json.dumps(message).encode("utf-8")
-        self.sock.sendall(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+        try:
+            self.sock.sendall(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+        except OSError as exc:
+            raise LspError(f"往语言服务写数据失败：{exc}") from exc
 
     def notify(self, method: str, params: dict):
         self.send({"jsonrpc": "2.0", "method": method, "params": params})
@@ -313,6 +319,10 @@ def main() -> int:
                     {display(path): lsp.diagnostics.get(path.as_uri(), {}).get("diagnostics") for path in files},
                     handle, ensure_ascii=False, indent=1,
                 )
+    except (LspError, OSError) as exc:
+        # 中途断连/写文件失败要算「没查完」（2），别让 Python 的默认退出码 1 被当成「有警告」
+        print(exc, file=sys.stderr)
+        return EXIT_INCOMPLETE
     finally:
         lsp.close()
 

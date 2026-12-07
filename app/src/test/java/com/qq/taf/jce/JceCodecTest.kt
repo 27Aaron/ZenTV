@@ -585,13 +585,23 @@ class JceCodecTest {
 
     @Test
     fun structEndInsideSkippedCollectionIsRejected() {
-        // 之前 skipField(TYPE_STRUCT_END) 直接返回 Unit，导致列表吞掉外层结构体的结束标记
+        // 之前 skipField(TYPE_STRUCT_END) 直接返回 Unit，导致列表吞掉外层结构体的结束标记。
+        // 列表必须放在 tag > 0 的位置、由一个不读字段的结构体去跳过，才会真的走进 skipField(TYPE_LIST)；
+        // 以前列表在 tag 0，readInt(0) 先因类型不匹配抛错，这个测试根本没测到要测的分支。
         val crafted = bytes(
             TYPE_STRUCT_BEGIN,
-            TYPE_LIST, TYPE_BYTE, 0x02, TYPE_ZERO, TYPE_STRUCT_END,
-            0x10, 0x2A, // 本应属于外层的 tag 1
+            TYPE_LIST or (1 shl 4), 0x01, 0x00, 0x02, // tag 1 的列表，长度 2（short）
+            TYPE_STRUCT_END, TYPE_ZERO, // 列表元素里混进了不该出现的 STRUCT_END
+            TYPE_STRUCT_END, // 外层结构体结束
         )
-        expectDecodeError(crafted) { it.readStruct(0) { FirstOnly() } }
+        expectDecodeError(crafted) {
+            it.readStruct(0) {
+                object : JceStruct() {
+                    override fun writeTo(output: JceOutputStream) = Unit
+                    override fun readFrom(input: JceInputStream) = Unit
+                }
+            }
+        }
     }
 
     @Test

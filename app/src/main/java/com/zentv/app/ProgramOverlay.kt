@@ -115,6 +115,9 @@ class ProgramOverlay(private val context: Context) {
     private var dockedLeftInset: Int = 0
     private var docked: Boolean = false
 
+    /** 左滑收起正在跟手拖动：这期间别让首帧之类的回调把浮层拉回停靠位 */
+    private var dockDragging: Boolean = false
+
     /** 侧边栏展开时浮层滑向停靠位；和画面过渡用同一条 200 ms 曲线 */
     private var dockAnimator: ValueAnimator? = null
 
@@ -411,8 +414,11 @@ class ProgramOverlay(private val context: Context) {
             val morphHome = isShown && wasDocked
             docked = false
             dockedLeftInset = 0
+            dockDragging = false
             loadingHint = null
             if (morphHome) {
+                // 慢换台的加载胶囊只属于停靠态；收起后不该跟着归位动画再挂一程
+                statusBadgeView.visibility = View.GONE
                 animateDockingLayout(targetInset = 0, targetFraction = 1f)
                 // 归位落位后再停 1 秒就淡出：侧边栏里已经看过这些信息，不用再占着画面
                 scheduleAutoHide(DOCK_MORPH_MS + HOME_LINGER_MS)
@@ -427,8 +433,9 @@ class ProgramOverlay(private val context: Context) {
         docked = true
         dockedLeftInset = leftInsetPx
         if (wasDocked) {
-            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这 200 ms 里）就不打断
-            if (dockAnimator?.isRunning != true) applyDockingLayout()
+            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这 200 ms 里）就不打断；
+            // 但用户正左滑跟手时更不能把浮层拽回停靠位
+            if (dockAnimator?.isRunning != true && !dockDragging) applyDockingLayout()
         } else {
             // 从全宽切到停靠：和画面收缩一起滑过去，别让浮层在滑动中跳一下
             animateDockingLayout(targetInset = leftInsetPx, targetFraction = 0f)
@@ -451,12 +458,14 @@ class ProgramOverlay(private val context: Context) {
     fun setDockDragProgress(progress: Float) {
         if (!docked || !isShown) return
         val p = progress.coerceIn(0f, 1f)
+        dockDragging = true
         cancelDockAnimation()
         setDockLayout((dockedLeftInset * (1f - p)).roundToInt(), p)
     }
 
     /** 左滑没到收起线、松手退回：浮层跟着画面一起滑回停靠位 */
     fun cancelDockDrag() {
+        dockDragging = false
         if (!docked) return
         animateDockingLayout(targetInset = dockedLeftInset, targetFraction = 0f)
     }
@@ -465,10 +474,12 @@ class ProgramOverlay(private val context: Context) {
         handler.removeCallbacks(autoHideRunnable)
         handler.removeCallbacks(tickRunnable)
         val alreadyHidden = if (clockPersistent) infoAlpha == 0f else root.visibility == View.GONE
-        if (!isShown && alreadyHidden) return
+        // immediate 是「整层收掉」，常显时钟也要停；不能被上面的 alreadyHidden 提前挡回去
+        if (!immediate && !isShown && alreadyHidden) return
         isShown = false
         if (immediate) {
             // 页面退后台、停靠位放不下：整层收掉，常显时钟也一起（窗口都看不见了，不留后台计时）
+            dockDragging = false
             cancelInfoAnimation()
             handler.removeCallbacks(clockTickRunnable)
             applyInfoAlpha(1f)

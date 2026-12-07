@@ -121,7 +121,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private val slowSwitchRunnable = Runnable {
         if (switchingTo == null) return@Runnable
         slowSwitchShown = true
-        val channel = channels.getOrNull(channelIndex) ?: return@Runnable
+        // 用实际在打开的那个台：滚轮可能已经预览到下一个，channelIndex 不再是这一路
+        val channel = player.channel ?: channels.getOrNull(channelIndex) ?: return@Runnable
         programOverlay.showLoading(channel, switchHintLabel)
     }
 
@@ -158,6 +159,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private var channelIndex = -1
     private var isPlaying = false
+    /** 正在起播/重连的频道：确认键和外部 intent 不用对同一个台再发一次取流 */
+    private var loadingChannelPid: String? = null
+    /** 侧边栏正在跟手左滑：这期间的首帧回调别把画面和浮层拽回停靠位 */
+    private var drawerDragging = false
     private var switchingTo: String? = null
     private var switchHintLabel: String = ""
     private var slowSwitchShown = false
@@ -249,6 +254,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onVisibilityChanged = { onDrawerVisibilityChanged(it) },
             onDragProgress = { applyDrawerDragProgress(it) },
             onDragCanceled = {
+                drawerDragging = false
                 programOverlay.cancelDockDrag()
                 updatePreviewBounds(shrunk = true, animate = true)
             },
@@ -280,26 +286,38 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val pid = intent.getStringExtra(EXTRA_PID).orEmpty()
+        val target = if (pid.isEmpty()) -1 else Channels.indexOfPid(channels, pid)
+        // 带了 pid 却不在清单里：整条 intent 作废，不能让它绕过校验顺手改掉画质
+        if (pid.isNotEmpty() && target < 0) return
+
         val extraDefn = intent.getStringExtra(EXTRA_DEFN)
+        var defnChanged = false
         if (!extraDefn.isNullOrBlank()) {
             val sanitized = IntentSanitizer.sanitizeDefn(extraDefn, player.defn)
             if (sanitized != player.defn) {
                 qualityState.clearPendingSwitch()
                 player.setDefn(sanitized)
+                defnChanged = true
             }
         }
-        val pid = intent.getStringExtra(EXTRA_PID).orEmpty()
-        if (pid.isEmpty()) return
-        val target = Channels.indexOfPid(channels, pid)
-        if (target < 0) return
-        if (channelDrawer?.isOpen == true) channelDrawer?.close()
-        // 页面还在后台（即将走 onStart）时只切索引，交由 onStart 统一起播，避免双发取流
+        // 页面还在后台（即将走 onStart）：只记下目标，交由 onStart 统一起播，避免双发取流
         if (reloadOnStart) {
-            channelIndex = target
-            retryBackoff.reset()
+            if (target >= 0) {
+                channelIndex = target
+                retryBackoff.reset()
+            }
             return
         }
-        if (target != channelIndex || !isPlaying) {
+        if (target < 0) {
+            // 只带了画质：让当前频道按新档位重新起播，而不是只改 player.defn 影响下一次换台
+            if (defnChanged) switchToIndex(channelIndex)
+            return
+        }
+        if (channelDrawer?.isOpen == true) channelDrawer?.close()
+        // 同一个台已经在起播途中且画质没变：不用再发一次取流
+        val alreadyLoading = !isPlaying && target == channelIndex && loadingChannelPid == pid
+        if (target != channelIndex || (!isPlaying && !alreadyLoading) || defnChanged) {
             switchToIndex(target)
         }
     }
@@ -677,7 +695,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun registerBackCallback() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val callback = OnBackInvokedCallback { handleBackNavigation() }
+            // API 33+ 的返回键走 OnBackInvokedCallback，不经过 dispatchKeyEvent：
+            // 「暂停时按任意键继续」要在这里也生效，和低版本行为一致
+            val callback = OnBackInvokedCallback {
+                if (!resumeIfPaused()) handleBackNavigation()
+            }
             backInvokedCallback = callback
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -713,6 +735,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelPendingDrawerSwitch()
         val targetIdx = Channels.indexOfPid(channels, channel.pid)
         if (targetIdx < 0) return
+        // 这个台已经在起播/重连途中（预览提交或 close 时的 flush 刚发过），确认键不用再取一次流
+        if (!isPlaying && loadingChannelPid == channel.pid) return
         if (pending?.pid == channel.pid) {
             channelIndex = targetIdx
             commitChannelSwitch(channel)
@@ -817,6 +841,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun commitChannelSwitch(channel: Channel) {
         if (!isPlaying) {
+            // 同一个台正在起播/重连：去抖提交和恢复重试撞在一起时别再发一次取流
+            if (loadingChannelPid == channel.pid) return
             loadChannel(channel)
             return
         }
@@ -875,14 +901,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.switchQuality(fn)
     }
 
-    private fun setCoverMessage(title: String, subtitle: String = "") {
+    private fun setCoverMessage(title: String, subtitle: String) {
         statusTitle.text = title
-        if (subtitle.isNotEmpty()) {
-            statusSubtitle.text = subtitle
-            statusSubtitle.visibility = View.VISIBLE
-        } else {
-            statusSubtitle.visibility = View.GONE
-        }
+        statusSubtitle.text = subtitle
+        statusSubtitle.visibility = View.VISIBLE
     }
 
     /** 加载/重连时让顶部红杠呼吸；停播或报错时保持静止，两种状态一眼分得出来 */
@@ -931,6 +953,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         isPlaying = false
+        loadingChannelPid = channel.pid
         showedInitialOverlay = false
         setCoverMessage(title, subtitle)
         showCover()
@@ -950,6 +973,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
         clearStickyCard()
         isPlaying = false
+        loadingChannelPid = null
         currentQualityName = ""
         programOverlay.updateQuality("")
         player.stop()
@@ -960,8 +984,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun onDrawerVisibilityChanged(open: Boolean) {
-        if (!open) flushPendingDrawerSwitch()
+        if (!open) {
+            drawerDragging = false
+            flushPendingDrawerSwitch()
+        }
         val channel = channels.getOrNull(channelIndex)
+        updateChannelCardInset()
         if (open && channel != null) {
             hideCardIf(CardKind.TRANSIENT)
             updatePreviewBounds(shrunk = true, animate = true)
@@ -1032,6 +1060,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun applyDrawerDragProgress(progress: Float) {
         val shrunkRect = computePreviewRect(shrunk = true) ?: return
         val fullRect = computePreviewRect(shrunk = false) ?: return
+        drawerDragging = true
         cancelPreviewAnimation()
         val fraction = progress.coerceIn(0f, 1f)
         applyPreviewRect(lerpVideoRect(shrunkRect, fullRect, fraction))
@@ -1172,20 +1201,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     /** 底部居中的轻量状态提示。[durationMs] 不大于 0 就一直留着，直到下次调用或状态恢复 */
-    private fun showChannelCard(
-        text: String,
-        kind: CardKind = CardKind.TRANSIENT,
-        durationMs: Long = CHANNEL_CARD_DURATION_MS,
-    ) {
+    private fun showChannelCard(text: String, kind: CardKind, durationMs: Long) {
         // 提示卡片和节目浮层都在底部：浮层淡出，别让它和卡片一帧同时消失
         if (!drawerOpen) programOverlay.hide(immediate = false)
-        (channelCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            val targetLeft = if (drawerOpen) (channelDrawer?.panelWidth ?: 0) / 2 else 0
-            if (lp.leftMargin != targetLeft) {
-                lp.leftMargin = targetLeft
-                channelCard.layoutParams = lp
-            }
-        }
+        updateChannelCardInset()
         handler.removeCallbacks(hideCardRunnable)
         cardKind = kind
         channelCard.text = text
@@ -1203,12 +1222,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (durationMs > 0) handler.postDelayed(hideCardRunnable, durationMs)
     }
 
-    /** 收起提示卡片：淡出后再置为 GONE；[immediate] 留给停止页面这类看不到的过程 */
-    private fun hideChannelCard(immediate: Boolean = false) {
+    /** 打开/收起侧边栏时卡片也要跟着换基准位置：停靠时让出面板宽度的一半，收起时回到整屏居中 */
+    private fun updateChannelCardInset() {
+        val targetLeft = if (drawerOpen) (channelDrawer?.panelWidth ?: 0) / 2 else 0
+        (channelCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            if (lp.leftMargin != targetLeft) {
+                lp.leftMargin = targetLeft
+                channelCard.layoutParams = lp
+            }
+        }
+    }
+
+    /** 收起提示卡片：淡出后再置为 GONE */
+    private fun hideChannelCard() {
         handler.removeCallbacks(hideCardRunnable)
         cardKind = CardKind.NONE
         channelCard.animate().cancel()
-        if (immediate || channelCard.visibility != View.VISIBLE) {
+        if (channelCard.visibility != View.VISIBLE) {
             channelCard.visibility = View.GONE
             channelCard.alpha = 1f
             channelCard.translationY = 0f
@@ -1279,20 +1309,25 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelDelayedRetry()
         retryBackoff.onPlaying(SystemClock.elapsedRealtime())
 
-        channel?.let { Channels.saveLastPid(this, it.pid) }
         qualityState.onPlaying(player.defn)?.let { Channels.saveLastDefn(this, it) }
 
         val wasSlowSwitch = slowSwitchShown
         isPlaying = true
+        loadingChannelPid = null
         stopLoadingPulse()
+        clearStickyCard()
         fadeOutCover()
         cancelSwitchHint()
 
         if (channel != null) {
-            channelDrawer?.setPlayingChannel(channel)
+            // 真正出画的是播放器挂着的那个台；channelIndex 可能已经被侧边栏预览滚到下一个了。
+            // 「记住上次观看」只能记确实出过画面的台，否则下次冷启动会恢复到一个从没播出来的台。
+            val played = player.channel ?: channel
+            Channels.saveLastPid(this, played.pid)
+            channelDrawer?.setPlayingChannel(played)
             if (drawerOpen) {
                 showedInitialOverlay = true
-                updatePreviewBounds(shrunk = true)
+                if (!drawerDragging) updatePreviewBounds(shrunk = true)
                 programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
             } else if (!showedInitialOverlay || wasSlowSwitch) {
                 showedInitialOverlay = true
@@ -1315,6 +1350,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun resumeIfPaused(): Boolean {
         if (player.playWhenReady) return false
         player.resume()
+        // 系统没把音频焦点还回来时 playWhenReady 仍是 false（ExoPlayer 同步更新）：
+        // 别把暂停卡片藏了，也别吞掉这次按键，否则用户按返回都退不出去
+        if (!player.playWhenReady) return false
         hideCardIf(CardKind.PAUSED)
         return true
     }
@@ -1381,6 +1419,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         clearStickyCard()
         player.stop()
         isPlaying = false
+        loadingChannelPid = null
         currentQualityName = ""
         programOverlay.updateQuality("")
         setCoverMessage(COPYRIGHT_TITLE, COPYRIGHT_SUBTITLE)
@@ -1410,6 +1449,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()
+        // 这一次起播已经结束（下面要么立刻重来，要么进入退避等待）；用户再点同一个台应该重新取流
+        loadingChannelPid = null
         val delayMs = retryBackoff.onFailure(SystemClock.elapsedRealtime())
         if (delayMs == 0L) {
             Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name}")
@@ -1507,6 +1548,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         SnapshotLoader.trim()
         stopLoadingPulse()
+        loadingChannelPid = null
         // 停页面不需要看到过渡：把可能在跑的形变收掉，直接对齐
         cancelPreviewAnimation()
         updatePreviewBounds(shrunk = false)
@@ -1549,7 +1591,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         const val EXTRA_DEFN = "defn"
 
         private const val TAG = "YspPlayer"
-        private const val CHANNEL_CARD_DURATION_MS = 3000L
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
         private const val COVER_FADE_MS = 150L

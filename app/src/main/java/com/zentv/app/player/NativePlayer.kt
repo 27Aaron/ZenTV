@@ -99,13 +99,16 @@ class NativePlayer(
     /** 当前视频宽高比（未出帧前按 16:9 兜底），供选台侧边栏展开时等比缩小画面使用 */
     val videoAspectRatio: Float
         get() = if (lastVideoWidth > 0 && lastVideoHeight > 0) {
-            lastVideoWidth.toFloat() / lastVideoHeight.toFloat()
+            lastVideoWidth * lastPixelRatio / lastVideoHeight
         } else {
             16f / 9f
         }
 
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
+
+    /** 像素宽高比（非方形像素的 SD 流，如 720×576 + 16:15，实际显示是 4:3） */
+    private var lastPixelRatio = 1f
     private var surfaceResetForGen = -1
     private var cornerRadiusPx = 0f
 
@@ -147,6 +150,9 @@ class NativePlayer(
 
     /** 上次从「放」变成「不放」的时刻 */
     private var pausedAt = SystemClock.uptimeMillis()
+
+    /** 当前是不是被别的应用的瞬态音频焦点压着（此时 playWhenReady 仍然是 true，不会走暂停回调） */
+    private var suppressedByFocus = false
 
     /** 上一次接着放的时候跳到直播最新位置的时刻，uptimeMillis */
     private var liveEdgeJumpAt = Long.MIN_VALUE / 4
@@ -213,6 +219,7 @@ class NativePlayer(
             )
             lastVideoWidth = videoSize.width
             lastVideoHeight = videoSize.height
+            lastPixelRatio = videoSize.pixelWidthHeightRatio.takeIf { it > 0f } ?: 1f
             listener.onVideoAspectChanged(videoAspectRatio)
             // 换台时如果新频道分辨率比旧频道小，复用硬解可能残留旧帧；按代数最多重建一次 Surface 与解码器
             if (shrank && surfaceResetForGen != gen) {
@@ -279,6 +286,34 @@ class NativePlayer(
                 }
                 return
             }
+            firstFrameTimer.resume(now)?.let { remainingMs ->
+                mainHandler.removeCallbacks(firstFrameRunnable)
+                mainHandler.postDelayed(firstFrameRunnable, remainingMs)
+            }
+            if (player.playbackState == Player.STATE_BUFFERING) scheduleStallCheck()
+            jumpToLiveEdgeIfNeeded(now - pausedAt)
+        }
+
+        /**
+         * 瞬态焦点丢失（来通知、语音助手等）只会改变 suppression reason，playWhenReady 仍是 true，
+         * 不会走 [onPlayWhenReadyChanged]。这里按暂停处理，把看门狗一起冻住：
+         * 否则别的应用一直占着焦点时，15 秒看门狗会把正常起播误判成断流或「就绪却不出帧」。
+         */
+        override fun onPlaybackSuppressionReasonChanged(suppressionReason: Int) {
+            if (!isAppliedCurrent()) return
+            val suppressed = suppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+            if (suppressed == suppressedByFocus) return
+            suppressedByFocus = suppressed
+            val now = SystemClock.uptimeMillis()
+            if (suppressed) {
+                pausedAt = now
+                firstFrameTimer.pause(now)
+                mainHandler.removeCallbacks(stallCheckRunnable)
+                mainHandler.removeCallbacks(firstFrameRunnable)
+                return
+            }
+            // 焦点回来了；如果页面同时也把播放器暂停了，交给 onPlayWhenReadyChanged 那条路径
+            if (!player.playWhenReady) return
             firstFrameTimer.resume(now)?.let { remainingMs ->
                 mainHandler.removeCallbacks(firstFrameRunnable)
                 mainHandler.postDelayed(firstFrameRunnable, remainingMs)
@@ -389,6 +424,7 @@ class NativePlayer(
         player.setVideoSurfaceView(surfaceView)
         lastVideoWidth = 0
         lastVideoHeight = 0
+        lastPixelRatio = 1f
     }
 
     /**
@@ -410,6 +446,7 @@ class NativePlayer(
     fun stop() {
         generation.stop()
         cancelWatchdogs()
+        suppressedByFocus = false
         player.stop()
     }
 
@@ -476,8 +513,12 @@ class NativePlayer(
                 .build(),
         )
         player.prepare()
+        // 换台时可能还压着别的应用的瞬态焦点：以播放器当前状态为准重新对齐，别沿用上一路的标志
+        suppressedByFocus = player.playbackSuppressionReason ==
+            Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
         val now = SystemClock.uptimeMillis()
-        firstFrameTimer.arm(now, WATCHDOG_TIMEOUT_MS, player.playWhenReady)?.let { delayMs ->
+        val running = player.playWhenReady && !suppressedByFocus
+        firstFrameTimer.arm(now, WATCHDOG_TIMEOUT_MS, running)?.let { delayMs ->
             mainHandler.removeCallbacks(firstFrameRunnable)
             mainHandler.postDelayed(firstFrameRunnable, delayMs)
         }
@@ -486,6 +527,13 @@ class NativePlayer(
     /** 现在是不是「要放」的状态（不一定是真在放，可能还在缓冲） */
     val playWhenReady: Boolean
         get() = player.playWhenReady
+
+    /**
+     * 最近一次交给播放器 / 正在取流的频道。
+     * 换台有 140ms 去抖，页面上的 channelIndex 可能已经滚到下一个台了；
+     * 回调里认「实际出画的是哪个台」要用这个，不能用 channelIndex。
+     */
+    val channel: Channel? get() = currentChannel
 
     fun pause() {
         player.playWhenReady = false
@@ -498,6 +546,7 @@ class NativePlayer(
     fun release() {
         if (released) return
         released = true
+        suppressedByFocus = false
         generation.stop()
         mainHandler.removeCallbacksAndMessages(null)
         resolveExecutor.shutdownNow()
