@@ -15,10 +15,24 @@ enum class DecoderMode {
     SOFTWARE,
 }
 
-/** 按设备记住播放相关的选择。默认自动，别让一次误操作改变所有人的播放路径 */
+/**
+ * 画面比例。
+ *
+ * - [FIT]：保持视频原始比例，屏幕比例对不上时留黑边（电视、长屏手机、4:3 电视都安全）；
+ * - [STRETCH]：铺满整屏，比例会被拉变形；
+ * - [CROP]：保持原始比例铺满整屏，超出的部分裁掉。
+ */
+enum class AspectMode {
+    FIT,
+    STRETCH,
+    CROP,
+}
+
+/** 按设备记住播放相关的选择。默认自动和适应屏幕，别让一次误操作改变所有人的播放路径 */
 object PlaybackSettings {
 
     private const val KEY_DECODER_MODE = "decoder_mode"
+    private const val KEY_ASPECT_MODE = "aspect_mode"
 
     fun decoderMode(context: Context): DecoderMode {
         val raw = prefs(context).getString(KEY_DECODER_MODE, null) ?: return DecoderMode.AUTO
@@ -28,6 +42,16 @@ object PlaybackSettings {
     fun saveDecoderMode(context: Context, mode: DecoderMode) {
         if (mode == decoderMode(context)) return
         prefs(context).edit().putString(KEY_DECODER_MODE, mode.name).apply()
+    }
+
+    fun aspectMode(context: Context): AspectMode {
+        val raw = prefs(context).getString(KEY_ASPECT_MODE, null) ?: return AspectMode.FIT
+        return AspectMode.values().firstOrNull { it.name == raw } ?: AspectMode.FIT
+    }
+
+    fun saveAspectMode(context: Context, mode: AspectMode) {
+        if (mode == aspectMode(context)) return
+        prefs(context).edit().putString(KEY_ASPECT_MODE, mode.name).apply()
     }
 
     private fun prefs(context: Context) =

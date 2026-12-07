@@ -3,6 +3,7 @@ package com.zentv.app
 import com.qq.taf.jce.JceInputStream
 import com.qq.taf.jce.JceOutputStream
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
+import com.zentv.app.data.AspectMode
 import com.zentv.app.data.SnapshotLoader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +129,63 @@ class SnapshotAndLayoutTest {
                 bottomReserved = 80,
                 aspectRatio = 16f / 9f,
             ),
+        )
+    }
+
+    @Test
+    fun fullScreenVideoRectLetterboxesTallAndWideScreens() {
+        // 16:9 电视：正好铺满，没有黑边
+        val tv = PlayerActivity.computeVideoRect(1920, 1080, 16f / 9f, AspectMode.FIT)
+        assertEquals(PlayerActivity.VideoRect(0, 0, 1920, 1080), tv)
+
+        // 4:3 电视放 16:9：上下留黑边，左右铺满
+        val tv43 = PlayerActivity.computeVideoRect(1440, 1080, 16f / 9f, AspectMode.FIT)
+        assertEquals(1440, tv43.width)
+        assertEquals(810, tv43.height)
+        assertEquals(0, tv43.left)
+        assertEquals(135, tv43.top)
+        assertEquals(16f / 9f, tv43.width.toFloat() / tv43.height.toFloat(), 0.02f)
+
+        // 20:9 长屏手机放 16:9：左右留黑边，上下铺满
+        val phone = PlayerActivity.computeVideoRect(2400, 1080, 16f / 9f, AspectMode.FIT)
+        assertEquals(1080, phone.height)
+        assertEquals(1920, phone.width)
+        assertEquals(0, phone.top)
+        assertEquals(240, phone.left)
+        assertEquals(16f / 9f, phone.width.toFloat() / phone.height.toFloat(), 0.02f)
+    }
+
+    @Test
+    fun stretchAndCropAlwaysUseTheWholeScreen() {
+        assertEquals(
+            PlayerActivity.VideoRect(0, 0, 1440, 1080),
+            PlayerActivity.computeVideoRect(1440, 1080, 16f / 9f, AspectMode.STRETCH),
+        )
+        assertEquals(
+            PlayerActivity.VideoRect(0, 0, 2400, 1080),
+            PlayerActivity.computeVideoRect(2400, 1080, 16f / 9f, AspectMode.CROP),
+        )
+        // 拉伸/裁剪不需要知道视频比例，异常比例也不会算出负数
+        assertEquals(
+            PlayerActivity.VideoRect(0, 0, 1920, 1080),
+            PlayerActivity.computeVideoRect(1920, 1080, 0f, AspectMode.CROP),
+        )
+    }
+
+    @Test
+    fun fitFallsBackTo16By9ForAnInvalidAspectAndNeverGoesNegative() {
+        // 还没出帧时 videoAspectRatio 是 16:9；异常值也按 16:9 兜底
+        val rect = PlayerActivity.computeVideoRect(1920, 1080, Float.NaN, AspectMode.FIT)
+        assertEquals(PlayerActivity.VideoRect(0, 0, 1920, 1080), rect)
+
+        val tiny = PlayerActivity.computeVideoRect(1, 1, 16f / 9f, AspectMode.FIT)
+        assertTrue(tiny.width >= 1 && tiny.height >= 1)
+        assertTrue(tiny.width <= 1 && tiny.height <= 1)
+
+        // 还没布局完：返回空矩形，调用方不能拿它去设 LayoutParams
+        assertEquals(
+            PlayerActivity.VideoRect(0, 0, 0, 0),
+            PlayerActivity.computeVideoRect(0, 1080, 16f / 9f, AspectMode.FIT),
         )
     }
 

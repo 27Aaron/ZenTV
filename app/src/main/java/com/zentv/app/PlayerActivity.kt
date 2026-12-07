@@ -32,7 +32,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import com.zentv.app.ckey.CKey
+import com.zentv.app.data.AspectMode
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.DecoderMode
@@ -134,6 +137,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var lastActualFn: String = ""
     private var currentQualityName: String = ""
     private var decoderMode: DecoderMode = DecoderMode.AUTO
+    private var aspectMode: AspectMode = AspectMode.FIT
     private var cardKind: CardKind = CardKind.NONE
 
     private val retryBackoff = RetryBackoff()
@@ -175,6 +179,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setDefn(initialDefn)
         decoderMode = PlaybackSettings.decoderMode(this)
         player.setDecoderMode(decoderMode)
+        aspectMode = PlaybackSettings.aspectMode(this)
+        player.setVideoScalingMode(aspectMode.scalingMode())
 
         programOverlay = ProgramOverlay(this)
         ProgramGuide.onUpdated = guideListener
@@ -197,10 +203,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onChannelPreview = { previewChannelInDrawer(it) },
             onQualitySelected = { selectQualityFromDrawer(it) },
             onDecoderModeSelected = { selectDecoderMode(it) },
+            onAspectModeSelected = { selectAspectMode(it) },
             onVisibilityChanged = { onDrawerVisibilityChanged(it) },
         )
         created.setDefinitions(lastDefinitions, lastActualFn)
         created.setDecoderMode(decoderMode)
+        created.setAspectMode(aspectMode)
         drawerHost.addView(created.view, fullScreenParams())
         created.updateLayoutForScreenWidth(rootView.width)
         channelDrawer = created
@@ -552,6 +560,26 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         loadChannel(channel, title = "正在切换解码方式", subtitle = "请稍候…")
     }
 
+    /** 画面比例即时生效，不用重新取流 */
+    private fun selectAspectMode(mode: AspectMode) {
+        if (mode == aspectMode) return
+        aspectMode = mode
+        PlaybackSettings.saveAspectMode(this, mode)
+        player.setVideoScalingMode(mode.scalingMode())
+        channelDrawer?.setAspectMode(mode)
+        Log.d(TAG, "aspect mode -> $mode")
+        updatePreviewBounds(shrunk = drawerOpen)
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun AspectMode.scalingMode(): Int =
+        if (this == AspectMode.CROP) {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+        } else {
+            // 适应屏幕和拉伸铺满都由解码器拉满 Surface；适应屏幕的 Surface 本身已经是视频比例
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        }
+
     private fun flushPendingDrawerSwitch() {
         val channel = pendingDrawerSwitchChannel
         if (channel != null) {
@@ -725,11 +753,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 侧边栏打开时把视频和不可播/加载遮罩一起等比缩到右侧中央，关掉时复原全屏 */
+    /** 侧边栏打开时把视频和不可播/加载遮罩一起等比缩到右侧中央，关掉时按画面比例复原全屏 */
     private fun updatePreviewBounds(shrunk: Boolean) {
         if (!shrunk) {
-            applyFullScreenBounds(player.view)
-            applyFullScreenBounds(cover)
+            val totalW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+            val totalH = rootView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            val rect = computeVideoRect(
+                screenWidth = totalW,
+                screenHeight = totalH,
+                aspectRatio = player.videoAspectRatio,
+                mode = aspectMode,
+            )
+            applyRectBounds(player.view, rect)
+            applyRectBounds(cover, rect)
             player.setVideoCornerRadius(0f)
             cover.setBackgroundColor(Color.BLACK)
             statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_TITLE_FULL_SP)
@@ -754,21 +790,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cover.background = shrunkCoverBackground
         statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_TITLE_SHRUNK_SP)
         statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_SHRUNK_SP)
-    }
-
-    private fun applyFullScreenBounds(target: View) {
-        val lp = target.layoutParams as? FrameLayout.LayoutParams ?: return
-        if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
-            lp.height != ViewGroup.LayoutParams.MATCH_PARENT ||
-            lp.leftMargin != 0 ||
-            lp.topMargin != 0
-        ) {
-            lp.width = ViewGroup.LayoutParams.MATCH_PARENT
-            lp.height = ViewGroup.LayoutParams.MATCH_PARENT
-            lp.leftMargin = 0
-            lp.topMargin = 0
-            target.layoutParams = lp
-        }
     }
 
     private fun applyRectBounds(target: View, rect: VideoRect) {
@@ -872,6 +893,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             player.setDefn(fallback.fn)
             loadChannel(channel)
         }
+    }
+
+    override fun onVideoAspectChanged(aspectRatio: Float) {
+        if (rootView.width <= 0 || rootView.height <= 0) return
+        updatePreviewBounds(shrunk = drawerOpen)
     }
 
     override fun onPlaying() {
@@ -1173,6 +1199,37 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (reason.isBlank()) return false
             if (reason.contains("版权") || reason.contains("受限") || reason.contains("停播")) return true
             return reason.startsWith("iretcode=") || reason.contains("liveinfo 无播放地址")
+        }
+
+        /**
+         * 全屏画面的位置和尺寸。
+         *
+         * 适应屏幕（[AspectMode.FIT]）按视频比例居中，屏幕比例对不上时留黑边；
+         * 拉伸铺满（[AspectMode.STRETCH]）和裁剪铺满（[AspectMode.CROP]）都占满整屏，
+         * 区别交给解码器的缩放方式：前者拉变形，后者保持比例裁掉溢出部分。
+         */
+        internal fun computeVideoRect(
+            screenWidth: Int,
+            screenHeight: Int,
+            aspectRatio: Float,
+            mode: AspectMode,
+        ): VideoRect {
+            if (screenWidth <= 0 || screenHeight <= 0) return VideoRect(0, 0, 0, 0)
+            if (mode != AspectMode.FIT) return VideoRect(0, 0, screenWidth, screenHeight)
+            val safeRatio = if (aspectRatio.isFinite() && aspectRatio > 0.2f && aspectRatio < 5f) {
+                aspectRatio
+            } else {
+                16f / 9f
+            }
+            return if (screenWidth.toFloat() / screenHeight.toFloat() > safeRatio) {
+                // 屏幕比视频宽（长屏手机）：左右留黑边
+                val width = (screenHeight * safeRatio).toInt().coerceIn(1, screenWidth)
+                VideoRect((screenWidth - width) / 2, 0, width, screenHeight)
+            } else {
+                // 屏幕比视频窄（4:3 电视）：上下留黑边
+                val height = (screenWidth / safeRatio).toInt().coerceIn(1, screenHeight)
+                VideoRect(0, (screenHeight - height) / 2, screenWidth, height)
+            }
         }
 
         /** 计算右侧缩小预览画面的居中位置和尺寸，保持视频原始比例不裁切、不与上下信息条重叠 */

@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.zentv.app.data.AspectMode
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.DecoderMode
@@ -52,6 +53,7 @@ class ChannelDrawer(
     private val onChannelPreview: (Channel) -> Unit,
     private val onQualitySelected: (YspClient.Definition) -> Unit,
     private val onDecoderModeSelected: (DecoderMode) -> Unit,
+    private val onAspectModeSelected: (AspectMode) -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit = {},
 ) {
 
@@ -70,6 +72,7 @@ class ChannelDrawer(
             when (entry) {
                 is SettingsEntry.Quality -> onQualitySelected(entry.definition)
                 is SettingsEntry.Decoder -> onDecoderModeSelected(entry.mode)
+                is SettingsEntry.Aspect -> onAspectModeSelected(entry.mode)
             }
         },
     )
@@ -422,6 +425,10 @@ class ChannelDrawer(
     /** 页面确认的解码方式，设置页拿它标当前选项 */
     fun setDecoderMode(mode: DecoderMode) {
         settingsPanel.setDecoderMode(mode)
+    }
+
+    fun setAspectMode(mode: AspectMode) {
+        settingsPanel.setAspectMode(mode)
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {

@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.zentv.app.data.AspectMode
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.YspClient
 
@@ -24,6 +25,10 @@ internal sealed interface SettingsEntry {
 
     data class Decoder(val mode: DecoderMode, val label: String) : SettingsEntry {
         override val key: String get() = "decoder:${mode.name}"
+    }
+
+    data class Aspect(val mode: AspectMode, val label: String) : SettingsEntry {
+        override val key: String get() = "aspect:${mode.name}"
     }
 }
 
@@ -94,6 +99,7 @@ internal class SettingsPanel(
     private var qualities: List<YspClient.Definition> = emptyList()
     private var currentFn: String = ""
     private var decoderMode: DecoderMode = DecoderMode.AUTO
+    private var aspectMode: AspectMode = AspectMode.FIT
     private var activeKeys: Set<String> = emptySet()
     private var focusedKey: String? = null
     private var focusedIndex = 0
@@ -130,6 +136,14 @@ internal class SettingsPanel(
     fun setDecoderMode(mode: DecoderMode) {
         if (decoderMode == mode) return
         decoderMode = mode
+        activeKeys = computeActiveKeys()
+        if (isVisible) updateRowStates()
+    }
+
+    /** 页面确认后的画面比例，同样只移动音浪 */
+    fun setAspectMode(mode: AspectMode) {
+        if (aspectMode == mode) return
+        aspectMode = mode
         activeKeys = computeActiveKeys()
         if (isVisible) updateRowStates()
     }
@@ -182,6 +196,7 @@ internal class SettingsPanel(
     private fun rebuild() {
         val qualityEntries = qualities.map { SettingsEntry.Quality(it) }
         val decoderEntries = DECODER_OPTIONS.map { (mode, label) -> SettingsEntry.Decoder(mode, label) }
+        val aspectEntries = ASPECT_OPTIONS.map { (mode, label) -> SettingsEntry.Aspect(mode, label) }
         sections = buildList {
             add(
                 Section(
@@ -191,6 +206,7 @@ internal class SettingsPanel(
                 ),
             )
             add(Section("解码方式", decoderEntries))
+            add(Section("画面比例", aspectEntries))
         }
         entries = sections.flatMap { it.entries }
         activeKeys = computeActiveKeys()
@@ -201,7 +217,12 @@ internal class SettingsPanel(
             return
         }
         var index = -1
-        for (key in listOfNotNull(focusedKey, qualityActiveKey(), decoderActiveKey())) {
+        for (key in listOfNotNull(
+            focusedKey,
+            qualityActiveKey(),
+            decoderActiveKey(),
+            aspectActiveKey(),
+        )) {
             val found = entries.indexOfFirst { it.key == key }
             if (found >= 0) {
                 index = found
@@ -217,6 +238,7 @@ internal class SettingsPanel(
         when (entry) {
             is SettingsEntry.Quality -> currentFn = entry.definition.fn
             is SettingsEntry.Decoder -> Unit
+            is SettingsEntry.Aspect -> Unit
         }
         activeKeys = computeActiveKeys()
     }
@@ -226,9 +248,12 @@ internal class SettingsPanel(
 
     private fun decoderActiveKey(): String = "decoder:${decoderMode.name}"
 
+    private fun aspectActiveKey(): String = "aspect:${aspectMode.name}"
+
     private fun computeActiveKeys(): Set<String> = buildSet {
         qualityActiveKey()?.let { add(it) }
         add(decoderActiveKey())
+        add(aspectActiveKey())
     }
 
     private fun render() {
@@ -285,6 +310,7 @@ internal class SettingsPanel(
     private fun labelOf(entry: SettingsEntry): CharSequence = when (entry) {
         is SettingsEntry.Quality -> entry.definition.name
         is SettingsEntry.Decoder -> entry.label
+        is SettingsEntry.Aspect -> entry.label
     }
 
     private fun recycleRows() {
@@ -439,6 +465,12 @@ internal class SettingsPanel(
             DecoderMode.AUTO to "自动（推荐）",
             DecoderMode.HARDWARE to "硬解",
             DecoderMode.SOFTWARE to "软解",
+        )
+
+        private val ASPECT_OPTIONS = listOf(
+            AspectMode.FIT to "适应屏幕（推荐）",
+            AspectMode.STRETCH to "拉伸铺满",
+            AspectMode.CROP to "裁剪铺满",
         )
 
         // 严格四色体系：纯黑 (#000000)、品牌红 (#FF4D4F)、纯白 (#FFFFFF)、中性灰

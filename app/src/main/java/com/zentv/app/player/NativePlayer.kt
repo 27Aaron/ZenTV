@@ -24,6 +24,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
@@ -75,6 +76,9 @@ class NativePlayer(
 
         /** 服务端下发了该频道的画质清单 */
         fun onDefinitions(definitions: List<YspClient.Definition>, currentFn: String)
+
+        /** 视频原始宽高比变了（首帧、换台换分辨率）。页面据此重排「适应屏幕」的画面区域 */
+        fun onVideoAspectChanged(aspectRatio: Float) {}
     }
 
     /** 当前请求的画质档位，取流参数 defn 的取值 */
@@ -102,6 +106,9 @@ class NativePlayer(
     private var lastVideoHeight = 0
     private var surfaceResetForGen = -1
     private var cornerRadiusPx = 0f
+
+    /** 当前给渲染器的缩放方式。默认拉满 Surface；「适应屏幕」时 Surface 本身已经是视频比例 */
+    private var videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
 
     private val player: ExoPlayer
 
@@ -206,6 +213,7 @@ class NativePlayer(
             )
             lastVideoWidth = videoSize.width
             lastVideoHeight = videoSize.height
+            listener.onVideoAspectChanged(videoAspectRatio)
             // 换台时如果新频道分辨率比旧频道小，复用硬解可能残留旧帧；按代数最多重建一次 Surface 与解码器
             if (shrank && surfaceResetForGen != gen) {
                 val url = appliedUrl ?: return
@@ -505,6 +513,28 @@ class NativePlayer(
     /** 解码偏好。只影响下一次起播；页面换档后会重新 load 当前频道 */
     fun setDecoderMode(mode: DecoderMode) {
         codecSelector.setMode(mode)
+    }
+
+    /**
+     * 视频画到 SurfaceView 上的缩放方式：SCALE_TO_FIT 拉满整个 Surface（会变形），
+     * SCALE_TO_FIT_WITH_CROPPING 保持原始比例铺满并裁掉溢出部分。
+     * 「适应屏幕」留黑边靠缩小画面区域实现，不走这里。
+     */
+    fun setVideoScalingMode(@C.VideoScalingMode mode: Int) {
+        if (videoScalingMode == mode) return
+        val renderer = videoRenderer() ?: return
+        videoScalingMode = mode
+        player.createMessage(renderer)
+            .setType(Renderer.MSG_SET_SCALING_MODE)
+            .setPayload(mode)
+            .send()
+    }
+
+    private fun videoRenderer(): Renderer? {
+        for (i in 0 until player.rendererCount) {
+            if (player.getRendererType(i) == C.TRACK_TYPE_VIDEO) return player.getRenderer(i)
+        }
+        return null
     }
 
     /** 换画质：重新取流；切换分辨率时重置解码器与 Surface，避免硬解缩小分辨率残留旧画面 */
