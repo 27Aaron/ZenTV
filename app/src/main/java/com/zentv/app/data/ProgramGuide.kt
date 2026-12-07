@@ -13,7 +13,8 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
- * 节目单缓存：一次请求覆盖全部频道，按服务端给的刷新间隔（`intervalSec`，现在是 3 分钟）缓存。
+ * 节目单缓存：一次请求覆盖全部频道，
+ * 按服务端给的刷新间隔（`intervalSec`，现在是 3 分钟）缓存。
  *
  * 节目单是锦上添花：取不到、过期都不影响播放，换台链路也不经过这里。
  */
@@ -22,7 +23,7 @@ object ProgramGuide {
     private const val TAG = "YspProgram"
     private const val KEY_GUID = "epg_guid"
 
-    /** 服务端没给、或者给了个离谱的刷新间隔时用它（服务端现在是 3 分钟） */
+    /** 服务端没给、或给了个离谱的刷新间隔时用它（服务端现在是 3 分钟） */
     internal const val DEFAULT_TTL_SEC = 180L
     internal const val MIN_TTL_SEC = 60L
     internal const val MAX_TTL_SEC = 1800L
@@ -100,7 +101,7 @@ object ProgramGuide {
 
     /**
      * 清掉已经跨日的单日节目单缓存和失败记录：
-     * 只保留今天和兜底目标日（18 点后是明天，否则是今天）的条目。
+     * 只留今天和兜底目标日（18 点后是明天，否则是今天）的条目，
      * 长期不关机的盒子不会因为每天跨日而越积越多。
      */
     internal fun pruneDailyCache(nowSec: Long = nowSec()) {
@@ -127,8 +128,8 @@ object ProgramGuide {
     ): Boolean = dateYmd == todayYmd || dateYmd == targetYmd
 
     /**
-     * 当前频道临近跨日没有「下一档」时，按需在后台拉取该频道的次日（或当日）全天节目单；
-     * 白天主列表已有下一档时完全不发请求，命中同日期缓存也不重复拉取。
+     * 当前频道临近跨日没有「下一档」时，按需在后台拉该频道的次日（或当日）全天节目单；
+     * 白天主列表已有下一档就不发请求，命中同日期缓存也不重复拉。
      */
     fun ensureNextProgram(pid: String, nowSec: Long = nowSec()) {
         if (pid.isEmpty()) return
@@ -187,7 +188,7 @@ object ProgramGuide {
             val endAt = safeAdd(item.startAt, item.durationSec)
             if (nowSec >= item.startAt && nowSec < endAt) return item
             // 节目单和实际播出常有几分钟出入，没有正好落在区间里的，取最近结束的那档。
-            // 结束太久的不算，那是这份节目单已经过期（比如一直取不到新的）。
+            // 结束太久的不算，那是这份节目单已经过期。
             if (item.startAt <= nowSec && nowSec < safeAdd(endAt, ENDED_GRACE_SEC) && endAt >= bestGraceEnd) {
                 bestGrace = item
                 bestGraceEnd = endAt
@@ -235,7 +236,7 @@ object ProgramGuide {
                     synchronized(this) {
                         failedAtMs = SystemClock.elapsedRealtime()
                     }
-                    // 自己抛的（带说明的 IllegalStateException）和网络错误（IOException）一行就够看；
+                    // 自己抛的（带说明的 IllegalStateException）和网络错误（IOException）一行就够看，
                     // 别的都是没料到的，带上堆栈才查得下去
                     if (t is IllegalStateException || t is IOException) {
                         Log.w(TAG, "节目单取不到: $t")
@@ -256,8 +257,8 @@ object ProgramGuide {
     }
 
     /**
-     * 设备 id。不用登录，服务端只要求它是个 32 位的字符串，
-     * 存下来保证这台机器每次用的是同一个（后台线程读取，内存缓存避免反复碰磁盘）。
+     * 设备 id。不用登录，服务端只要求是个 32 位字符串。
+     * 存下来保证这台机器每次用的是同一个（内存缓存，避免反复碰磁盘）。
      */
     private fun guid(appContext: Context): String {
         cachedGuid?.let { return it }

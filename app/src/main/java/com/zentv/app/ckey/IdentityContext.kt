@@ -8,7 +8,7 @@ import android.content.pm.PackageManager
 /**
  * 传给 cKey 引擎的 Context。
  *
- * 服务端按包名校验 cKey，所以这里报的是服务方登记的包名。
+ * 服务端按包名校验 cKey，这里报的是服务方登记的包名。
  * getPackageInfo 也必须能查到这个名字，否则引擎抛 NameNotFoundException，
  * JNI 层带着 pending exception 继续跑，ART 直接 abort 掉整个进程。
  */

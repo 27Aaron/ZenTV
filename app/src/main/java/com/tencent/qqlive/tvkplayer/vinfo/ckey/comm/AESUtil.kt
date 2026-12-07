@@ -10,11 +10,10 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 加解密工具，供引擎按类名+方法名调用（`de` / `ed3`）。
- * 类名和方法签名不能改。
+ * 加解密工具，供引擎按类名+方法名调用（`de` / `ed3`）。类名和方法签名不能改。
  *
- * 引擎可能传空指针过来，这时不能抛异常
- * （JNI 层带着没处理的异常往下跑，整个进程会被 ART 直接 abort），所以参数按可空处理，出错一律回 null。
+ * 引擎可能传空指针过来，这时不能抛异常：JNI 层带着没处理的异常往下跑，
+ * 整个进程会被 ART 直接 abort。参数按可空处理，出错一律回 null。
  */
 class AESUtil {
 

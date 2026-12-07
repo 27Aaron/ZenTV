@@ -10,11 +10,11 @@ fun interface JceFieldReader<T> {
 /**
  * JCE 报文读取器。
  *
- * 报文是一串「字段头 + 字段值」，字段头里的 tag 就是字段编号。
- * 结构体内部按 tag 递增排列，所以读第 N 个字段之前要先跳过前面的。
+ * 报文是一串「字段头 + 字段值」，字段头里的 tag 就是字段编号；
+ * 结构体内部按 tag 递增排列。
  *
  * 报文来自网络，按不可信的数据对待：长度、嵌套深度、剩余字节数都对得上才往下读，
- * 对不上抛 [JceDecodeException]。不会照着报文里报的长度去分配内存。
+ * 对不上抛 [JceDecodeException]，也不照报文里报的长度分配内存。
  */
 class JceInputStream private constructor(private val buffer: ByteBuffer) {
 
@@ -281,7 +281,7 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
 
     /**
      * 看一眼下一个字段头，位置不动，结果写入 [headType]/[headTag]/[headSize]。
-     * 正常到头（0 字节剩余）返回 false；两字节头被截断（高 4 位是 15 但缺第二个字节）抛异常。
+     * 到头（0 字节剩余）返回 false；两字节头被截断（高 4 位是 15 却缺第二个字节）抛异常。
      */
     private fun peekHead(): Boolean {
         val pos = buffer.position()
@@ -308,8 +308,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     /**
      * 跳到 tag 指定的字段；字段不存在返回 false。
      *
-     * 数据到头了算「不存在」：最外层的结构体是不带结束标记的，后面没有字段了就是到头了。
-     * 但要是跳到一半发现某个字段的长度跟数据对不上，那是报文坏了，照常抛异常。
+     * 数据到头了算「不存在」：最外层的结构体不带结束标记，后面没有字段就是到头了。
+     * 跳到一半发现某个字段的长度跟数据对不上，是报文坏了，照常抛异常。
      */
     private fun skipToTag(tag: Int): Boolean {
         while (peekHead()) {

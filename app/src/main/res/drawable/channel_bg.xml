@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  侧边栏列表条目背景：无边框无方框，选中焦点通过红色文字本身明确表达；
-  仅保留触屏按压时的极轻无边框压感反馈。
+  侧边栏列表条目背景：无边框无方框，选中状态由红色文字本身表达；
+  只保留触屏按压时的极轻无边框压感反馈。
 -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_pressed="true">

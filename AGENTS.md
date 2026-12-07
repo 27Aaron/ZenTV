@@ -1,9 +1,8 @@
 ## 项目是什么
 
-一个在 Android TV 上观看直播电视的应用，也能在安卓手机上使用（手机上也是横屏）。
-面向家里长辈：目标是让老旧设备跑得动，操作简单。
+在 Android TV 上看直播电视的应用，安卓手机上也能用（横屏）。面向家里长辈：老旧设备跑得动，操作简单。
 
-仓库已初始化 Android 工程，可构建出可安装的 APK，已在电视和手机模拟器上验证选频道、换台和直播播放。
+仓库是可构建的 Android 工程，产出可安装的 APK，已在电视和手机模拟器上验证过选台、换台和直播播放。
 
 ## 构建与运行
 
@@ -21,7 +20,19 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒。
 
-**VSCode 的 Kotlin 插件（JetBrains 的 Kotlin LSP）的「问题」面板比命令行编译严，面板要保持干净**：
+**开发环境可以用 `flake.nix`**：`nix develop` 进去之后 JDK 21、`adb`、`apksigner` 都在 PATH 里，
+不用开 Android Studio，也不用设 `JAVA_HOME`；重生成图标时用 `nix develop .#icons`（带 Pillow 和 numpy 的 Python）。
+**`flake.nix` 和 `flake.lock` 必须是 git 跟踪的文件**：nix 只看得到 git 跟踪的文件，新加的还没 `git add` 的话 `nix develop` 会报找不到。
+
+**测播放必须用 release 构建验一遍**：debug 下 cKey 一定是 682，R8 改掉类名就会掉到 607 → CDN 403。
+在根目录放未跟踪的 `keystore.properties` 或设 `ZENTV_KEYSTORE_*` 环境变量后，`assembleRelease` 直接产出已签名的 `app-release.apk`；没配时产出 `app-release-unsigned.apk`（可手动 `apksigner sign`）。
+
+AGP 9 内置 Kotlin 编译，不要再引入 `org.jetbrains.kotlin.android` 插件。AGP 9 也不再压缩 PNG，位图存成什么样子就原样进包。
+Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` 里，换版本时照着发布页一起改。
+
+### VSCode 的 Kotlin 插件
+
+插件（JetBrains 的 Kotlin LSP）的「问题」面板比命令行编译严，面板要保持干净：
 它报的检查项大多只在插件里有，`compileDebugKotlin` 不报的不代表面板不报（清理这批警告之前面板里有 15 条，命令行只报出其中 1 条）。
 改完 Kotlin 代码（包括 `.gradle.kts`）跑一遍，有警告时退出码是 1：
 
@@ -38,17 +49,6 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 有两处去不掉、只能压掉，理由写在代码里：`TRIM_MEMORY_RUNNING_LOW`（Android 14 及以前还会发）和
 自定义 `Drawable` 的 `getOpacity()`（基类里它还是抽象方法）。
 
-**开发环境可以用 `flake.nix`**：`nix develop` 进去之后 JDK 21、`adb`、`apksigner` 都在 PATH 里，
-不用开 Android Studio，也不用设 `JAVA_HOME`；重生成图标时用 `nix develop .#icons`（带 Pillow 和 numpy 的 Python）。
-**`flake.nix` 和 `flake.lock` 必须是 git 跟踪的文件**：nix 只看得到 git 跟踪的文件，新加的还没 `git add` 的话 `nix develop` 会报找不到。
-
-**测播放必须用 release 构建验一遍**：debug 下 cKey 一定是 682，R8 改掉类名就会掉到 607 → CDN 403。
-在根目录放未跟踪的 `keystore.properties` 或设 `ZENTV_KEYSTORE_*` 环境变量后，`assembleRelease` 会直接产出已签名的 `app-release.apk`；没配时仍产出 `app-release-unsigned.apk`（可手动 `apksigner sign`）。
-
-AGP 9 内置 Kotlin 编译，不要再引入 `org.jetbrains.kotlin.android` 插件。AGP 9 也不再压缩 PNG，位图存成什么样子就原样进包。
-
-Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` 里，换版本时照着发布页一起改。
-
 模拟器上有两个已知现象，都不是应用的 bug：
 
 - **API 37 手机镜像**：`c2.goldfish.h264.decoder` 建得起来、一喂就报错（镜像的 SELinux 策略拦住了硬解服务）。
@@ -58,49 +58,41 @@ Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` �
 
 ## 代码结构
 
-- 单 module：`app/`。没有多模块拆分，也没有依赖注入框架。
-- 界面上的文字直接写在代码里（只有中文）；`res/values/strings.xml` 里只有应用名 `ZenTV`，给清单和启动器用。
-- `data/Channel.kt`：频道数据结构和仓库，从 `assets/channels.json` 加载全部 53 个免费频道（按分组归拢），
-  记住上次观看的频道和上次选的画质。
+单 module：`app/`，没有多模块拆分，也没有依赖注入框架。
+界面上的文字直接写在代码里（只有中文）；`res/values/strings.xml` 里只有应用名 `ZenTV`，给清单和启动器用。
+
+- `data/Channel.kt`：频道数据结构和仓库，从 `assets/channels.json` 加载全部 53 个免费频道（按分组归拢），记住上次观看的频道和上次选的画质。
 - `data/Http.kt`：取流和节目单共用的 HTTP：UA、超时、响应体上限只在这里定一次。阻塞调用，只能在后台线程用。
 - `data/YspClient.kt`：请求 `liveinfo.ysp.cctv.cn`（**DLNA 通道**）拿播放地址，37 个参数，参数值原样拼进 query 不做 URL 编码。
 - `data/ProgramClient.kt`：节目单的 JCE 请求和解包；`data/ProgramGuide.kt`：节目单缓存和「现在/下一档」的判断；
-  `data/DailyProgramClient.kt`：临近跨日时按需拉某个频道的单日全天节目单。细节见下面「节目单」一节。
-- `data/SnapshotLoader.kt`：侧边栏节目快照的加载与缓存：降采样到 320×180、按字节计的 3 MB LRU、60 秒静默刷新、
-  相同 URL 并发去重；退后台或内存吃紧时 `trim()` 连缓存和排队任务一起放掉。
-- `PlayerActivity.kt`：唯一入口和播放页壳子，启动直达上次观看频道（首次为 CCTV1），负责沉浸式全屏、保持亮屏、
-  黑色加载遮罩、底部居中的频道卡片、全屏画面按比例铺（适应 / 拉伸 / 裁剪）、遥控器按键与触屏手势换台、
-  按两次返回退出、自动恢复和重试退避。
-  侧边栏第一次打开时才创建；退后台、`onTrimMemory`/`onLowMemory` 时释放快照；根布局尺寸变化时重排侧边栏和右侧预览。
-- `ChannelDrawer.kt`：播放页左侧半透明选台侧边栏，确定键/菜单键呼出，支持左右切换分组（央视 / 卫视 / 国际 / 设置），
-  展开后常驻，按确定/返回/菜单键或点右侧区域收起。最后一页是 `SettingsPanel`：画质、解码方式、画面比例分组展示。
-  滚轮每 15 秒推进正在播的进度；长频道名在音浪前省略；上下边缘的过渡槽位按露出比例淡出，静止时不露残字。
-- `SettingsPanel.kt`：设置页的分组列表和交互。每组一行三项横排，画质格的主名字下面跟一行小号分辨率；
-  面板窄时整页统一缩一档字号。上下左右键在选项格里移动；刚进设置页光标先停在顶部的「设置」标签上，按往下才进选项格，
-  在标签上按左右切分组；
-  确定键第一下让选项生效并保存，第二下（同一个选项已经在生效）才收起侧边栏。
-  生效中和光标停着的选项都是红字，光标再加粗、主名字下面多一条红色短底杠。
-  选项多时自动把光标行滚到可见位置，底部固定显示版本号。`PlayingBarsView.kt`：频道滚轮用的红色音浪。
+  `data/DailyProgramClient.kt`：临近跨日时按需拉某个频道的单日全天节目单。
+- `data/SnapshotLoader.kt`：侧边栏节目快照的加载与缓存：降采样到 320×180、按字节计的 3 MB LRU、60 秒静默刷新、相同 URL 并发去重；退后台或内存吃紧时 `trim()` 连缓存和排队任务一起放掉。
 - `data/PlaybackSettings.kt`：按设备记住解码方式和画面比例（`ysp_prefs` 里的 `decoder_mode` / `aspect_mode`）。
+- `PlayerActivity.kt`：唯一入口和播放页壳子，启动直达上次观看频道（首次为 CCTV1），负责沉浸式全屏、保持亮屏、
+  黑色加载遮罩、底部居中的频道卡片、全屏画面按比例铺、遥控器按键与触屏手势换台、按两次返回退出、自动恢复和重试退避。
+  侧边栏第一次打开时才创建；退后台、`onTrimMemory`/`onLowMemory` 时释放快照；根布局尺寸变化时重排侧边栏和右侧预览。
+- `ChannelDrawer.kt`：播放页左侧半透明选台侧边栏，确定键/菜单键呼出，左右键切换分组（央视 / 卫视 / 国际 / 设置），
+  展开后常驻，按确定/返回/菜单键或点右侧区域收起。最后一页是 `SettingsPanel`。
+  滚轮每 15 秒推进正在播的进度；长频道名在音浪前省略；上下边缘的过渡槽位按露出比例淡出，静止时不露残字。
+- `SettingsPanel.kt`：设置页的分组列表和交互。每组一行三项横排，画质格的主名字下面跟一行小号分辨率；面板窄时整页统一缩一档字号。详见下面「设置页」。
+- `PlayingBarsView.kt`：频道滚轮用的红色音浪。
 - `UiExt.kt`：通用的 `dp()` 换算、`isTv()` 和沉浸式隐藏系统栏工具。
+- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、解码偏好、画面缩放方式、视频比例回调和音频焦点都在这里。
+- `player/VendorCodecSelector.kt`：解码器清单的排序，以及「出过事就换人」的记录。详见下面「看门狗和解码器」。
+- `player/AudioCapability.kt`：判断某一档的音轨放不放得出来。
+- `ckey/`：cKey 生成与身份处理（`CKey.kt` / `BssIdentity.kt` / `IdentityContext.kt` / `IdentityPm.kt`）。详见下面「身份」。
 - `com/qq/taf/jce/`：JCE 报文的编解码（`JceInputStream` / `JceOutputStream` / `JceStruct`）；
   `com/tencent/videolite/android/datamodel/cctvjce/`：节目单用到的报文结构。
-- `ckey/`：cKey 生成与身份处理（`CKey.kt` / `BssIdentity.kt` / `IdentityContext.kt` / `IdentityPm.kt`）。
-  细节见下面「身份」一节。
-- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、解码偏好、
-  画面缩放方式、视频比例回调和音频焦点都在这里。
-- `player/VendorCodecSelector.kt`：解码器清单的排序，以及「出过事就换人」的记录。见下面「看门狗和解码器」一节。
-- `player/AudioCapability.kt`：判断某一档的音轨放不放得出来。
 - `com/tencent/qqlive/tvkplayer/vinfo/ckey/`：cKey 的 JNI 桥和 guard 的 Kotlin 实现（`CKeyFacade` / `CKeyGuard` / `GuardCodec` / `comm/`）。
   **这些类名和引擎侧一一对应，不能改名**，见 `app/proguard-rules.pro`。
-- `tools/`：不进安装包的脚本。`icons/build.py` 生成图标和横幅（见「图标和电视横幅」），
-  `libstdcxx-stub/` 是 libstdc++ 桩的源码和编译脚本（见「身份」），
-  `kotlin-warnings/lspdiag.py` 列出 Kotlin 插件「问题」面板里的警告（见「构建与运行」）。
+- `tools/`：不进安装包的脚本。`icons/build.py` 生成图标和横幅，`libstdcxx-stub/` 是 libstdc++ 桩的源码和编译脚本，
+  `kotlin-warnings/lspdiag.py` 列出 Kotlin 插件「问题」面板里的警告。
 - `app/src/test/`：电脑上跑的单元测试，不进安装包。
 
 ## 播放链路
 
-1. `CKey.init()` 初始化 cKey 引擎（`GenCKey`，在 `.so` 里）。设备指纹注册（`registerEstAsync`）要联网，放后台线程，不挡启动；
+1. `CKey.ensureReady()` 初始化 cKey 引擎（`GenCKey`，在 `.so` 里），后台取流线程上调用。
+   主线程只提前调 `CKey.prepare()` 记下身份上下文，不加载 `.so`；设备指纹注册（`registerEstAsync`）要联网，放后台线程，不挡启动；
 2. `YspClient.resolve()` 拿服务器时间（最近 10 分钟对过就直接外推，不重复请求）→ 生成 cKey → 请求 liveinfo
    → 拿到一条 `_dlna.m3u8`（普通 TS）；
 3. ExoPlayer 直接解，直接出画。
@@ -113,9 +105,8 @@ Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` �
 
 网页方案（WebView + `assets/player.js` + 央视频播放页）**已整体删除**，不要再捡回来：
 
-- 网页链路的分片在 TS 层加了扰，要靠页面自带的 WASM 还原，页面还强制要求 WASM
-  （`isWasmSupported()` 为假直接报 `100_wasm`）。塞给 ExoPlayer 必然绿屏，
-  所以「隐藏 WebView 解析地址 + ExoPlayer」的混合方案不成立。
+- 网页链路的分片在 TS 层加了扰，要靠页面自带的 WASM 还原，页面还强制要求 WASM（`isWasmSupported()` 为假直接报 `100_wasm`）。
+  塞给 ExoPlayer 必然绿屏，所以「隐藏 WebView 解析地址 + ExoPlayer」的混合方案不成立。
 - 网页端慢在多付了三件事的时间：WASM 解码 + MSE 管道重建 + JS 播放器重启。
 
 **换台是无缝的**：上一路一直放到新流首帧出来才让位。超过 1.2 秒还没出画面，底部居中的卡片换成常驻的
@@ -123,9 +114,8 @@ Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` �
 **只有真正出过画面的频道和画质才被记住**：换到一个放不出来的台就退出，下次不该还停在那里。
 
 **换台实测（模拟器，release 构建）：按键到新画面 188 ~ 1000 ms。**
-同一台设备 1080P 均值 434 ms、720P 均值 836 ms（各 8 次）：
-画质档位对耗时没有明显影响，差的是 **CDN 首片什么时候到**，
-不是代码慢也不是分辨率（拆时间轴：cKey 22 ms + liveinfo 40 ms，剩下的全在等第一个分片）。
+同一台设备 1080P 均值 434 ms、720P 均值 836 ms（各 8 次）：画质档位对耗时没有明显影响，
+差的是 **CDN 首片什么时候到**，不是代码慢也不是分辨率（拆时间轴：cKey 22 ms + liveinfo 40 ms，剩下的全在等第一个分片）。
 
 ## 出错恢复
 
@@ -211,8 +201,7 @@ minSdk 21 时 AGP 默认就是这么打的，`build.gradle.kts` 里写明了，�
 **cleartext**：CDN 那边是 HTTP，`targetSdk 37` 默认禁明文，靠 `res/xml/network_security_config.xml` 放行
 `ysp.cctv.cn` / `yangshipin.cn`。
 
-正式包名为 `com.zentv.app`，应用名为 `ZenTV`。**包名不影响 cKey 身份**，
-那几处身份字段是固定值，不看我们自己的包名。
+正式包名为 `com.zentv.app`，应用名为 `ZenTV`。**包名不影响 cKey 身份**，那几处身份字段是固定值。
 
 ## 设置页
 
@@ -220,14 +209,14 @@ minSdk 21 时 AGP 默认就是这么打的，`build.gradle.kts` 里写明了，�
 
 - **上下左右键在选项格里移动**：上下换行时尽量保持列号，左右只在同一行里走，到行头/行尾就停住，
   不循环、也不切分组；离开设置页走返回、菜单或第二下确定。分组标题不在选项格里，上下键自然跳过。
-  最上面一行是顶部的「设置」标签（见下面「光标默认在标签上」）；光标在选项格里时，左右键到不了别的标签，
+  最上面一行是顶部的「设置」标签（见下面「光标默认在标签上」）；光标在选项格里时左右键到不了别的标签，
   要用左右键切分组，得先把光标挪回标签。
 - **确定键分两下**：第一下让光标停着的选项生效并保存，设置页留着，方便接着调下一项；
   再按一下同一个选项（它已经是生效中的那个）才收起侧边栏、回到全屏播放。
   光标还停在「设置」标签上时按确定不算这两下，它只是进选项格，和按往下一样。
   画质原来跟着光标即时切换，但设置页有三个分组，从画质往下走到解码方式会经过其他画质档位，
   半路把画质改掉很难察觉；统一改成确认后生效。滚轮换台仍然保持光标即切。
-- 选中项（生效中或光标停着）整格标红，画质下面那行分辨率也跟着红；光标再加粗。
+- 生效中的选项和光标停着的选项都是红字，光标那格再加粗，画质下面那行分辨率也跟着红。
 - **短底杠只标光标**：光标停着的那一格，主名字下面有一条红色短底杠，生效中的选项没有。
   只差粗细的话，电视上离远了分不清「在用」和「要选」。这条杠和频道分组标签下的是同一条
   （`ChannelDrawer.cursorBar`，14×2dp），尺寸和颜色只在那里定一次；
@@ -322,7 +311,7 @@ JCE 那套代码不靠反射：报文结构都是直接 new 出来填字段，�
 - 屏幕不是 16:9 时（长屏手机、4:3 电视），画面怎么铺由设置页的「画面比例」决定，默认适应屏幕、留黑边不变形。
 - 手机上的操作：轻点屏幕呼出选台侧边栏，上滑下一个台、下滑上一个台，连按两次返回退出。
 - 侧边栏里的条目**点一下就选**。系统的默认做法是「点一下还没聚焦的条目只拿焦点、不算点击」，得点第二次；
-  `ChannelDrawer.createListItem` 在抬手之前先把焦点拿了，这一下才照常算点击。
+  频道行建成 `isFocusable = false`（`ChannelDrawer.createChannelRow`），不参与焦点，抬手就照常算点击。
 - Android 12 起的系统启动图（`values-v31/themes.xml`）底色指定成黑的，不然手机上启动时会白闪一下。
 
 ## 图标和电视横幅

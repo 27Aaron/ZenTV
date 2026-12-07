@@ -13,14 +13,15 @@ import java.lang.reflect.Method
 /**
  * cKey 引擎的身份字段。
  *
- * 引擎在初始化时把身份写进自己的一块数据区，之后每次生成 cKey 都从那里取。
+ * 引擎初始化时把身份写进自己的一块数据区，之后每次生成 cKey 都从那里取。
  * 服务端按 cKey 里的身份校验，对不上就拒（iretcode:32）。
  * 这里用 Unsafe 把那几个位置改成服务方登记的值，跟我们自己 APK 的签名无关。
  *
- * 只在初始化之后和每次生成 cKey 之前各对一遍（见 [CKey.init] 和 [CKey.generate]）：
- * 实测引擎初始化完之后就不再动这些位置，所以不用起线程一直盯着改。
+ * 只在初始化之后和每次生成 cKey 之前各对一遍
+ * （见 [CKey.ensureReady] 和 [CKey.generate]）：
+ * 实测引擎初始化完之后就不再动这些位置，不用起线程一直盯着改。
  *
- * 位置跟 .so 的版本绑定，换版本要同步更新。
+ * 位置跟 .so 版本绑定，换版本要同步更新。
  */
 object BssIdentity {
 
@@ -78,10 +79,9 @@ object BssIdentity {
     private var putInt: Method? = null
     private var is64Bit: Boolean = false
 
-    /** Unsafe 对象；还没拿到就是 null */
     private var unsafe: Any? = null
 
-    /** 已经写过一次。之后还对不上，就不是初始化那一下造成的 */
+    /** 已经写过一次；之后还对不上，就不是初始化那一下造成的 */
     private var patched = false
 
     private fun detect64Bit(cls: Class<*>, instance: Any): Boolean {
@@ -163,7 +163,7 @@ object BssIdentity {
 
     /**
      * 把身份字段改成登记的值。返回 true 表示已全部就位。
-     * 已经都对的时候只读不写，所以每次生成 cKey 之前调一遍也不费事。
+     * 都对的时候只读不写，每次生成 cKey 之前调一遍也不费事。
      */
     @Synchronized
     fun apply(): Boolean {
@@ -247,8 +247,8 @@ object BssIdentity {
     }
 
     /**
-     * 4 字节对齐的 int 版读取校验：支持任意非对齐偏移（例如 ARM64 上的 14401），
-     * 每次只访问 4 字节对齐地址，逐字节比对字符串和结尾 NUL。
+     * 4 字节对齐的 int 版读取校验：支持任意非对齐偏移（如 ARM64 上的 14401），
+     * 只访问 4 字节对齐地址，逐字节比对字符串和结尾 NUL。
      */
     internal fun slotMatchesWords(
         addr: Long,

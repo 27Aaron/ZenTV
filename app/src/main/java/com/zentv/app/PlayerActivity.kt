@@ -52,7 +52,7 @@ import com.zentv.app.player.RetryBackoff
 import kotlin.math.abs
 
 /**
- * 播放页：全屏窗口、加载遮罩、右下角频道提示、遥控器换台按键。
+ * 播放页：全屏窗口、加载遮罩、底部居中的频道提示、遥控器换台按键。
  * 底层播放交给 [NativePlayer]。
  */
 class PlayerActivity : Activity(), NativePlayer.Listener {
@@ -88,10 +88,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         loadChannel(channel, title = "正在重新连接 ${channel.name}", subtitle = "请稍候…")
     }
 
-    /**
-     * 无缝换台/换画质超过一会儿还没出画面，在信息浮层的频道名旁挂上加载胶囊并且不自动隐藏，
-     * 免得以为按键没反应。
-     */
+    /** 换台/换画质超时未出画：频道名旁挂加载胶囊，且不自动收起，免得以为按键没反应 */
     private val slowSwitchRunnable = Runnable {
         if (switchingTo == null) return@Runnable
         slowSwitchShown = true
@@ -99,7 +96,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.showLoading(channel, switchHintLabel)
     }
 
-    /** 侧边栏按上下键快速连切频道时，140ms 去抖后再发起取流，避免连按几下发出一串请求 */
+    /** 上下键连切频道时去抖 140ms 再取流，免得连按几下发出一串请求 */
     private var pendingDrawerSwitchChannel: Channel? = null
     private val drawerSwitchRunnable = Runnable {
         val channel = pendingDrawerSwitchChannel ?: return@Runnable
@@ -107,7 +104,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         commitChannelSwitch(channel)
     }
 
-    /** 根容器尺寸变化后的重排推迟到当前 layout 结束之后执行，避免在 OnLayoutChangeListener 里改 LayoutParams 被吞 */
+    /**
+     * 根容器尺寸变化后的重排推迟到当前 layout 结束后执行，
+     * 避免在 OnLayoutChangeListener 里改 LayoutParams 被吞
+     */
     private val rootReflowRunnable = Runnable { onRootSizeChanged() }
 
     /** 节目单到了刷新侧边栏和播放页浮层。存成变量，销毁时只清掉自己挂的那个 */
@@ -116,7 +116,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.refresh()
     }
 
-    /** 网络一恢复就重连，不用干等退避计时。回调在系统的线程上，转回主线程再动界面 */
+    /** 网络一恢复就重连，不用干等退避计时。回调在系统线程上，转回主线程再动界面 */
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             handler.post { retryIfWaiting() }
@@ -192,7 +192,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 侧边栏第一次要打开时才创建，把 7 行滚轮视图和缩略图绑定推迟到用户真的按了确定键 */
+    /** 侧边栏第一次要打开时才创建，7 行滚轮视图和缩略图绑定推迟到用户按确定键 */
     private fun ensureChannelDrawer(): ChannelDrawer {
         channelDrawer?.let { return it }
         val created = ChannelDrawer(
@@ -547,7 +547,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /**
      * 换解码方式：按设备记住，重新起播当前频道让新清单生效。
-     * 严格档位只在该类解码器里选；AUTO 保留完整的硬解 → 软解兜底。
+     * 严格档位只在该类解码器里选；AUTO 保留硬解 → 软解兜底。
      */
     private fun selectDecoderMode(mode: DecoderMode) {
         if (mode == decoderMode) return
@@ -664,7 +664,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 加载/重连时让顶部红杠轻轻呼吸；停播或报错时保持静止，两种状态一眼能分出来 */
+    /** 加载/重连时让顶部红杠呼吸；停播或报错时保持静止，两种状态一眼分得出来 */
     private fun startLoadingPulse() {
         statusAccent.alpha = 1f
         val animator = accentPulse ?: ObjectAnimator.ofFloat(statusAccent, View.ALPHA, 1f, 0.35f).apply {
@@ -1022,7 +1022,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setDefn(decision.targetFn)
         currentQualityName = lastDefinitions.firstOrNull { it.fn == decision.targetFn }?.name.orEmpty()
         programOverlay.updateQuality(currentQualityName)
-        // 设置页还开着时撤回到原来那一档，把选中状态也改回去，免得红色停在放不出来的档位上
+        // 设置页还开着时撤回到原来那一档，把选中状态改回去，免得红色停在放不出来的档位上
         channelDrawer?.setDefinitions(lastDefinitions, decision.targetFn)
         if (decision.needsReload) {
             loadChannel(channel)
@@ -1093,7 +1093,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // RUNNING_LOW 这一档从 API 35 起废弃，但 Android 14 及以前的系统还会发，老盒子要靠它放掉快照
+        // RUNNING_LOW 这一档从 API 35 起废弃，但 Android 14 及以前还会发，老盒子靠它放掉快照
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             SnapshotLoader.trim()
@@ -1207,7 +1207,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         /**
          * 全屏画面的位置和尺寸。
          *
-         * 适应屏幕（[AspectMode.FIT]）按视频比例居中，屏幕比例对不上时留黑边；
+         * 适应屏幕（[AspectMode.FIT]）按视频比例居中，比例对不上时留黑边；
          * 拉伸铺满（[AspectMode.STRETCH]）和裁剪铺满（[AspectMode.CROP]）都占满整屏，
          * 区别交给解码器的缩放方式：前者拉变形，后者保持比例裁掉溢出部分。
          */

@@ -32,12 +32,13 @@ import com.zentv.app.data.ProgramGuide
 import java.util.TimeZone
 
 /**
- * 播放页信息浮层（TV & 手机横屏通用）：
- * - 顶部柔和羽化半透遮罩：左上角「频道名 + 轻磨砂画质标签（以及慢换台状态）」，右上角「服务器校对时钟」；
- * - 底部柔和羽化半透遮罩：当前节目名 + 起止时间、央视红微渐变细进度条（纯展示不可拖动）、下一档预告。
+ * 播放页信息浮层（TV 与手机横屏通用）：
+ * - 顶部羽化半透遮罩：左上「频道名 + 画质标签（以及慢换台状态）」，右上「服务器校对时钟」；
+ * - 底部羽化半透遮罩：当前节目名 + 起止时间、央视红微渐变细进度条（纯展示不可拖动）、
+ *   下一档预告。
  *
- * 采用多段缓动曲线渐变（无硬边框、无悬浮黑块），在老旧设备的 SurfaceView 硬解画面上也能获得
- * 自然融进画面的虚化暗角质感；整个浮层不拦截触摸和焦点，选台侧边栏展开时自动避让停靠到右侧。
+ * 用多段缓动曲线渐变（无硬边框、无悬浮黑块），老旧设备的 SurfaceView 硬解画面上也是虚化暗角。
+ * 浮层不拦截触摸和焦点，选台侧边栏展开时自动避让停靠到右侧。
  */
 class ProgramOverlay(private val context: Context) {
 
@@ -173,8 +174,9 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        // 频道名再长也要给画质/状态胶囊和时钟让位：名字用省略号收尾，别把后面的信息挤出屏幕；
-        // 推迟到当前 layout 结束之后再改 maxWidth，避免在 OnLayoutChangeListener 里直接 requestLayout 被丢弃
+        // 频道名再长也要给画质/状态胶囊和时钟让位，超出用省略号收尾；
+        // 推迟到当前 layout 结束后再改 maxWidth，
+        // 避免在 OnLayoutChangeListener 里 requestLayout 被丢弃
         val headerReflow = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val expected = computeChannelNameMaxWidth()
             if (expected > 0 && channelNameView.maxWidth != expected) {
@@ -589,7 +591,7 @@ class ProgramOverlay(private val context: Context) {
             paint.colorFilter = colorFilter
         }
 
-        // 基类的 getOpacity 从 API 29 起废弃，但仍然是抽象方法，不实现编不过；它没有可替代的写法，所以 replaceWith 留空
+        // getOpacity 从 API 29 起废弃，但仍是抽象方法，不实现编不过；没有替代写法，replaceWith 留空
         @Deprecated("Deprecated in Java", replaceWith = ReplaceWith(""))
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
@@ -688,7 +690,7 @@ class ProgramOverlay(private val context: Context) {
         private const val SHADOW_DY = 1.5f
         private const val SHADOW_COLOR = 0xD9000000.toInt()
 
-        // 8 段缓动羽化曲线（纯黑 #000000，严格对齐黑/红/白/灰四色体系）
+        // 8 段缓动羽化曲线，只用严格四色体系里的纯黑 #000000
         private val SCRIM_STOPS = floatArrayOf(0f, 0.14f, 0.28f, 0.44f, 0.60f, 0.76f, 0.90f, 1f)
         private val TOP_SCRIM_COLORS = intArrayOf(
             0xE0000000.toInt(),

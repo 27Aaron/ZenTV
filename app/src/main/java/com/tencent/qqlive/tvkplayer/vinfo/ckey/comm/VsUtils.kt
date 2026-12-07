@@ -2,10 +2,7 @@ package com.tencent.qqlive.tvkplayer.vinfo.ckey.comm
 
 import android.util.Log
 
-/**
- * 数据处理，供引擎按类名+方法名调用（`unzipDatas`）。
- * 类名和方法签名不能改。
- */
+/** 数据处理，供引擎按类名+方法名调用（`unzipDatas`）。类名和方法签名不能改。 */
 class VsUtils {
 
     companion object {

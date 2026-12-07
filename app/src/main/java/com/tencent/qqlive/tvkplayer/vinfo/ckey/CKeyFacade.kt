@@ -6,8 +6,8 @@ import android.util.Log
 /**
  * libckeygenerator.so 的 JNI 桥。
  *
- * 类名和包名不能改：引擎侧按 `Java_com_tencent_qqlive_tvkplayer_vinfo_ckey_CKeyFacade_*`
- * 查找符号，改了名就 UnsatisfiedLinkError。
+ * 类名和包名不能改：引擎按
+ * `Java_com_tencent_qqlive_tvkplayer_vinfo_ckey_CKeyFacade_*` 找符号，改名就 UnsatisfiedLinkError。
  */
 class CKeyFacade {
 

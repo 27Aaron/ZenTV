@@ -26,7 +26,7 @@ internal object Http {
     /** 这几个接口正常只回几 KB，超过这个数当成坏应答 */
     private const val MAX_RESPONSE_BYTES = 1 shl 20
 
-    /** 非 2xx 时最多只读这么点错误体，既够定位问题也不会在超大错误页上白占内存或丢失摘要 */
+    /** 非 2xx 时最多只读这么点错误体：够定位问题，又不在超大错误页上白占内存或丢掉摘要 */
     private const val MAX_ERROR_BYTES = 1024
     private const val MAX_ERROR_CHARS = 200
 

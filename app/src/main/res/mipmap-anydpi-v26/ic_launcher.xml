@@ -2,7 +2,7 @@
 <!--
   应用图标，Android 8.0 起：黑色背景 + ZenTV 字标前景，圆形还是方圆由桌面自己裁。
   前景层 108dp 见方，系统只露出中间 72dp，字标在正中的安全区里（直径 66dp 的圆）。
-  位图都是 tools/icons/build.py 从 design/zentv-logo.png 生成的（WebP），不要手改；
+  位图由 tools/icons/build.py 从 design/zentv-logo.png 生成（WebP），不要手改；
   Android 7.1 及以前不用这个文件，用的是各密度目录下的 ic_launcher。
 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">

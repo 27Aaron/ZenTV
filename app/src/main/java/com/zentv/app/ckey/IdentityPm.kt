@@ -33,8 +33,9 @@ import android.util.Base64
  * 包管理器：对外报服务方登记的身份（包名 + 签名），其余接口一律转发给系统。
  *
  * cKey 引擎会查登记包名对应的签名，对不上就取不到流。
- * 任何接口都不能往外抛异常：引擎调到这里时带着没处理的异常往下跑，整个进程会被 ART 直接 abort。
- * 所以转发失败一律按 Throwable 吞掉，回安全默认值。
+ * 任何接口都不能往外抛异常：引擎调到这里时带着没处理的异常往下跑，
+ * 整个进程会被 ART 直接 abort。
+ * 所以转发失败一律吞掉 Throwable，回安全默认值。
  */
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 class IdentityPm(private val real: PackageManager, private val appPackage: String) : PackageManager() {

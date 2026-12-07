@@ -20,7 +20,8 @@ import org.junit.Test
  *     ./gradlew :app:testDebugUnitTest
  *
  * 设备上有哪些解码器由测试自己给，排序、缓存、换不换人的判断走的都是真代码。
- * 老盒子上「硬解初始化成功、跑起来才报错」全靠这几条规则才能接着放，规则在模拟器上比在真机上好验证。
+ * 老盒子上「硬解初始化成功、跑起来才报错」全靠这几条规则才能接着放，
+ * 规则在模拟器上比在真机上好验证。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class VendorCodecSelectorTest {
@@ -57,7 +58,10 @@ class VendorCodecSelectorTest {
     private fun audioOrder(): List<String> =
         selector.getDecoderInfos(MimeTypes.AUDIO_AAC, secure = false, tunneling = false).map { it.name }
 
-    /** 没出过事时这个设备的顺序：排名靠前的硬解 → 没收录的硬解 → 软解 → 已知有问题的硬解。排名相同的保持系统给的顺序 */
+    /**
+     * 没出过事时的顺序：排名靠前的硬解 → 没收录的硬解 → 软解 → 已知有问题的硬解。
+     * 排名相同的保持系统给的顺序。
+     */
     private val freshOrder =
         listOf(intel, qcom, nvidia, vendor, soft, broken).map { it.name }
 
@@ -176,7 +180,8 @@ class VendorCodecSelectorTest {
 
     @Test
     fun aDecoderThatWasNotFirstStillMovesBehindSoftwareWhenItFails() {
-        // 排第一的那个初始化就失败，ExoPlayer 自己跳到了第二个；第二个跑起来才出错，也该让位给软解
+        // 排第一的那个初始化就失败，ExoPlayer 自己跳到了第二个；
+        // 第二个跑起来才出错，也该让位给软解
         videoDecoders = listOf(nvidia, qcom, soft)
         assertEquals(listOf(nvidia.name, qcom.name, soft.name), videoOrder())
 
@@ -191,7 +196,8 @@ class VendorCodecSelectorTest {
         assertTrue(selector.demote(qcom.name))
         assertEquals(listOf(soft.name, qcom.name), videoOrder())
 
-        // 软解初始化失败，ExoPlayer 自己又试回出过事的那个，又出错：清单跟上一轮一模一样，不再重来
+        // 软解初始化失败，ExoPlayer 自己又试回出过事的那个，又出错：
+        // 清单跟上一轮一模一样，不再重来
         assertFalse(selector.demote(qcom.name))
         assertEquals(listOf(soft.name, qcom.name), videoOrder())
     }
@@ -226,7 +232,7 @@ class VendorCodecSelectorTest {
         assertEquals(listOf(qcom.name, soft.name, nvidia.name), videoOrder())
     }
 
-    // ---- 新增：API 21~28 厂商软解分类、多 MIME 隔离与形式不变量属性测试 ----
+    // ---- API 21~28 厂商软解分类、多 MIME 隔离与形式不变量属性测试 ----
 
     @Test
     fun api21To28VendorSoftwareDecodersAreNotMisclassifiedAsKnownBad() {

@@ -8,11 +8,10 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
 /**
- * 签名校验，供引擎按类名+方法名调用（`doCheck`）。
- * 类名和方法签名不能改。
+ * 签名校验，供引擎按类名+方法名调用（`doCheck`）。类名和方法签名不能改。
  *
- * [doCheck] 是引擎直接调过来的：不管出什么错都回 false，不能把异常抛回 JNI
- * （JNI 层带着没处理的异常往下跑，整个进程会被 ART 直接 abort）。
+ * 引擎直接调 [doCheck]：不管出什么错都回 false，不能把异常抛回 JNI，
+ * JNI 层带着没处理的异常往下跑，整个进程会被 ART 直接 abort。
  */
 class RSASignature {
 

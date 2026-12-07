@@ -37,21 +37,21 @@ internal sealed interface SettingsEntry {
  *
  * 上下键在行之间移动，左右键在同一行里移动；到行头/行尾就停住，不循环也不切分组。
  * 确定键分两下：第一下让光标停着的选项生效并保存，页面留着；
- * 再按一次同一个选项（它已经是生效中的那个）才收起侧边栏、回到全屏播放。
- * 画质也不在光标上即时生效：从画质往下走到「解码方式」会经过其他画质档位，
- * 光标即生效会在半路把画质改掉，长辈很难察觉自己动了什么。
- * 画质的主名字和分辨率分两行，三列并排；字号按面板宽度统一选一档，不逐项变化。
- * 光标靠主名字下面那条红色短底杠认（和频道分组标签下是同一条）：生效中的选项和光标停着的都是红字，
- * 只差粗细的话，电视上离远了分不清。
+ * 再按一次同一个选项才收起侧边栏、回到全屏播放。
+ * 画质不在光标上即时生效：从画质往下走到「解码方式」会经过其他画质档位，
+ * 半路改掉画质长辈很难察觉。画质的主名字和分辨率分两行，三列并排；
+ * 字号按面板宽度统一选一档，不逐项变化。
+ * 光标靠主名字下面那条红色短底杠认（和频道分组标签下是同一条）：
+ * 生效中的选项和光标停着的都是红字，只差粗细分不清。
  *
- * 刚进设置页时光标不落在任何选项上，先停在顶上的「设置」标签上（和其他选中的分组一样是红字加粗，杠在标签下面）：
- * 按往下才进选项格，回到上次停着的那一格（第一次是生效中的画质）；第一行再往上就回到标签。
+ * 刚进设置页时光标停在顶上的「设置」标签上（红字加粗，杠在标签下面）：
+ * 按往下才进选项格，回到上次停着的那一格（第一次是生效中的画质）；第一行再往上回到标签。
  */
 internal class SettingsPanel(
     private val context: Context,
     private val onSelected: (SettingsEntry) -> Unit,
     private val onClose: () -> Unit,
-    /** 光标停上/离开顶上的「设置」标签。标签归侧边栏管，短底杠要跟着光标挪过去 */
+    /** 光标停上/离开顶上的「设置」标签。标签归侧边栏管，短底杠跟着光标挪 */
     private val onTabCursor: (Boolean) -> Unit,
 ) {
     private class Section(
@@ -126,7 +126,7 @@ internal class SettingsPanel(
 
     val view: View get() = root
 
-    /** 光标这会儿停在顶上的「设置」标签上，还没进选项格 */
+    /** 光标是否停在顶上的「设置」标签上 */
     val isCursorOnTab: Boolean get() = cursorOnTab
 
     init {
@@ -142,7 +142,7 @@ internal class SettingsPanel(
         scrollView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (isVisible) scrollToFocused()
         }
-        // 一行三项：面板窄（小屏手机横屏）时统一缩一档字号，宽窄只影响字号，不逐项变化
+        // 一行三项：面板窄（小屏手机横屏）时统一缩一档字号，宽窄只影响字号
         root.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
             val width = right - left
             if (width <= 0 || width == lastRootWidth) return@addOnLayoutChangeListener
@@ -206,7 +206,7 @@ internal class SettingsPanel(
 
     /**
      * 上下键：在行之间移动光标，列号尽量保持；到顶/到底就停住，不循环。
-     * 最上面一行是顶上的「设置」标签：往下从标签进选项格，第一行再往上回到标签。
+     * 最上面一行是「设置」标签：往下从标签进选项格，第一行再往上回到标签。
      */
     fun step(delta: Int) {
         if (cursorOnTab) {
@@ -231,7 +231,10 @@ internal class SettingsPanel(
         setFocus(row.first + column.coerceAtMost(row.last - row.first))
     }
 
-    /** 左右键：在同一行里移动光标；到行头/行尾就停住，不切分组也不循环。光标在标签上时不动，那时由侧边栏直接切标签 */
+    /**
+     * 左右键：在同一行里移动光标；到行头/行尾就停住，不切分组也不循环。
+     * 光标在标签上时不动，那时由侧边栏切标签
+     */
     fun moveHorizontal(delta: Int) {
         if (cursorOnTab) return
         val row = rows.getOrNull(rowIndexOf(focusedIndex)) ?: return
@@ -414,9 +417,8 @@ internal class SettingsPanel(
             // 光标停在标签上时选项格里没有光标，只剩生效中的红字
             val focused = !cursorOnTab && index == focusedIndex
             val active = entry.key in activeKeys
-            // 生效中和光标停着都用红色，光标再加粗。
-            // 画质的「1080P」这一行跟着主名字一起变红，选中项整体是一个颜色。
-            // 光标靠短底杠认：它只在光标停着的那一格下面，生效中的选项没有。
+            // 生效中和光标停着都红，光标再加粗；画质的「1080P」跟着主名字一起变红。
+            // 光标靠短底杠认：只在光标停着的那一格下面，生效中的没有。
             val color = if (focused || active) BRAND_RED else Color.WHITE
             cell.label.setTextColor(color)
             cell.detail.setTextColor(if (focused || active) BRAND_RED else GRAY_MUTED)
@@ -548,10 +550,10 @@ internal class SettingsPanel(
         }
 
     /**
-     * 设置页最底部的版本号。老人报问题时第一句就得问版本，电视上又不好查，
-     * 所以固定放在这里，不跟着列表滚动。
+     * 设置页最底部的版本号：老人报问题第一句就得问版本，电视上不好查，
+     * 固定放在这里，不跟着列表滚动。
      *
-     * 必须用页面自己的 Context 读：cKey 那边有个 IdentityContext 会把包名报成服务方的，
+     * 必须用页面自己的 Context 读：cKey 的 IdentityContext 会把包名报成服务方的，
      * 拿它查会读到别人的版本。
      */
     private fun createVersionFooter(): TextView? {
@@ -634,7 +636,7 @@ internal class SettingsPanel(
             AspectMode.CROP to "裁剪铺满",
         )
 
-        // 严格四色体系：纯黑 (#000000)、品牌红 (#FF4D4F)、纯白 (#FFFFFF)、中性灰
+        // 严格四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰
         private const val BRAND_RED = 0xFFFF4D4F.toInt()
         private const val GRAY_MUTED = 0xFF9A9A9A.toInt()
     }

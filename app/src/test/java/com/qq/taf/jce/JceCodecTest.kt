@@ -19,8 +19,8 @@ import org.junit.Test
  *
  *     ./gradlew :app:testDebugUnitTest
  *
- * 线上格式的依据是 TAF 的 JCE 协议：字段头一个字节（低 4 位类型、高 4 位 tag，tag 是 15 时再跟一个字节），
- * 数值能塞进更小的类型就写成更小的类型，0 写成 ZERO_TAG。
+ * 线上格式的依据是 TAF 的 JCE 协议：字段头一个字节（低 4 位类型、高 4 位 tag，
+ * tag 是 15 时再跟一个字节），数值能塞进更小的类型就写成更小的类型，0 写成 ZERO_TAG。
  */
 class JceCodecTest {
 
@@ -116,7 +116,7 @@ class JceCodecTest {
         }
     }
 
-    /** 只认 tag 0 的读法：同一个结构体写的时候多写了字段，就靠它验「没读的尾巴要跳过去」 */
+    /** 只认 tag 0 的读法：写的时候多写了字段，靠它验「没读的尾巴要跳过去」 */
     private class FirstOnly : JceStruct() {
         var first = 0
         override fun writeTo(output: JceOutputStream) = Unit
@@ -540,11 +540,12 @@ class JceCodecTest {
         }
     }
 
-    // ---- 新增：反例回归与随机属性测试 ----
+    // ---- 反例回归与随机属性测试 ----
 
     @Test
     fun skippingTruncatedFixedWidthFieldsThrowsJceDecodeException() {
-        // 之前 skip() 缺少边界检查，跳过被截断的定长字段会抛 IllegalArgumentException 而非 JceDecodeException
+        // 之前 skip() 缺少边界检查，跳过被截断的定长字段会抛
+        // IllegalArgumentException 而非 JceDecodeException
         val truncatedFixedTypes = listOf(
             bytes(TYPE_BYTE),
             bytes(TYPE_SHORT, 0x01),
@@ -560,7 +561,8 @@ class JceCodecTest {
 
     @Test
     fun deeplyNestedListAndMapSkipsDoNotOverflowStack() {
-        // 之前 skipField(TYPE_LIST / TYPE_MAP) 未计入 MAX_DEPTH，30KB 恶意报文即可触发 StackOverflowError
+        // 之前 skipField(TYPE_LIST / TYPE_MAP) 未计入 MAX_DEPTH，
+        // 30KB 恶意报文即可触发 StackOverflowError
         val nestedList = ByteArray(30_000) { i ->
             when (i % 3) {
                 0 -> TYPE_LIST.toByte()
@@ -610,7 +612,8 @@ class JceCodecTest {
     @Test
     fun propertyRandomAndMutatedBytesNeverThrowUnexpectedExceptions() {
         // 总安全属性：任意随机字节流或被变异的合法报文，只能正常返回或抛 JceDecodeException，
-        // 绝不能抛 IllegalArgumentException / BufferUnderflowException / IndexOutOfBounds / StackOverflow / OOM
+        // 不能抛 IllegalArgumentException / BufferUnderflowException /
+        // IndexOutOfBounds / StackOverflow / OOM
         val rng = java.util.Random(0xC0DEC2026L)
         val valid = encode(sample())
         repeat(1000) { trial ->

@@ -20,7 +20,7 @@ private val BAR_PHASE_OFFSETS = doubleArrayOf(0.0, 2.1, 4.2)
 
 /**
  * 正在播放频道/选项旁的三柱动态音浪符号（零三方依赖、onDraw 零分配）：
- * 只在所在页面展开且挂在窗口上时运行动画，关闭或回收入池立即停掉，不占后台电量和 CPU。
+ * 只在页面展开且挂在窗口上时跑动画，关闭或回收即停，不占后台电量和 CPU。
  */
 internal class PlayingBarsView(context: Context, color: Int) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

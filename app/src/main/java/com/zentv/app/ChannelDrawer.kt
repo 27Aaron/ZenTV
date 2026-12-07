@@ -38,14 +38,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 播放页左侧选台侧边栏（严格四色体系：纯黑、品牌红、纯白、中性灰）。
+ * 播放页左侧选台侧边栏（配色只用四色：纯黑、品牌红、纯白、中性灰）。
  *
- * - 顶部标签：选中的分组红字加粗，未选中的纯白，设置页的标签也一样。红色短底杠标的是光标：
- *   频道页的光标就是选中的分组；刚进设置页光标先停在「设置」标签上，杠在标签下面，
- *   按往下进了选项格，杠挪到光标那一格下面。光标在标签上时左右键切到相邻的标签，和频道页一样成环；
- * - 频道列表采用首尾相连的环形滚轮：当前选中频道永远固定在正中央，上下始终完整露出相邻频道；
- * - 最后一页是设置：[SettingsPanel] 按「画质」等分组展示，上下左右键在选项格里移动；
- * - 设置页按确定键第一下让选项生效并保存，再按一下同一个选项才收起回到全屏播放；
+ * - 顶部是分组标签：选中的分组红字加粗，未选中的纯白；红色短底杠标的是光标，
+ *   频道页的光标就是选中的分组；
+ * - 频道列表是首尾相连的环形滚轮：当前频道固定在正中央，上下露出相邻频道；
+ * - 最后一页是设置：[SettingsPanel] 按「画质」等分组展示；
  * - 展开后常驻不自动收起，按返回/菜单键、点右侧区域或设置页的第二次确定收起。
  */
 class ChannelDrawer(
@@ -63,11 +61,11 @@ class ChannelDrawer(
     private val groups: List<String> = Channels.groups(channels)
     private val channelsByGroup: Map<String, List<Channel>> = channels.groupBy { it.group }
 
-    /** 环形频道滚轮固定的 7 个槽位（偏移 -3..+3，中间 5 个可见、首尾 2 个供丝滑过渡） */
+    /** 环形频道滚轮固定 7 个槽位（偏移 -3..+3，中间 5 个可见，首尾 2 个供过渡） */
     private val wheelSlots = ArrayList<ChannelRow>(WHEEL_SLOT_COUNT)
     private val activePlayingIndicators = ArrayList<PlayingBarsView>()
 
-    /** 设置页排在分组标签最后：画质、解码方式、画面比例都在这里分组展示 */
+    /** 设置页排在分组标签最后，画质/解码方式/画面比例在这里分组展示 */
     private val settingsPanel = SettingsPanel(
         context,
         onSelected = { entry ->
@@ -79,7 +77,7 @@ class ChannelDrawer(
         },
         onClose = { close() },
         onTabCursor = { onTab ->
-            // 短底杠标的是光标：光标停在「设置」标签上时杠在标签下面，进了选项格就挪到选项下面
+            // 短底杠标的是光标：光标在「设置」标签上时杠在标签下，进了选项格就挪到选项下
             groupTabs.getOrNull(settingsIndex)?.indicator?.visibility =
                 if (onTab) View.VISIBLE else View.INVISIBLE
         },
@@ -95,7 +93,7 @@ class ChannelDrawer(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val handler = Handler(Looper.getMainLooper())
 
-    /** 侧边栏常驻不收起，进度条要自己往前爬：15 秒一格，只动进度和时间，不重建行 */
+    /** 侧边栏常驻不收起，进度条自己往前爬：15 秒一格，只动进度和时间，不重建行 */
     private val progressTicker = object : Runnable {
         override fun run() {
             if (!isOpen || isSettingsTab) return
@@ -121,10 +119,10 @@ class ChannelDrawer(
     private var lastScreenWidth = -1
     private var lastViewportHeight = -1
 
-    /** 频道名这一列可用的宽度，长名字在这之前省略，别把右边的音浪挤出去 */
+    /** 频道名这一列的可用宽度，长名字在这之前省略，别把右边的音浪挤出去 */
     private var titleTextWidth = 0
 
-    /** 设置页排在分组标签最后 */
+    /** 设置页排在分组标签最后，所以索引就是分组数 */
     private val settingsIndex: Int get() = groups.size
 
     private val isSettingsTab: Boolean get() = activeGroupIndex == settingsIndex
@@ -264,7 +262,7 @@ class ChannelDrawer(
         updateLayoutForScreenWidth()
     }
 
-    /** 触屏在左侧滚轮区上下滑动可无限循环切台，轻点任意行直接选台并收起 */
+    /** 触屏在滚轮区上下滑动可无限循环切台，轻点任意行直接选台并收起 */
     private fun createWheelViewport(): FrameLayout {
         var downY = 0f
         var lastY = 0f
@@ -412,14 +410,14 @@ class ChannelDrawer(
         isOpen = false
     }
 
-    /** 退后台或低内存时把缩略图从视图上摘掉；图片缓存由 SnapshotLoader.trim 一起释放 */
+    /** 退后台或低内存时把缩略图摘掉；图片缓存由 SnapshotLoader.trim 一起释放 */
     fun clearSnapshots() {
         for (slot in wheelSlots) {
             SnapshotLoader.clearTarget(slot.thumbView)
         }
     }
 
-    /** 服务端下发的画质清单交给设置页；不可播的档位（如杜比 AVS 3A）在这里就滤掉 */
+    /** 服务端下发的画质清单交给设置页；不可播的档位（如杜比 AVS 3A）在这里滤掉 */
     fun setDefinitions(list: List<YspClient.Definition>, current: String) {
         settingsPanel.setQualities(list.filter { isPlayable(it) }, current)
     }
@@ -480,7 +478,7 @@ class ChannelDrawer(
         }
     }
 
-    /** 频道列表按上下键：首尾相连循环滚动，选中项永远固定在正中央，并立刻实时换台 */
+    /** 频道列表按上下键：首尾相连循环滚动，选中项固定在正中央，立刻实时换台 */
     private fun stepChannel(delta: Int) {
         if (activeChannels.isEmpty()) return
         shiftCenterChannel(delta, animate = true, preview = true)
@@ -515,8 +513,9 @@ class ChannelDrawer(
     }
 
     /**
-     * 左右键：光标停在「设置」标签上时，和频道分组一样切到相邻的标签（左到「国际」，右绕回「央视」）；
-     * 进了选项格就只在自己那一行里挪，不顺手切分组，离开设置页走返回或第二下确定
+     * 左右键：光标在「设置」标签上时切到相邻标签，和频道分组一样成环
+     * （左到「国际」，右绕回「央视」）。进了选项格就只在自己那一行里挪，不切分组。
+     * 离开设置页走返回或第二下确定
      */
     private fun moveSideways(delta: Int) {
         if (isSettingsTab && !settingsPanel.isCursorOnTab) {
@@ -634,8 +633,8 @@ class ChannelDrawer(
     }
 
     /**
-     * 滚轮最上/最下那两个槽位是给滑动过渡用的，静止时只露出几像素会被误看成一条残字。
-     * 按当前露出比例淡入淡出：露出不到 30% 完全透明，露到 55% 就完全实。
+     * 最上/最下两个槽位是给滑动过渡用的，静止时只露几像素，会被误看成一条残字。
+     * 按露出比例淡入淡出：露出不到 30% 全透明，露到 55% 就全实。
      */
     private fun updateWheelSlotAlpha() {
         val viewportH = wheelViewport.height
@@ -661,8 +660,8 @@ class ChannelDrawer(
 
     private fun renderActiveGroup() {
         groupTabs.forEachIndexed { index, tab ->
-            // 选中的分组红字加粗，设置页的标签也一样。短底杠标的是光标：频道页的光标就是选中的分组；
-            // 设置页的标签上只在光标停着时才有杠，进了选项格杠挪到选项下面
+            // 选中的分组红字加粗；短底杠标的是光标，频道页的光标就是选中的分组，
+            // 设置页的标签上只在光标停着时才有杠
             val marked = index == activeGroupIndex
             val cursorHere = marked && (index != settingsIndex || settingsPanel.isCursorOnTab)
             tab.label.setTextColor(if (marked) BRAND_RED else Color.WHITE)
@@ -705,7 +704,7 @@ class ChannelDrawer(
     }
 
     /**
-     * 只刷新正在播的进度和时间；节目名变了（跨到下一档）才重绑整轮，
+     * 只刷新进度和时间；节目名变了（跨到下一档）才重绑整轮，
      * 免得每 15 秒都把音浪动画和快照请求重置一遍。
      */
     private fun refreshProgress() {
@@ -809,7 +808,7 @@ class ChannelDrawer(
         }
     }
 
-    /** 无边框选中样式：中心选中条目整体变红（文字 + 缩略图进度条），相邻条目保持干净白/灰 */
+    /** 无边框选中样式：中心条目整体变红（文字 + 缩略图进度条），相邻条目保持白/灰 */
     private fun applyChannelRowStyle(row: ChannelRow, selected: Boolean) {
         if (selected) {
             row.nameView.setTextColor(BRAND_RED)
@@ -1054,7 +1053,7 @@ class ChannelDrawer(
         private const val PANEL_RIGHT_PADDING_DP = 6
         private const val EDGE_FADE_DP = 28
 
-        // 严格四色体系：纯黑 (#000000)、品牌红 (#FF4D4F)、纯白 (#FFFFFF)、中性灰
+        // 严格四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰
         private const val BRAND_RED = 0xFFFF4D4F.toInt()
         private const val BRAND_RED_SUB = 0xCCFF4D4F.toInt()
         private const val BRAND_RED_MUTED = 0x88FF4D4F.toInt()
@@ -1101,7 +1100,7 @@ class ChannelDrawer(
             return (((center + offset) % size) + size) % size
         }
 
-        /** 本地时区的「时:分」（兼容 API 21 的欧几里得取模，负数时间戳或负时区偏移也不会产出负数）。 */
+        /** 本地时区的「时:分」，兼容 API 21 的欧几里得取模（负时间戳、负时区偏移也不出负数） */
         internal fun formatClock(epochSec: Long, tzOffsetMs: Int): String {
             val totalSec = epochSec + tzOffsetMs / 1000L
             val totalMinutes = if (totalSec >= 0L) totalSec / 60L else (totalSec - 59L) / 60L

@@ -14,7 +14,8 @@ import java.util.Random
 /**
  * cKey / 身份层的属性测试：
  * - GuardCodec 优化版与原始参考实现逐字节一致；
- * - BssIdentity 对齐写槽在任意对齐/非对齐偏移上绝不破坏相邻字节（修复 f34168d 与 ARM64 14401 非对齐问题）；
+ * - BssIdentity 对齐写槽在任意对齐/非对齐偏移上绝不破坏相邻字节
+ *   （修复 f34168d 与 ARM64 14401 非对齐问题）；
  * - BssIdentity /proc/self/maps 解析抗伪造路径与高位 64 位地址。
  */
 class CKeyAndGuardPropertyTest {

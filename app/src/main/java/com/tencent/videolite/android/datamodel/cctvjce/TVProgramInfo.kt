@@ -4,7 +4,7 @@ import com.qq.taf.jce.JceInputStream
 import com.qq.taf.jce.JceOutputStream
 import com.qq.taf.jce.JceStruct
 
-/** 一档节目（解出封面/实时快照地址、标题、开始时间和时长，其余字段在流里原地跳过）。 */
+/** 一档节目：封面/实时快照地址、标题、开始时间、时长，其余字段在流里原地跳过。 */
 class TVProgramInfo : JceStruct() {
     var imageUrl: String? = ""
     var title: String? = ""

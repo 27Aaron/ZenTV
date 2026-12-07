@@ -5,10 +5,11 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * 央视频单日全天节目单接口（`capi.yangshipin.cn`，HTTPS + 极简 Protobuf，单频道约 2 KB）。
+ * 央视频单日全天节目单接口（`capi.yangshipin.cn`，HTTPS + 极简 Protobuf，
+ * 单频道约 2 KB）。
  *
- * 仅作深夜跨日兜底：当主接口 `TVProgramRecentList` 在临近午夜没有返回「下一档」时，
- * 按需拉取当前观看频道次日（或当日）的节目单，补齐「下一档」预告。
+ * 仅作深夜跨日兜底：主接口 `TVProgramRecentList` 在临近午夜没给出「下一档」时，
+ * 按需拉取当前频道次日（或当日）的节目单，补齐「下一档」预告。
  */
 internal object DailyProgramClient {
 
@@ -34,8 +35,9 @@ internal object DailyProgramClient {
     internal fun dateYmd(nowSec: Long): String = formatYmd(beijingCalendar(nowSec))
 
     /**
-     * 计算应兜底查询的北京时间日期 `YYYYMMDD`：
-     * 18:00–23:59 缺下一档说明今日已到尾声，查次日；00:00–17:59 缺节目说明当日尚未同步，查当日。
+     * 应兜底查询的北京时间日期 `YYYYMMDD`：
+     * 18:00–23:59 缺下一档说明今日已到尾声，查次日；
+     * 00:00–17:59 缺节目说明当日尚未同步，查当日。
      */
     internal fun targetDateYmd(nowSec: Long): String {
         val cal = beijingCalendar(nowSec)

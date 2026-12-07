@@ -12,7 +12,7 @@ import java.util.Random
  * 播放状态机的属性测试与历史缺陷回归测试。
  *
  * 覆盖：
- * - RetryBackoff：60 秒退避必达、不因等待本身重置连败计数、仅在连续播放 >= 30s 后重置；
+ * - RetryBackoff：60 秒退避必达、等待本身不重置连败计数、连续播放 >= 30s 才重置；
  * - PausableTimer：首帧看门狗在任意暂停/恢复序列下绝不计入暂停时间；
  * - StreamGeneration：取消在途换画质/换台时不破坏当前活跃流的看门狗监听；
  * - QualityState：多跳切换保留初始稳定档与 switchApplied、仅在出画后才持久化；

@@ -14,7 +14,7 @@ import kotlin.math.min
  * 不变量：
  * 1. 前 [MAX_IMMEDIATE] 次失败立刻重试（返回 0ms），之后按 15s → 30s → 60s → 60s… 递增；
  * 2. 只有真正稳定播放（`playingSinceAt >= 0`）满 [STABLE_PLAYBACK_MS] 之后再出错，连败计数才归零；
- *    一直没播出来的退避等待时间绝不会把连败计数重置回 0。
+ *    一直没播出来的退避等待绝不会把连败计数重置回 0。
  */
 internal class RetryBackoff(
     private val maxImmediate: Int = MAX_IMMEDIATE,
@@ -71,7 +71,7 @@ internal class RetryBackoff(
 /**
  * 可暂停的看门狗计时器（用于首帧看门狗）。
  *
- * 不变量：任意次暂停/恢复后，累计活跃（未暂停）时长恰好等于 [arm] 时指定的 timeoutMs，
+ * 不变量：任意次暂停/恢复后，活跃（未暂停）时长恰好等于 [arm] 指定的 timeoutMs，
  * 暂停期间的时间绝不计入超时。
  */
 internal class PausableTimer {
@@ -123,8 +123,9 @@ internal class PausableTimer {
  *
  * 不变量：
  * 1. 新换台/起播/取消都会推进 [resolveGeneration]，任何在途的旧取流回调必然被丢弃；
- * 2. 取消尚未生效的无缝切换（[cancelPendingSwitch]）只作废在途取流，不破坏当前正在播的
- *    [appliedGeneration]，因此 [isAppliedCurrent] 保持 true，看门狗和断流监听不会失灵。
+ * 2. 取消尚未生效的无缝切换（[cancelPendingSwitch]）只作废在途取流，
+ *    不破坏当前正在播的 [appliedGeneration]，[isAppliedCurrent] 仍为 true，
+ *    看门狗和断流监听不会失灵。
  */
 internal class StreamGeneration {
     @Volatile
@@ -174,9 +175,10 @@ internal class StreamGeneration {
  *
  * 不变量：
  * 1. `goodFn` 始终是最近一次真正出过画面的合法档位（初始为启动档位）；
- * 2. 换画质中途连续点多个档位，回退目标始终保持最初稳定播放的 `revertFn`；
- * 3. 一旦任意一次切换已把旧流从播放器顶掉（`switchApplied == true`），后续连续切换失败或反悔都必须重新起播；
- * 4. 只有新画质真正出画面且服务端给的档位与请求一致时，才返回需要持久化的档位。
+ * 2. 换画质中途连点多个档位，回退目标始终保持最初稳定播放的 `revertFn`；
+ * 3. 任意一次切换已把旧流从播放器顶掉（`switchApplied == true`）后，
+ *    后续切换失败或反悔都要重新起播；
+ * 4. 只有新画质真正出画面、且服务端给的档位与请求一致时，才返回需要持久化的档位。
  */
 internal class QualityState(initialFn: String) {
     data class RevertDecision(val targetFn: String, val needsReload: Boolean)
@@ -198,7 +200,7 @@ internal class QualityState(initialFn: String) {
 
     /**
      * 准备切换到 [targetFn]。
-     * 若正在看的就是目标档位，返回 false（反悔或无操作由 [cancelIfSame] 判断）。
+     * 若正在看的就是目标档位，返回 false（反悔由 [cancelToStable] 判断）。
      */
     fun isStableTarget(targetFn: String): Boolean = targetFn == (revertFn ?: goodFn)
 

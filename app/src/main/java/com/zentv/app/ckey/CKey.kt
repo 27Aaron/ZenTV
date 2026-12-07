@@ -21,9 +21,9 @@ import java.util.zip.GZIPOutputStream
  *
  * 偏移和 .so 版本绑定，换版本要同步改。
  *
- * 启动时主线程只调 [prepare] 记下身份上下文（零磁盘/JNI 阻塞），真正的 `.so` 加载与引擎初始化
- * 在后台取流线程的 [ensureReady] 中完成；初始化完成后再拉起后台设备指纹注册，保证 `sGuardInit`
- * 严格早于 `registerEstId`。
+ * 启动时主线程只调 [prepare] 记身份上下文，不碰磁盘和 JNI；
+ * `.so` 加载与引擎初始化放在后台取流线程的 [ensureReady] 里，
+ * 初始化完成后才拉起设备指纹注册，保证 `sGuardInit` 严格早于 `registerEstId`。
  */
 object CKey {
 
@@ -69,7 +69,7 @@ object CKey {
     @Volatile
     private var inited = false
 
-    /** .so 加载不起来（依赖缺失、装坏了）。这种错不会自己好，记下来省得每次都白试 */
+    /** .so 加载不起来（依赖缺失或装坏），不会自己好，记下来免得每次都白试 */
     @Volatile
     private var loadError: String? = null
 
@@ -92,9 +92,7 @@ object CKey {
     /** cKey 引擎用不了的原因；能用就是 null */
     fun unavailableReason(): String? = loadError
 
-    /**
-     * 轻量登记身份上下文（主线程可安全调用，不做任何磁盘 I/O 或 `.so` 加载，避免冷启动卡顿/ANR）。
-     */
+    /** 轻量登记身份上下文：主线程可安全调用，不碰磁盘和 `.so`，避免冷启动卡顿/ANR。 */
     @Synchronized
     fun prepare(context: Context) {
         if (appContext == null) {
@@ -173,9 +171,7 @@ object CKey {
         }
     }
 
-    /**
-     * 生成 cKey。重试等待期间检查 [isStale]，已被新换台顶掉时立刻退出，不占锁空等。
-     */
+    /** 生成 cKey。重试等待期间检查 [isStale]，已被新换台顶掉就立刻退出，不占锁空等。 */
     @Synchronized
     fun generate(fntick: Long, vid: String, isStale: () -> Boolean = { false }): String {
         if (!ensureReady()) return ""

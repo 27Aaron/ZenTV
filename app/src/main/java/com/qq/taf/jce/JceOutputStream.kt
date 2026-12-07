@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
  * JCE 报文写入器。
  *
  * 每个字段写成「字段头 + 字段值」，字段头里的 tag 就是字段编号。
- * 值能塞进更小的类型时就用更小的类型（int 塞得下就写成 short，short 塞得下就写成 byte），
+ * 值塞得进更小的类型就写更小的类型（int 塞得下写 short，short 塞得下写 byte），
  * 这是 JCE 线上格式的一部分，不能改。
  */
 class JceOutputStream(capacity: Int = 128) {

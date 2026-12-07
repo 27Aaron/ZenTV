@@ -16,7 +16,7 @@ internal const val TYPE_STRUCT_END = 11
 internal const val TYPE_ZERO = 12
 internal const val TYPE_SIMPLE_LIST = 13
 
-/** 跳字段时允许的结构体嵌套层数，超过了当成坏报文。这套接口最深也就嵌套三四层。 */
+/** 跳字段时允许的结构体嵌套层数，超过就当坏报文。这套接口最深也就嵌套三四层。 */
 internal const val MAX_DEPTH = 64
 
 /** 按报文里的长度建列表时先只给这么多容量，不够了让它自己长。 */

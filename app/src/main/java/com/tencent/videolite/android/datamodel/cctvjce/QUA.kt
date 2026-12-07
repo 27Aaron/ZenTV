@@ -4,7 +4,7 @@ import com.qq.taf.jce.JceInputStream
 import com.qq.taf.jce.JceOutputStream
 import com.qq.taf.jce.JceStruct
 
-/** 客户端环境信息（只保留线上会序列化出来的字段；原空结构体字段 15/19 始终缺省）。 */
+/** 客户端环境信息。只保留线上会序列化出来的字段，原空结构体字段 15/19 始终缺省。 */
 class QUA : JceStruct() {
     var versionName: String = ""
     var versionCode: String = ""

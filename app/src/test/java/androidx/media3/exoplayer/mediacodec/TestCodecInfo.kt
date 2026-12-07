@@ -6,8 +6,8 @@ import androidx.media3.common.util.UnstableApi
 /**
  * 单元测试里造 [MediaCodecInfo] 用。
  *
- * 它的构造函数不对外公开，只有它自己那个包里的代码调得到，所以这个文件放在它的包名下。
- * 只进单元测试，不进安装包；升级 media3 之后构造函数变了的话，这里会先编译不过。
+ * 构造函数不对外公开，只有它自己那个包里的代码调得到，所以这个文件放在它的包名下。
+ * 只进单元测试，不进安装包；升级 media3 之后构造函数变了，这里会先编译不过。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 object TestCodecInfo {

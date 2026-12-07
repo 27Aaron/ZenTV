@@ -40,12 +40,14 @@ import java.util.concurrent.TimeUnit
 /**
  * 播放器：ExoPlayer 直接拉 DLNA 通道的 m3u8（普通 TS，直接解）。
  *
- * 换台 = 一次 liveinfo + 一次 m3u8；模拟器上按键到出画面 0.2 ~ 1.0 秒，大头在等 CDN 的第一个分片。
+ * 换台 = 一次 liveinfo + 一次 m3u8；模拟器上按键到出画面 0.2 ~ 1.0 秒，
+ * 大头在等 CDN 第一个分片。
  *
- * [Listener] 的回调都在主线程，而且只会上报「当前这一路」的事件：
+ * [Listener] 的回调都在主线程，且只上报「当前这一路」：
  * 取流结果和播放器事件都按换台代数比对，被顶掉的那一路迟到的回调一律丢掉。
  *
- * 解码器在起播阶段出了问题不上报给页面，自己换一个解码器用同一个地址重来，见 [retryWithAnotherDecoder]。
+ * 解码器在起播阶段出了问题不上报给页面，自己换一个解码器用同一个地址重来，
+ * 见 [retryWithAnotherDecoder]。
  *
  * 公开方法只能在主线程调，ExoPlayer 只能在创建它的线程上访问。
  */
@@ -157,7 +159,7 @@ class NativePlayer(
 
     /**
      * 缓冲看门狗：进了缓冲就排一个检查，到点还在缓冲就当断流。
-     * 分片一直不回来这种卡法，ExoPlayer 自己是不报错的，只会一直等。
+     * 分片一直不回来这种卡法 ExoPlayer 自己不报错，只会一直等。
      */
     private val stallCheckRunnable = Runnable {
         if (!isAppliedCurrent()) return@Runnable
@@ -169,8 +171,8 @@ class NativePlayer(
 
     /**
      * 首帧看门狗：地址交给播放器之后这么久还没出画面，就当这路流有问题。
-     * 解码器初始化成功却不出帧、或者流的视频格式设备不认，ExoPlayer 会报「就绪」（只有声音），
-     * 不报错，界面就会一直停在「正在打开…」。
+     * 解码器初始化成功却不出帧、或者视频格式设备不认，ExoPlayer 不报错，
+     * 只报「就绪」（只有声音），界面会一直停在「正在打开…」。
      */
     private val firstFrameRunnable = Runnable {
         if (!firstFrameTimer.armed || !isAppliedCurrent()) return@Runnable
@@ -182,9 +184,7 @@ class NativePlayer(
         listener.onError("没有画面")
     }
 
-    /**
-     * 记下这一路用的视频解码器。通过 MediaItem tag 校验代数，丢弃上一代迟到的异步回调。
-     */
+    /** 记下这一路用的视频解码器。用 MediaItem tag 校验代数，丢弃上一代迟到的异步回调。 */
     private val decoderListener = object : AnalyticsListener {
         override fun onVideoDecoderInitialized(
             eventTime: AnalyticsListener.EventTime,
@@ -290,8 +290,9 @@ class NativePlayer(
         override fun onPlayerError(error: PlaybackException) {
             if (!isAppliedCurrent()) return
             cancelWatchdogs()
-            // 仅在起播阶段（尚未出帧）才把解码器降级并用同一 URL 重试；
-            // 已经正常播过一段时间再遇到偶发坏帧时，不永久拉黑正常硬解，也不复用可能已过期的签名地址
+            // 仅在起播阶段（尚未出帧）才降级解码器并用同一 URL 重试；
+            // 已经正常播过一段时间再遇到偶发坏帧，不永久拉黑正常硬解，
+            // 也不复用可能已过期的签名地址
             if (!renderedSinceApply) {
                 val (badName, badMime) = failedDecoder(error)
                 if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType)) return
@@ -309,8 +310,8 @@ class NativePlayer(
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(Http.UA)
             .setAllowCrossProtocolRedirects(true)
-        // 只拉 HLS(m3u8)，直接用 HlsMediaSource.Factory 省去 DefaultMediaSourceFactory 的反射探测；
-        // 调小直播起播和最大缓冲，既加快换台出画，也降低老盒子内存占用
+        // 只拉 HLS(m3u8)，用 HlsMediaSource.Factory 省去 DefaultMediaSourceFactory 的反射探测；
+        // 调小直播起播和最大缓冲，加快换台出画，也降低老盒子内存占用
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 LIVE_MIN_BUFFER_MS,
@@ -391,8 +392,8 @@ class NativePlayer(
     }
 
     /**
-     * 起播。调用方此时已经用遮罩盖住了画面，
-     * 所以先把当前这路停掉：不能让上一路的声音在黑屏底下继续响。
+     * 起播。调用方此时已用遮罩盖住画面，所以先把当前这路停掉：
+     * 不能让上一路的声音在黑屏底下继续响。
      */
     fun load(channel: Channel) {
         currentChannel = channel
@@ -420,7 +421,7 @@ class NativePlayer(
 
     /**
      * 取消尚未落到播放器上的无缝换台/换画质：作废在途取流，
-     * 同时保留当前仍在播放的那路流为活跃流（看门狗和断流监听继续生效）。
+     * 保留当前仍在播放的那路流为活跃流（看门狗和断流监听继续生效）。
      */
     fun cancelPendingSwitch() {
         generation.cancelPendingSwitch()
@@ -505,7 +506,7 @@ class NativePlayer(
         player.release()
     }
 
-    /** 起始画质，取流前设置 */
+    /** 画质档位，取流前设置 */
     fun setDefn(fn: String) {
         defn = fn
     }
@@ -518,7 +519,7 @@ class NativePlayer(
     /**
      * 视频画到 SurfaceView 上的缩放方式：SCALE_TO_FIT 拉满整个 Surface（会变形），
      * SCALE_TO_FIT_WITH_CROPPING 保持原始比例铺满并裁掉溢出部分。
-     * 「适应屏幕」留黑边靠缩小画面区域实现，不走这里。
+     * 「适应屏幕」的留黑边靠缩小画面区域实现，不走这里。
      */
     fun setVideoScalingMode(@C.VideoScalingMode mode: Int) {
         if (videoScalingMode == mode) return
@@ -557,8 +558,8 @@ class NativePlayer(
     }
 
     /**
-     * 解码器不行就换一个，同一个地址重来一遍。
-     * 先 `player.stop()` 再重新挂流，否则 ExoPlayer 会留着原解码器继续复用。
+     * 解码器不行就换一个，同一个地址重来。
+     * 必须先 `player.stop()` 再重新挂流，否则 ExoPlayer 会留着原解码器继续复用。
      */
     private fun retryWithAnotherDecoder(decoderName: String?, mimeType: String?): Boolean {
         val url = appliedUrl

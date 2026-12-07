@@ -17,7 +17,8 @@ import org.junit.Test
 import java.util.Random
 
 /**
- * 数据层与节目单的属性测试：信封打包/拆包、gzip 炸弹防护、节目时间窗、URL 拼装安全、时钟格式化。
+ * 数据层与节目单的属性测试：信封打包/拆包、gzip 炸弹防护、节目时间窗、
+ * URL 拼装安全、时钟格式化。
  */
 class DataAndEpgPropertyTest {
 

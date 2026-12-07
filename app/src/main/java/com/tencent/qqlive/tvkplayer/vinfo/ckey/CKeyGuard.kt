@@ -6,11 +6,12 @@ import android.util.Log
 /**
  * libckguard.so 的 JNI 桥 + guard 生成。
  *
- * 类名/包名不能改（引擎按 `Java_com_tencent_qqlive_tvkplayer_vinfo_ckey_CKeyGuard_*` 找符号）。
- * 引擎侧还会查找 `com/tencent/qqlive/tvkplayer/vinfo/ckey/comm/` 下的 Java 类，
+ * 类名/包名不能改：引擎按
+ * `Java_com_tencent_qqlive_tvkplayer_vinfo_ckey_CKeyGuard_*` 找符号。
+ * 引擎还会找 `com/tencent/qqlive/tvkplayer/vinfo/ckey/comm/` 下的 Java 类，
  * 见同目录 [comm] 包。
  *
- * guard 直接走纯 Kotlin 的 [GuardCodec]，不再读取硬件/Android ID 做无用对照。
+ * guard 走纯 Kotlin 的 [GuardCodec]，不读硬件/Android ID。
  */
 class CKeyGuard {
 
@@ -77,7 +78,7 @@ class CKeyGuard {
         }
 
         /**
-         * 注册设备指纹，产出 estid。返回引擎的错误码，负数是没调起来。
+         * 注册设备指纹，产出 estid。返回引擎错误码，负数是没调起来。
          *
          * 引擎在调用线程上直接连服务器，连接本身没有超时，别在主线程上调。
          */

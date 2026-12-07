@@ -56,7 +56,7 @@ object Channels {
      * 组内顺序保持清单原样。
      */
     internal fun orderByGroup(list: List<Channel>): List<Channel> {
-        // 同一个 pid 出现两次的话，选台列表里会有两行、换台却只会落到第一行，只留第一条
+        // 同一个 pid 出现两次，选台列表里会有两行、换台却只落到第一行，只留第一条
         val grouped = list.distinctBy { it.pid }.groupBy { it.group }
         val result = ArrayList<Channel>(list.size)
         for (groupChannels in grouped.values) {

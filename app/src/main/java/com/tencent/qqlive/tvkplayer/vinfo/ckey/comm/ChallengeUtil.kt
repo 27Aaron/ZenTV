@@ -1,9 +1,6 @@
 package com.tencent.qqlive.tvkplayer.vinfo.ckey.comm
 
-/**
- * 挑战值校验，供引擎按类名+方法名调用（`VerifySign`）。
- * 类名和方法签名不能改。
- */
+/** 挑战值校验，供引擎按类名+方法名调用（`VerifySign`）。类名和方法签名不能改。 */
 class ChallengeUtil {
 
     companion object {

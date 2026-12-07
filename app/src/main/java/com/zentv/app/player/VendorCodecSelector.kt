@@ -13,12 +13,14 @@ import java.util.concurrent.ConcurrentHashMap
  * 解码器选择：硬解优先，厂商解码器按已知稳定性排名，软解排在后面兜底。
  * 老设备落到 `omx.google.h264.decoder` 软解会明显卡，排名表就是为此。
  *
- * 排好的顺序是：没出过事的硬解 → 软解 → 这次运行里出过事的（最早出事的在前）→ 已知有问题的硬解。
+ * 排好的顺序：没出过事的硬解 → 软解 → 这次运行里出过事的
+ * （最早出事的在前）→ 已知有问题的硬解。
  * 出过事的一个不剩时，最早出事的排到最前面，重连时先轮到它，见 [rank]。
  *
  * 解码器**初始化**失败不用这里管，ExoPlayer 顺着这份清单往下试（`setEnableDecoderFallback`）。
  * 它管不了的是另外两种：初始化成功、跑起来才报错；初始化成功却不出帧。
- * 这两种由播放器发现之后调 [demote]，这个解码器在这次运行里就不再优先，下次起播直接换下一个。
+ * 这两种由播放器发现后调 [demote]，该解码器在这次运行里不再优先，
+ * 下次起播直接换下一个。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class VendorCodecSelector(
@@ -66,8 +68,10 @@ class VendorCodecSelector(
     /**
      * [codecName] 跑的时候出了问题：这次运行里不再优先用它。
      *
-     * [mimeType] 非空时只看这一种 MIME 的清单有没有换出新候选，避免历史上查过的另一种 MIME（如 HEVC）干扰判断。
-     * 只有在 [codecName] 是本次运行里**新**出事的解码器、且对应清单确实换出未出事的首位候选时才返回 true，
+     * [mimeType] 非空时只看这一种 MIME 的清单有没有换出新候选，
+     * 避免历史上查过的另一种 MIME（如 HEVC）干扰判断。
+     * 只有 [codecName] 是本次运行里**新**出事的解码器、
+     * 且对应清单确实换出未出事的首位候选时才返回 true，
      * 从数学上保证最多重试 N 次必然终止，绝不会在几个坏解码器之间死循环。
      */
     fun demote(codecName: String, mimeType: String? = null): Boolean {
@@ -160,9 +164,10 @@ class VendorCodecSelector(
     }
 
     /**
-     * Android 5~9（API 21~28）没有 MediaCodecInfo.isSoftwareOnly()，Media3 只靠前缀认得出 google/android/sec.sw，
-     * 厂商自带软解（ffmpeg / sprd.soft / marvell 等）的 softwareOnly 会是 false，按排名表和名字一并归到软解，
-     * 防止被误判成 knownBad 垫到出过事的硬解后面。
+     * Android 5~9（API 21~28）没有 MediaCodecInfo.isSoftwareOnly()，
+     * Media3 只靠前缀认得出 google/android/sec.sw，
+     * 厂商自带软解（ffmpeg / sprd.soft / marvell 等）的 softwareOnly 是 false，
+     * 按排名表和名字一并归到软解，防止被误判成 knownBad 垫到出过事的硬解后面。
      */
     private fun isSoftware(info: MediaCodecInfo): Boolean =
         info.softwareOnly || rankFor(info.name) == RANK_SOFTWARE
@@ -196,7 +201,8 @@ class VendorCodecSelector(
 
         /**
          * 这次运行里出过事的解码器，最近出事的排在最前面；排序时反过来让最早出事的排前面。
-         * 放在伴生对象里是因为播放器会跟着页面重建，解码器出过事这件事得记到进程结束；下次冷启动重新给机会。
+         * 放在伴生对象里是因为播放器会跟着页面重建，出过事这件事得记到进程结束；
+         * 下次冷启动重新给机会。
          */
         @Volatile
         private var ranked = Ranked(emptyList())

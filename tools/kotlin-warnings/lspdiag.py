@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-问 VSCode 的 Kotlin 插件（JetBrains 的 Kotlin LSP）每个 Kotlin 文件各有什么警告，
-也就是「问题」面板里的那些。
+列出 VSCode 的 Kotlin 插件（JetBrains 的 Kotlin LSP）报的警告，也就是「问题」面板里的那些。
 
     python3 tools/kotlin-warnings/lspdiag.py                    查仓库里全部 .kt 和 .kts
     python3 tools/kotlin-warnings/lspdiag.py 路径 [路径 ...]      只查这些文件（给目录就取目录里的）
@@ -9,8 +8,8 @@
 
 退出码：没有警告 0，有警告 1，跑不起来或者没查完 2。
 
-为什么要单独一个脚本：命令行编译（`./gradlew :app:compileDebugKotlin`）只报编译器层面的警告，
-「问题」面板里的检查项大多只在插件里有。命令行编译干净，不代表面板是干净的。
+命令行编译（`./gradlew :app:compileDebugKotlin`）只报编译器层面的警告，「问题」面板里的
+检查项大多只在插件里有，所以编译干净不代表面板干净。
 
 做法是作为多一个客户端，连到插件已经在跑的语言服务上：VSCode 开着这个仓库时它在后台常驻，
 socket 路径从它的进程参数里取，所以要先在 VSCode 里打开这个仓库。每个文件按「打开」报给它，

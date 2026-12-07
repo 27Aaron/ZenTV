@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 网络断了又连上的时候马上重连，要靠它盯着网络状态 -->
+    <!-- 盯着网络状态，断网又连上时马上重连 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <uses-feature
@@ -24,9 +24,9 @@
         android:theme="@style/Theme.Player">
 
         <!--
-            手机和电视一样，打开就是横屏。手机竖着拿也横着显示，跟看电视一个看法。
+            手机和电视一样，打开就是横屏，手机竖着拿也横着显示。
             用 sensorLandscape 不用 landscape：跟着传感器的左右两个横屏方向走，
-            系统里锁了竖屏的设备照样能转过来（电视盒子本来就只有横屏，不受影响）。
+            锁了竖屏的设备照样能转过来（电视盒子本来就只有横屏，不受影响）。
         -->
         <activity
             android:name=".PlayerActivity"

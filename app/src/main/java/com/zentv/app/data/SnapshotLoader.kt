@@ -15,9 +15,10 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 选台侧边栏节目快照的轻量加载器（零三方依赖，专为老旧电视盒子控内存）：
- * - 固定上限的内存 LRU（按解码后的字节数算，最多 3 MB；RGB_565 + 降采样到 320×180 内）；
- * - 实时截图 URL 不变但内容会随播出更新：命中缓存立即展示不闪烁，超过 60 秒后台静默刷新；
- * - 相同 URL 并发去重，ImageView 复用时通过 tag 比对丢弃迟到回调。
+ * - 内存 LRU 有上限（按解码字节数算，最多 3 MB；RGB_565 + 降采样到 320×180 内）；
+ * - 实时截图 URL 不变但内容随播出更新：命中缓存立即展示不闪烁，
+ *   超过 60 秒后台静默刷新；
+ * - 相同 URL 并发去重，ImageView 复用时用 tag 比对丢弃迟到回调。
  */
 object SnapshotLoader {
 
@@ -51,9 +52,9 @@ object SnapshotLoader {
     }.apply { allowCoreThreadTimeOut(true) }
 
     /**
-     * 退到后台或者系统内存吃紧时把缓存和排队任务一起放掉。
-     * 正在跑的最多两个任务会在完成时发现代次变了，不再误删新一代在途记录，也不再回填缓存。
-     * 只能在主线程调用（会清 ImageView 之外的状态，本身线程安全）。
+     * 退到后台或系统内存吃紧时，把缓存和排队任务一起放掉。
+     * 在跑的最多两个任务完成时发现代次变了，不再误删新一代在途记录，也不回填缓存。
+     * 只能在主线程调用（要清 ImageView 之外的状态）。
      */
     fun trim() {
         inFlight.reset()
@@ -103,7 +104,7 @@ object SnapshotLoader {
 
         executor.execute {
             if (gen != inFlight.generation) return@execute
-            // 排队期间用户可能已经划走：真正发请求前再确认一次，没有活着的等待者就直接放弃，
+            // 排队期间用户可能已经划走：发请求前再确认一次，没有活着的等待者就放弃，
             // 免得快速连划几十个台时把早已离屏的缩略图全部下载、解码一遍再丢掉。
             if (!inFlight.claim(url, gen) { it.get()?.tag == url }) return@execute
             val bitmap = fetchAndDecode(url)

@@ -9,7 +9,7 @@
     python3 tools/icons/build.py --png               位图存成 PNG 而不是 WebP（体积大三倍多，一般用不着）
     python3 tools/icons/build.py --extract 原图.jpg   换图时才用：黑底 JPG → design/zentv-logo.png
 
-尺寸都是官方规格，写在下面的常量里，来由见 AGENTS.md 的「图标和电视横幅」一节。
+尺寸都是官方规格，写在下面的常量里，来由见 AGENTS.md 的「图标和电视横幅」。
 """
 
 import argparse

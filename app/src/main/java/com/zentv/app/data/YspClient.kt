@@ -78,8 +78,8 @@ object YspClient {
     /**
      * 取流：确保 cKey 引擎就位 → 对时 → cKey → liveinfo → m3u8 地址。
      *
-     * [isStale] 返回 true 说明这次取流已经被更新的换台顶掉，
-     * 在每个耗步骤之前都及时停下，不再白占网络或 JNI。
+     * [isStale] 返回 true 说明这次取流已被更新的换台顶掉，
+     * 每个耗步骤之前都及时停下，不再白占网络或 JNI。
      */
     fun resolve(channel: Channel, defn: String, isStale: () -> Boolean = { false }): PlayInfo {
         if (isStale()) throw CancellationException("superseded")
