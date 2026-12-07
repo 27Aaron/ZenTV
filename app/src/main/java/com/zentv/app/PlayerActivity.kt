@@ -85,12 +85,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var lastVideoRect: VideoRect? = null
     private var previewCornerRadiusPx = 0f
     private val previewMorphInterpolator = DecelerateInterpolator(1.6f)
+    private val cardFadeInterpolator = DecelerateInterpolator(1.6f)
 
     private val handler = Handler(Looper.getMainLooper())
-    private val hideCardRunnable = Runnable {
-        cardKind = CardKind.NONE
-        channelCard.visibility = View.GONE
-    }
+    private val hideCardRunnable = Runnable { hideChannelCard() }
 
     /** 连续失败之后不立刻重连了，隔一会儿再试 */
     private val delayedRetryRunnable = Runnable {
@@ -945,7 +943,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         kind: CardKind = CardKind.TRANSIENT,
         durationMs: Long = CHANNEL_CARD_DURATION_MS,
     ) {
-        if (!drawerOpen) programOverlay.hide(immediate = true)
+        // 提示卡片和节目浮层都在底部：浮层淡出，别让它和卡片一帧同时消失
+        if (!drawerOpen) programOverlay.hide(immediate = false)
         (channelCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             val targetLeft = if (drawerOpen) (channelDrawer?.panelWidth ?: 0) / 2 else 0
             if (lp.leftMargin != targetLeft) {
@@ -956,8 +955,40 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(hideCardRunnable)
         cardKind = kind
         channelCard.text = text
-        channelCard.visibility = View.VISIBLE
+        if (channelCard.visibility != View.VISIBLE) {
+            channelCard.alpha = 0f
+            channelCard.translationY = dp(CARD_FADE_RISE_DP).toFloat()
+            channelCard.visibility = View.VISIBLE
+        }
+        channelCard.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(CARD_FADE_MS)
+            .setInterpolator(cardFadeInterpolator)
+            .start()
         if (durationMs > 0) handler.postDelayed(hideCardRunnable, durationMs)
+    }
+
+    /** 收起提示卡片：淡出后再置为 GONE；[immediate] 留给停止页面这类看不到的过程 */
+    private fun hideChannelCard(immediate: Boolean = false) {
+        handler.removeCallbacks(hideCardRunnable)
+        cardKind = CardKind.NONE
+        channelCard.animate().cancel()
+        if (immediate || channelCard.visibility != View.VISIBLE) {
+            channelCard.visibility = View.GONE
+            channelCard.alpha = 1f
+            channelCard.translationY = 0f
+            return
+        }
+        channelCard.animate()
+            .alpha(0f)
+            .translationY(dp(CARD_FADE_RISE_DP).toFloat())
+            .setDuration(CARD_FADE_MS)
+            .setInterpolator(cardFadeInterpolator)
+            .withEndAction {
+                if (cardKind == CardKind.NONE) channelCard.visibility = View.GONE
+            }
+            .start()
     }
 
     private fun beginSwitchHint(name: String, label: String) {
@@ -1068,9 +1099,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun hideCardIf(kind: CardKind) {
         if (cardKind != kind) return
-        handler.removeCallbacks(hideCardRunnable)
-        cardKind = CardKind.NONE
-        channelCard.visibility = View.GONE
+        hideChannelCard()
     }
 
     override fun onError(reason: String) {
@@ -1283,6 +1312,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
         private const val COVER_FADE_MS = 150L
+        private const val CARD_FADE_MS = 120L
+        private const val CARD_FADE_RISE_DP = 6
         private const val PREVIEW_MORPH_MS = 200L
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
