@@ -1,5 +1,8 @@
 package com.zentv.app
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -23,6 +26,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -108,6 +112,9 @@ class ProgramOverlay(private val context: Context) {
     private var loadingHint: String? = null
     private var dockedLeftInset: Int = 0
     private var docked: Boolean = false
+
+    /** 侧边栏展开时浮层滑向停靠位；和画面过渡用同一条 200 ms 曲线 */
+    private var dockAnimator: ValueAnimator? = null
 
     var isShown: Boolean = false
         private set
@@ -300,7 +307,7 @@ class ProgramOverlay(private val context: Context) {
         currentChannel = channel
         qualityName = qualityLabel
         loadingHint = loading
-        applyDockingLayout()
+        if (!docked) applyDockingLayout()
         render()
         if (docked && !hasRoomWhenDocked()) {
             hide(immediate = true)
@@ -344,15 +351,23 @@ class ProgramOverlay(private val context: Context) {
         if (!isDocked) {
             // 收起侧边栏：先按停靠时的布局淡出，下次显示前再由 show() 恢复全宽布局，
             // 免得左移和字号在淡出途中跳一下
+            cancelDockAnimation()
             docked = false
             dockedLeftInset = 0
             loadingHint = null
             hide(immediate = false)
             return
         }
+        val wasDocked = docked && dockedLeftInset == leftInsetPx
         docked = true
         dockedLeftInset = leftInsetPx
-        applyDockingLayout()
+        if (wasDocked) {
+            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这 200 ms 里）就不打断
+            if (dockAnimator?.isRunning != true) applyDockingLayout()
+        } else {
+            // 从全宽切到停靠：和画面收缩一起滑过去，别让浮层在滑动中跳一下
+            animateDockingLayout(leftInsetPx)
+        }
         if (channel != null && hasRoomWhenDocked()) {
             currentChannel = channel
             loadingHint = null
@@ -386,6 +401,7 @@ class ProgramOverlay(private val context: Context) {
 
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
+        cancelDockAnimation()
         root.animate().cancel()
         isShown = false
     }
@@ -422,12 +438,46 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun applyDockingLayout() {
+        cancelDockAnimation()
         val lp = root.layoutParams as? FrameLayout.LayoutParams
         if (lp != null && lp.leftMargin != dockedLeftInset) {
             lp.leftMargin = dockedLeftInset
             root.layoutParams = lp
         }
         applyLayoutDensity(compact = docked)
+    }
+
+    /** 左移和画面收缩同步：字号先切到停靠档，左边距逐帧滑到位 */
+    private fun animateDockingLayout(targetInset: Int) {
+        cancelDockAnimation()
+        applyLayoutDensity(compact = docked)
+        val lp = root.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (lp.leftMargin == targetInset) return
+        dockAnimator = ValueAnimator.ofInt(lp.leftMargin, targetInset).apply {
+            duration = DOCK_MORPH_MS
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { anim ->
+                val params = root.layoutParams as? FrameLayout.LayoutParams
+                    ?: return@addUpdateListener
+                params.leftMargin = anim.animatedValue as Int
+                root.layoutParams = params
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (dockAnimator === animation) {
+                        dockAnimator = null
+                        applyDockingLayout()
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    private fun cancelDockAnimation() {
+        val animator = dockAnimator ?: return
+        dockAnimator = null
+        animator.cancel()
     }
 
     private fun applyLayoutDensity(compact: Boolean) {
@@ -664,6 +714,7 @@ class ProgramOverlay(private val context: Context) {
         const val MANUAL_DURATION_MS = 5000L
 
         private const val TICK_INTERVAL_MS = 15_000L
+        private const val DOCK_MORPH_MS = 200L
         private const val FADE_IN_MS = 160L
         private const val FADE_OUT_MS = 220L
 
