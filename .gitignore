@@ -16,6 +16,7 @@ local.properties
 *.dex
 
 # Signing keys and certificates
+keystore.properties
 *.jks
 *.key
 *.keystore

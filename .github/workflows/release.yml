@@ -1,0 +1,143 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate tag, versionName, and changelog entry
+        id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+
+          tag = os.environ["TAG"]
+          if not tag.startswith("v"):
+              sys.exit(f"Tag must start with 'v', got: {tag}")
+          version = tag[1:]
+
+          semver_re = re.compile(
+              r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+              r"(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$"
+          )
+          if not semver_re.match(version):
+              sys.exit(f"Tag version is not valid SemVer 2.0.0: {version}")
+
+          gradle = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
+          if not m or m.group(1) != version:
+              found = m.group(1) if m else "<missing>"
+              sys.exit(f"app/build.gradle.kts versionName ({found}) does not match tag version ({version})")
+
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          header_re = re.compile(rf"^## \[{re.escape(version)}\](?:\s*-\s*.*)?$", re.MULTILINE)
+          start = header_re.search(changelog)
+          if not start:
+              sys.exit(f"No section '## [{version}]' found in CHANGELOG.md")
+
+          rest = changelog[start.end():]
+          end = re.search(r"^(?:## \[|\[[^\]]+\]:\s*https?://)", rest, re.MULTILINE)
+          body = (rest[:end.start()] if end else rest).strip()
+          if not body:
+              sys.exit(f"Section '## [{version}]' in CHANGELOG.md is empty")
+
+          notes_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "release-notes.md"
+          notes_path.write_text(body + "\n", encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version={version}\n")
+              out.write(f"prerelease={'true' if '-' in version else 'false'}\n")
+              out.write(f"notes_file={notes_path}\n")
+
+          print(f"Validated {tag} (prerelease={'-' in version}), extracted {len(body.splitlines())} lines of release notes.")
+          PY
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests and lint
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug
+
+      - name: Decode release keystore
+        env:
+          ZENTV_KEYSTORE_BASE64: ${{ secrets.ZENTV_KEYSTORE_BASE64 }}
+          ZENTV_KEYSTORE_PASSWORD: ${{ secrets.ZENTV_KEYSTORE_PASSWORD }}
+          ZENTV_KEY_ALIAS: ${{ secrets.ZENTV_KEY_ALIAS }}
+          ZENTV_KEY_PASSWORD: ${{ secrets.ZENTV_KEY_PASSWORD }}
+        run: |
+          for var in ZENTV_KEYSTORE_BASE64 ZENTV_KEYSTORE_PASSWORD ZENTV_KEY_ALIAS ZENTV_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required secret: $var"
+              exit 1
+            fi
+          done
+          printf '%s' "$ZENTV_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${RUNNER_TEMP}/zentv-release.jks"
+          chmod 600 "${RUNNER_TEMP}/zentv-release.jks"
+
+      - name: Build signed release APK
+        env:
+          ZENTV_KEYSTORE_FILE: ${{ runner.temp }}/zentv-release.jks
+          ZENTV_KEYSTORE_PASSWORD: ${{ secrets.ZENTV_KEYSTORE_PASSWORD }}
+          ZENTV_KEY_ALIAS: ${{ secrets.ZENTV_KEY_ALIAS }}
+          ZENTV_KEY_PASSWORD: ${{ secrets.ZENTV_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease
+
+      - name: Verify signature and prepare release assets
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Expected signed APK not found at $APK"
+            exit 1
+          fi
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$APKSIGNER" verify "$APK"
+
+          mkdir -p dist
+          cp "$APK" "dist/ZenTV-${TAG}.apk"
+          (cd dist && sha256sum "ZenTV-${TAG}.apk" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/zentv-release.jks"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          NOTES_FILE: ${{ steps.meta.outputs.notes_file }}
+        run: |
+          ARGS=(
+            "$TAG"
+            "dist/ZenTV-${TAG}.apk"
+            "dist/SHA256SUMS.txt"
+            --title "ZenTV ${TAG}"
+            --notes-file "$NOTES_FILE"
+          )
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "${ARGS[@]}"

@@ -26,7 +26,7 @@ Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒�
 **`flake.nix` 和 `flake.lock` 必须是 git 跟踪的文件**：nix 只看得到 git 跟踪的文件，新加的还没 `git add` 的话 `nix develop` 会报找不到。
 
 **测播放必须用 release 构建验一遍**：debug 下 cKey 一定是 682，R8 改掉类名就会掉到 607 → CDN 403。
-release 包要自己签名（`apksigner sign`），用哪个 key 都行。
+在根目录放未跟踪的 `keystore.properties` 或设 `ZENTV_KEYSTORE_*` 环境变量后，`assembleRelease` 会直接产出已签名的 `app-release.apk`；没配时仍产出 `app-release-unsigned.apk`（可手动 `apksigner sign`）。
 
 AGP 9 内置 Kotlin 编译，不要再引入 `org.jetbrains.kotlin.android` 插件。AGP 9 也不再压缩 PNG，位图存成什么样子就原样进包。
 
@@ -279,7 +279,7 @@ python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 J
 
 ## 还没做
 
-- 发布签名。
+- 正式发布密钥托管（Gradle 侧已支持 `keystore.properties` 与 `ZENTV_KEYSTORE_*` 环境变量，正式发版前生成并妥善备份长期 keystore 即可）。
 - 真机验证：解码器排名表和解码器出错换人都只在模拟器上验过，老盒子的真机上可能落到软解。
 - 针对特定频道画质档位的逐个核验。
 - 节目单只做了「正在播出 + 下一档」。整天的节目单、回看（那些「已过期/可回看」的状态是回看功能的）都没做，也没必要做。
