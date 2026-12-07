@@ -703,6 +703,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             commitChannelSwitch(channel)
             showProgramOverlay(channel)
         } else if (targetIdx != channelIndex || !isPlaying) {
+            // 手机上点选后侧边栏不收起，顶部信息立刻跟过去，不用等出画
+            if (drawerOpen) {
+                programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
+            }
             switchToIndex(targetIdx)
         }
     }
@@ -1237,6 +1241,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelSwitchHint()
 
         if (channel != null) {
+            channelDrawer?.setPlayingChannel(channel)
             if (drawerOpen) {
                 showedInitialOverlay = true
                 updatePreviewBounds(shrunk = true)

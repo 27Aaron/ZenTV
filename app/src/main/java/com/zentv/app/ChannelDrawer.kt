@@ -133,6 +133,12 @@ class ChannelDrawer(
 
     private val isSettingsTab: Boolean get() = activeGroupIndex == settingsIndex
 
+    /**
+     * 手机：滚轮只是浏览，滚动不换台，点哪一行才换到哪个台，选中样式只标正在播的那个。
+     * 电视：遥控器没有「点一下」这个动作，居中那一项就是选中项，滚动即换台。
+     */
+    private val selectOnTap = !context.isTv()
+
     val view: View
         get() = root
 
@@ -427,7 +433,7 @@ class ChannelDrawer(
                             wheelTrack.translationY = tx
                             updateWheelSlotAlpha()
                             if (delta != 0) {
-                                shiftCenterChannel(delta, animate = false, preview = true)
+                                shiftCenterChannel(delta, animate = false, preview = !selectOnTap)
                             }
                         }
                         return true
@@ -439,7 +445,7 @@ class ChannelDrawer(
                             else if (wheelTrack.translationY >= stepPx * 0.45f) extra = -1
                             if (extra != 0) {
                                 wheelTrack.translationY += extra * stepPx
-                                shiftCenterChannel(extra, animate = false, preview = true)
+                                shiftCenterChannel(extra, animate = false, preview = !selectOnTap)
                             }
                             // 不足 45% 不补切，由下面的动画回到对齐位置
                             wheelTrack.animate()
@@ -486,6 +492,17 @@ class ChannelDrawer(
     fun refreshPrograms() {
         if (!isOpen || isSettingsTab) return
         bindWheelSlots()
+    }
+
+    /**
+     * 播放页真的换到别的台了（出画、外部拉起等）：只把「正在播」的标记挪过去，
+     * 滚轮停在原地不动——手机点选之后侧边栏不收起，滚动位置要留着让人接着挑。
+     */
+    fun setPlayingChannel(channel: Channel?) {
+        val pid = channel?.pid ?: return
+        if (pid == playingPid) return
+        playingPid = pid
+        if (isOpen && !isSettingsTab) bindWheelSlots()
     }
 
     fun close(immediate: Boolean = false) {
@@ -642,11 +659,11 @@ class ChannelDrawer(
         selectGroup((activeGroupIndex + delta + groupTabs.size) % groupTabs.size)
     }
 
-    /** 切换分组：落到频道分组且当前播放台不在该组时，直接实时切到该组居中的第一个频道 */
+    /** 切换分组：电视上落到频道分组且当前播放台不在该组时，直接实时切到该组居中的第一个频道；手机上只是翻页 */
     private fun selectGroup(index: Int) {
         activeGroupIndex = index
         renderActiveGroup()
-        if (!isSettingsTab) {
+        if (!isSettingsTab && !selectOnTap) {
             val target = activeChannels.getOrNull(centerChannelIndex)
             if (target != null && target.pid != playingPid) {
                 playingPid = target.pid
@@ -921,7 +938,8 @@ class ChannelDrawer(
                 slot.playingBars.visibility = View.GONE
             }
 
-            applyChannelRowStyle(slot, selected = isCenter)
+            // 电视上红的是居中选中的那一项；手机上滚动只是浏览，红的始终是正在播的那个台
+            applyChannelRowStyle(slot, selected = if (selectOnTap) isPlaying else isCenter)
 
             val current = ProgramGuide.current(channel.pid, now)
             if (current != null) {
@@ -940,13 +958,20 @@ class ChannelDrawer(
             }
 
             slot.root.setOnClickListener {
-                close()
-                onChannelSelected(channel)
+                if (selectOnTap) {
+                    // 手机上点一下只换台，侧边栏留着接着挑；回全屏走右侧画面、左滑或返回键
+                    playingPid = channel.pid
+                    bindWheelSlots()
+                    onChannelSelected(channel)
+                } else {
+                    close()
+                    onChannelSelected(channel)
+                }
             }
         }
     }
 
-    /** 无边框选中样式：中心条目整体变红（文字 + 缩略图进度条），相邻条目保持白/灰 */
+    /** 无边框选中样式：选中条目整体变红（文字 + 缩略图进度条），其余条目保持白/灰 */
     private fun applyChannelRowStyle(row: ChannelRow, selected: Boolean) {
         if (selected) {
             row.nameView.setTextColor(BRAND_RED)
