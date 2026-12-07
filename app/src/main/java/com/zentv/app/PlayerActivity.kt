@@ -243,7 +243,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onAspectModeSelected = { selectAspectMode(it) },
             onVisibilityChanged = { onDrawerVisibilityChanged(it) },
             onDragProgress = { applyDrawerDragProgress(it) },
-            onDragCanceled = { updatePreviewBounds(shrunk = true, animate = true) },
+            onDragCanceled = {
+                programOverlay.cancelDockDrag()
+                updatePreviewBounds(shrunk = true, animate = true)
+            },
         )
         created.setDefinitions(lastDefinitions, lastActualFn)
         created.setDecoderMode(decoderMode)
@@ -976,7 +979,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun updatePreviewBounds(shrunk: Boolean, animate: Boolean = false) {
         val rect = computePreviewRect(shrunk) ?: return
         val inFlight = previewAnimator?.isRunning == true
-        // 过渡途中同一目标又被要求一次（首帧回调常落在这 200 ms 里）：不打断，免得画面一顿
+        // 过渡途中同一目标又被要求一次（首帧回调常落在这 100 ms 里）：不打断，免得画面一顿
         if (inFlight && previewTargetShrunk == shrunk && previewTargetRect == rect) return
         cancelPreviewAnimation()
         val from = lastVideoRect
@@ -994,7 +997,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     /**
-     * 侧边栏跟手左滑：画面按拖动进度从预览位连续放大到全屏，面板走到哪画面长到哪。
+     * 侧边栏跟手左滑：画面按拖动进度从预览位连续放大到全屏，面板走到哪画面长到哪；
+     * 顶部频道名和底部节目块也按同一个进度从停靠位滑回全屏位（「归位」）。
      * 松手后收起就从当前位置接着长到全屏，没到收起线就退回预览位（见 [updatePreviewBounds]）。
      */
     private fun applyDrawerDragProgress(progress: Float) {
@@ -1004,6 +1008,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val fraction = progress.coerceIn(0f, 1f)
         applyPreviewRect(lerpVideoRect(shrunkRect, fullRect, fraction))
         setPreviewCornerRadius(dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() * (1f - fraction))
+        programOverlay.setDockDragProgress(fraction)
     }
 
     /** 从 [from] 过渡到 [rect]：圆角跟着矩形一起插值，遮罩样式切目标值 */
@@ -1522,7 +1527,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val COVER_FADE_MS = 150L
         private const val CARD_FADE_MS = 120L
         private const val CARD_FADE_RISE_DP = 6
-        private const val PREVIEW_MORPH_MS = 200L
+        /** 画面在预览位和全屏之间过渡：和侧边栏滑入滑出、浮层停靠归位同一条 100 ms，改要一起改 */
+        private const val PREVIEW_MORPH_MS = 100L
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
         /** 主方向判定：纵向位移要是横向的 1.5 倍以上才算调亮度/音量 */
         private const val VERTICAL_DOMINANCE = 1.5f

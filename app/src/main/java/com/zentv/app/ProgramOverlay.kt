@@ -34,6 +34,7 @@ import com.zentv.app.data.Channel
 import com.zentv.app.data.Program
 import com.zentv.app.data.ProgramGuide
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 /**
  * 播放页信息浮层（TV 与手机横屏通用）：
@@ -113,8 +114,11 @@ class ProgramOverlay(private val context: Context) {
     private var dockedLeftInset: Int = 0
     private var docked: Boolean = false
 
-    /** 侧边栏展开时浮层滑向停靠位；和画面过渡用同一条 200 ms 曲线 */
+    /** 侧边栏展开时浮层滑向停靠位；和画面过渡用同一条 100 ms 曲线 */
     private var dockAnimator: ValueAnimator? = null
+
+    /** 停靠程度：0 = 完全停靠（紧凑字号、没有遮罩），1 = 全屏铺满。停靠和归位时逐帧插值 */
+    private var dockFraction: Float = 1f
 
     var isShown: Boolean = false
         private set
@@ -291,7 +295,7 @@ class ProgramOverlay(private val context: Context) {
                 Gravity.BOTTOM,
             ),
         )
-        applyLayoutDensity(compact = false)
+        applyLayoutDensity(1f)
     }
 
     /**
@@ -307,7 +311,7 @@ class ProgramOverlay(private val context: Context) {
         currentChannel = channel
         qualityName = qualityLabel
         loadingHint = loading
-        if (!docked) applyDockingLayout()
+        if (!docked && dockAnimator?.isRunning != true) applyDockingLayout()
         render()
         if (docked && !hasRoomWhenDocked()) {
             hide(immediate = true)
@@ -345,28 +349,36 @@ class ProgramOverlay(private val context: Context) {
 
     /**
      * 与左侧选台侧边栏联动：侧边栏展开时停靠在右侧空白区域并常驻；
-     * 侧边栏收起时恢复全宽并隐藏（若紧接着选了新频道/画质，外层会再调用 [show]）。
+     * 侧边栏收起时滑回全屏位置（和画面一起「归位」），落位后按常驻时长淡出。
      */
     fun setDocked(isDocked: Boolean, leftInsetPx: Int, channel: Channel?) {
         if (!isDocked) {
-            // 收起侧边栏：先按停靠时的布局淡出，下次显示前再由 show() 恢复全宽布局，
-            // 免得左移和字号在淡出途中跳一下
-            cancelDockAnimation()
+            // 收起侧边栏：浮层跟着画面一起从停靠位滑回全屏位，字号、内边距和遮罩一并在 100 ms 里长回来。
+            // 停靠时本来就是隐藏的（没有频道、或没地方停），直接恢复布局收掉，不用白滑一趟。
+            val wasDocked = docked
+            val morphHome = isShown && wasDocked
             docked = false
             dockedLeftInset = 0
             loadingHint = null
-            hide(immediate = false)
+            if (morphHome) {
+                animateDockingLayout(targetInset = 0, targetFraction = 1f)
+                scheduleAutoHide(DEFAULT_DURATION_MS)
+            } else {
+                cancelDockAnimation()
+                applyDockingLayout()
+                hide(immediate = false)
+            }
             return
         }
         val wasDocked = docked && dockedLeftInset == leftInsetPx
         docked = true
         dockedLeftInset = leftInsetPx
         if (wasDocked) {
-            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这 200 ms 里）就不打断
+            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这 100 ms 里）就不打断
             if (dockAnimator?.isRunning != true) applyDockingLayout()
         } else {
             // 从全宽切到停靠：和画面收缩一起滑过去，别让浮层在滑动中跳一下
-            animateDockingLayout(leftInsetPx)
+            animateDockingLayout(targetInset = leftInsetPx, targetFraction = 0f)
         }
         if (channel != null && hasRoomWhenDocked()) {
             currentChannel = channel
@@ -377,6 +389,23 @@ class ProgramOverlay(private val context: Context) {
         } else {
             hide(immediate = true)
         }
+    }
+
+    /**
+     * 手机上左滑收起侧边栏时，浮层跟着手指一起往全屏位滑（progress 1 = 到全屏位）。
+     * 和右侧画面用的是同一个进度，松手收起就从当前位置接着走完。
+     */
+    fun setDockDragProgress(progress: Float) {
+        if (!docked || !isShown) return
+        val p = progress.coerceIn(0f, 1f)
+        cancelDockAnimation()
+        setDockLayout((dockedLeftInset * (1f - p)).roundToInt(), p)
+    }
+
+    /** 左滑没到收起线、松手退回：浮层跟着画面一起滑回停靠位 */
+    fun cancelDockDrag() {
+        if (!docked) return
+        animateDockingLayout(targetInset = dockedLeftInset, targetFraction = 0f)
     }
 
     fun hide(immediate: Boolean = false) {
@@ -439,28 +468,31 @@ class ProgramOverlay(private val context: Context) {
 
     private fun applyDockingLayout() {
         cancelDockAnimation()
-        val lp = root.layoutParams as? FrameLayout.LayoutParams
-        if (lp != null && lp.leftMargin != dockedLeftInset) {
-            lp.leftMargin = dockedLeftInset
-            root.layoutParams = lp
-        }
-        applyLayoutDensity(compact = docked)
+        setDockLayout(dockedLeftInset, if (docked) 0f else 1f)
     }
 
-    /** 左移和画面收缩同步：字号先切到停靠档，左边距逐帧滑到位 */
-    private fun animateDockingLayout(targetInset: Int) {
+    /**
+     * 停靠和归位共用：左边距和停靠程度（字号、内边距、遮罩）一起按同一条 100 ms 曲线走，
+     * 和右侧画面在预览位和全屏之间的过渡同步，看起来就是浮层「归位」。
+     */
+    private fun animateDockingLayout(targetInset: Int, targetFraction: Float) {
         cancelDockAnimation()
-        applyLayoutDensity(compact = docked)
         val lp = root.layoutParams as? FrameLayout.LayoutParams ?: return
-        if (lp.leftMargin == targetInset) return
-        dockAnimator = ValueAnimator.ofInt(lp.leftMargin, targetInset).apply {
+        val startInset = lp.leftMargin
+        val startFraction = dockFraction
+        if (startInset == targetInset && startFraction == targetFraction) {
+            applyDockingLayout()
+            return
+        }
+        dockAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = DOCK_MORPH_MS
             interpolator = DecelerateInterpolator(1.6f)
             addUpdateListener { anim ->
-                val params = root.layoutParams as? FrameLayout.LayoutParams
-                    ?: return@addUpdateListener
-                params.leftMargin = anim.animatedValue as Int
-                root.layoutParams = params
+                val t = anim.animatedValue as Float
+                setDockLayout(
+                    (startInset + (targetInset - startInset) * t).roundToInt(),
+                    startFraction + (targetFraction - startFraction) * t,
+                )
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
@@ -480,34 +512,72 @@ class ProgramOverlay(private val context: Context) {
         animator.cancel()
     }
 
-    private fun applyLayoutDensity(compact: Boolean) {
-        val leftPad = context.dp(if (compact) COMPACT_LEFT_PADDING_DP else FULL_H_PADDING_DP)
-        val rightPad = context.dp(if (compact) COMPACT_RIGHT_PADDING_DP else FULL_H_PADDING_DP)
-        val topPad = context.dp(if (compact) COMPACT_TOP_PADDING_DP else TOP_PADDING_DP)
-        val topTail = context.dp(if (compact) COMPACT_TOP_TAIL_DP else FULL_TOP_TAIL_DP)
-        val bottomHead = context.dp(if (compact) COMPACT_BOTTOM_HEAD_DP else FULL_BOTTOM_HEAD_DP)
-        val bottomPad = context.dp(if (compact) COMPACT_BOTTOM_PADDING_DP else BOTTOM_PADDING_DP)
-        topBar.background = if (compact) null else topScrim
-        bottomBar.background = if (compact) null else bottomScrim
-        qualityBadgeBackground.setColor(if (compact) QUALITY_BADGE_DOCKED_FILL else QUALITY_BADGE_FILL)
-        qualityBadgeView.setTextColor(if (compact) QUALITY_BADGE_DOCKED_TEXT else BADGE_TEXT_COLOR)
-        progressBar.setTrackColor(if (compact) TRACK_DOCKED_COLOR else TRACK_COLOR)
+    /** 一处同时改左边距和停靠程度：逐帧调用时不会出现位置和字号各走各的 */
+    private fun setDockLayout(leftMarginPx: Int, fraction: Float) {
+        val lp = root.layoutParams as? FrameLayout.LayoutParams
+        if (lp != null && lp.leftMargin != leftMarginPx) {
+            lp.leftMargin = leftMarginPx
+            root.layoutParams = lp
+        }
+        applyLayoutDensity(fraction)
+    }
+
+    /**
+     * @param fraction 0 = 停靠（紧凑字号、贴右侧、不要遮罩），1 = 全屏铺满；中间值用于停靠和归位的过渡。
+     */
+    private fun applyLayoutDensity(fraction: Float) {
+        val f = fraction.coerceIn(0f, 1f)
+        dockFraction = f
+        val leftPad = lerpDp(COMPACT_LEFT_PADDING_DP, FULL_H_PADDING_DP, f)
+        val rightPad = lerpDp(COMPACT_RIGHT_PADDING_DP, FULL_H_PADDING_DP, f)
+        val topPad = lerpDp(COMPACT_TOP_PADDING_DP, TOP_PADDING_DP, f)
+        val topTail = lerpDp(COMPACT_TOP_TAIL_DP, FULL_TOP_TAIL_DP, f)
+        val bottomHead = lerpDp(COMPACT_BOTTOM_HEAD_DP, FULL_BOTTOM_HEAD_DP, f)
+        val bottomPad = lerpDp(COMPACT_BOTTOM_PADDING_DP, BOTTOM_PADDING_DP, f)
+        // 停靠时不留羽化遮罩（面板就贴在右边，遮罩只会压暗视频）；归位途中按进度淡回来
+        val scrimAlpha = (f * 255f).toInt()
+        if (scrimAlpha > 0) {
+            if (topBar.background !== topScrim) topBar.background = topScrim
+            if (bottomBar.background !== bottomScrim) bottomBar.background = bottomScrim
+            topScrim.alpha = scrimAlpha
+            bottomScrim.alpha = scrimAlpha
+        } else {
+            if (topBar.background != null) topBar.background = null
+            if (bottomBar.background != null) bottomBar.background = null
+        }
+        qualityBadgeBackground.setColor(lerpColor(QUALITY_BADGE_DOCKED_FILL, QUALITY_BADGE_FILL, f))
+        qualityBadgeView.setTextColor(lerpColor(QUALITY_BADGE_DOCKED_TEXT, BADGE_TEXT_COLOR, f))
+        progressBar.setTrackColor(lerpColor(TRACK_DOCKED_COLOR, TRACK_COLOR, f))
         topBar.setPadding(leftPad, topPad, rightPad, topTail)
         bottomBar.setPadding(leftPad, bottomHead, rightPad, bottomPad)
 
         channelNameView.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
-            if (compact) CHANNEL_COMPACT_TEXT_SP else CHANNEL_TEXT_SP,
+            lerpSp(CHANNEL_COMPACT_TEXT_SP, CHANNEL_TEXT_SP, f),
         )
         clockView.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
-            if (compact) CLOCK_COMPACT_TEXT_SP else CLOCK_TEXT_SP,
+            lerpSp(CLOCK_COMPACT_TEXT_SP, CLOCK_TEXT_SP, f),
         )
         programTitleView.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
-            if (compact) PROGRAM_COMPACT_TEXT_SP else PROGRAM_TEXT_SP,
+            lerpSp(PROGRAM_COMPACT_TEXT_SP, PROGRAM_TEXT_SP, f),
         )
     }
+
+    private fun lerpDp(compact: Int, full: Int, fraction: Float): Int =
+        context.dp((compact + (full - compact) * fraction).roundToInt())
+
+    private fun lerpSp(compact: Float, full: Float, fraction: Float): Float =
+        compact + (full - compact) * fraction
+
+    private fun lerpColor(compact: Int, full: Int, fraction: Float): Int =
+        Color.argb(
+            (Color.alpha(compact) + (Color.alpha(full) - Color.alpha(compact)) * fraction).roundToInt(),
+            (Color.red(compact) + (Color.red(full) - Color.red(compact)) * fraction).roundToInt(),
+            (Color.green(compact) + (Color.green(full) - Color.green(compact)) * fraction).roundToInt(),
+            (Color.blue(compact) + (Color.blue(full) - Color.blue(compact)) * fraction).roundToInt(),
+        )
 
     private fun render() {
         val channel = currentChannel ?: return
@@ -714,7 +784,8 @@ class ProgramOverlay(private val context: Context) {
         const val MANUAL_DURATION_MS = 5000L
 
         private const val TICK_INTERVAL_MS = 15_000L
-        private const val DOCK_MORPH_MS = 200L
+        /** 停靠/归位：和侧边栏滑入滑出、画面放大缩回同一条 100 ms，改要一起改 */
+        private const val DOCK_MORPH_MS = 100L
         private const val FADE_IN_MS = 160L
         private const val FADE_OUT_MS = 220L
 
