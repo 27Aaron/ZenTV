@@ -1022,6 +1022,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setDefn(decision.targetFn)
         currentQualityName = lastDefinitions.firstOrNull { it.fn == decision.targetFn }?.name.orEmpty()
         programOverlay.updateQuality(currentQualityName)
+        // 设置页还开着时撤回到原来那一档，把选中状态也改回去，免得红色停在放不出来的档位上
+        channelDrawer?.setDefinitions(lastDefinitions, decision.targetFn)
         if (decision.needsReload) {
             loadChannel(channel)
         } else {

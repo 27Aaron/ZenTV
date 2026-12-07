@@ -42,8 +42,9 @@ import kotlin.math.min
  *
  * - 顶部标签：选中为红色加粗 + 红色短底杠，未选中为纯白；
  * - 频道列表采用首尾相连的环形滚轮：当前选中频道永远固定在正中央，上下始终完整露出相邻频道；
- * - 最后一页是设置：[SettingsPanel] 按「画质」等分组展示，上下键在选项间循环移动，动态音浪同步跟随；
- * - 展开后常驻不自动收起，按确定/返回/菜单键或点右侧区域收起并恢复全屏。
+ * - 最后一页是设置：[SettingsPanel] 按「画质」等分组展示，上下左右键在选项格里移动；
+ * - 设置页按确定键第一下让选项生效并保存，再按一下同一个选项才收起回到全屏播放；
+ * - 展开后常驻不自动收起，按返回/菜单键、点右侧区域或设置页的第二次确定收起。
  */
 class ChannelDrawer(
     private val context: Context,
@@ -68,13 +69,13 @@ class ChannelDrawer(
     private val settingsPanel = SettingsPanel(
         context,
         onSelected = { entry ->
-            close()
             when (entry) {
                 is SettingsEntry.Quality -> onQualitySelected(entry.definition)
                 is SettingsEntry.Decoder -> onDecoderModeSelected(entry.mode)
                 is SettingsEntry.Aspect -> onAspectModeSelected(entry.mode)
             }
         },
+        onClose = { close() },
     )
 
     private val root: FrameLayout
@@ -439,11 +440,16 @@ class ChannelDrawer(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (event.repeatCount == 0) switchGroup(-1)
+                    if (event.repeatCount == 0) {
+                        // 设置页里左右键只在自己的选项格里挪，不顺手切分组；离开设置页走返回或第二下确定
+                        if (isSettingsTab) settingsPanel.moveHorizontal(-1) else switchGroup(-1)
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (event.repeatCount == 0) switchGroup(1)
+                    if (event.repeatCount == 0) {
+                        if (isSettingsTab) settingsPanel.moveHorizontal(1) else switchGroup(1)
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
@@ -466,7 +472,7 @@ class ChannelDrawer(
         return false
     }
 
-    /** 按确定键：频道分组收起并换台；设置页收起并让当前选项生效 */
+    /** 按确定键：频道分组收起并换台；设置页第一下生效，第二下才收起 */
     private fun confirmCurrentSelection() {
         if (isSettingsTab) {
             settingsPanel.selectFocused()

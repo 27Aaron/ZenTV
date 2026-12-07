@@ -35,7 +35,9 @@ internal sealed interface SettingsEntry {
 /**
  * 设置页：分组标题 + 一行三项的选项格，整页可滚动。
  *
- * 上下键只移动光标（按显示顺序从左到右、从上到下），确定键才让选项生效并收起侧边栏。
+ * 上下键在行之间移动，左右键在同一行里移动；到行头/行尾就停住，不循环也不切分组。
+ * 确定键分两下：第一下让光标停着的选项生效并保存，页面留着；
+ * 再按一次同一个选项（它已经是生效中的那个）才收起侧边栏、回到全屏播放。
  * 画质也不在光标上即时生效：从画质往下走到「解码方式」会经过其他画质档位，
  * 光标即生效会在半路把画质改掉，长辈很难察觉自己动了什么。
  * 画质的主名字和分辨率分两行，三列并排；字号按面板宽度统一选一档，不逐项变化。
@@ -43,6 +45,7 @@ internal sealed interface SettingsEntry {
 internal class SettingsPanel(
     private val context: Context,
     private val onSelected: (SettingsEntry) -> Unit,
+    private val onClose: () -> Unit,
 ) {
     private class Section(
         val title: String,
@@ -96,6 +99,8 @@ internal class SettingsPanel(
 
     private var sections: List<Section> = emptyList()
     private var entries: List<SettingsEntry> = emptyList()
+    /** 每行的选项在 [entries] 里的下标区间，和屏幕上一行三项对齐 */
+    private var rows: List<IntRange> = emptyList()
     private var qualities: List<YspClient.Definition> = emptyList()
     private var currentFn: String = ""
     private var decoderMode: DecoderMode = DecoderMode.AUTO
@@ -149,7 +154,7 @@ internal class SettingsPanel(
         if (isVisible) render()
     }
 
-    /** 页面确认后的解码方式。选中项旁的音浪跟着换，不重建列表 */
+    /** 页面确认后的解码方式，只改选中颜色，不重建列表 */
     fun setDecoderMode(mode: DecoderMode) {
         if (decoderMode == mode) return
         decoderMode = mode
@@ -157,7 +162,7 @@ internal class SettingsPanel(
         if (isVisible) updateCellStates()
     }
 
-    /** 页面确认后的画面比例，同样只移动音浪 */
+    /** 页面确认后的画面比例，同样只改选中颜色 */
     fun setAspectMode(mode: AspectMode) {
         if (aspectMode == mode) return
         aspectMode = mode
@@ -187,24 +192,49 @@ internal class SettingsPanel(
         }
     }
 
-    /** 上下键：按显示顺序首尾循环移动光标，不改变任何设置 */
+    /** 上下键：在行之间移动光标，列号尽量保持；到顶/到底就停住，不循环 */
     fun step(delta: Int) {
-        val count = entries.size
-        if (count <= 1) return
-        focusedIndex = ChannelDrawer.circularIndex(focusedIndex, delta, count)
-        focusedKey = entries[focusedIndex].key
-        updateCellStates()
-        postScrollToFocused()
+        val rowIndex = rowIndexOf(focusedIndex)
+        val targetRow = rowIndex + delta
+        if (rowIndex < 0 || targetRow !in rows.indices) return
+        val row = rows[targetRow]
+        val column = focusedIndex - rows[rowIndex].first
+        setFocus(row.first + column.coerceAtMost(row.last - row.first))
     }
 
-    /** 确定键/点击：当前选项生效 */
+    /** 左右键：在同一行里移动光标；到行头/行尾就停住，不切分组也不循环 */
+    fun moveHorizontal(delta: Int) {
+        val row = rows.getOrNull(rowIndexOf(focusedIndex)) ?: return
+        val next = focusedIndex + delta
+        if (next !in row) return
+        setFocus(next)
+    }
+
+    /** 确定键/点击：第一下让选项生效并保存，已经是生效中的再按一下才收起侧边栏 */
     fun selectFocused() {
-        val entry = entries.getOrNull(focusedIndex) ?: return
+        entries.getOrNull(focusedIndex)?.let { activate(it) }
+    }
+
+    private fun activate(entry: SettingsEntry) {
         focusedKey = entry.key
+        if (entry.key in activeKeys) {
+            onClose()
+            return
+        }
         markActive(entry)
         updateCellStates()
         onSelected(entry)
     }
+
+    private fun setFocus(index: Int) {
+        if (index == focusedIndex) return
+        focusedIndex = index
+        focusedKey = entries[index].key
+        updateCellStates()
+        postScrollToFocused()
+    }
+
+    private fun rowIndexOf(index: Int): Int = rows.indexOfFirst { index in it }
 
     private fun rebuild() {
         val qualityEntries = qualities.map { SettingsEntry.Quality(it) }
@@ -222,6 +252,19 @@ internal class SettingsPanel(
             add(Section("画面比例", aspectEntries))
         }
         entries = sections.flatMap { it.entries }
+        rows = buildList {
+            var base = 0
+            for (section in sections) {
+                val count = section.entries.size
+                var start = 0
+                while (start < count) {
+                    val end = minOf(start + COLUMNS_PER_ROW, count)
+                    add((base + start) until (base + end))
+                    start = end
+                }
+                base += count
+            }
+        }
         activeKeys = computeActiveKeys()
 
         if (entries.isEmpty()) {
@@ -317,12 +360,8 @@ internal class SettingsPanel(
 
     private fun selectRow(index: Int) {
         val entry = entries.getOrNull(index) ?: return
-        focusedIndex = index
-        focusedKey = entry.key
-        markActive(entry)
-        updateCellStates()
-        postScrollToFocused()
-        onSelected(entry)
+        setFocus(index)
+        activate(entry)
     }
 
     private fun updateCellStates() {
@@ -330,8 +369,11 @@ internal class SettingsPanel(
             val entry = entries.getOrNull(index) ?: continue
             val focused = index == focusedIndex
             val active = entry.key in activeKeys
-            // 生效中和光标停着都用红色；光标再加粗，一眼能看出要操作的是哪一个
-            cell.label.setTextColor(if (focused || active) BRAND_RED else Color.WHITE)
+            // 生效中和光标停着都用红色；光标再加粗，一眼能看出要操作的是哪一个。
+            // 画质的「1080P」这一行跟着主名字一起变红，选中项整体是一个颜色。
+            val color = if (focused || active) BRAND_RED else Color.WHITE
+            cell.label.setTextColor(color)
+            cell.detail.setTextColor(if (focused || active) BRAND_RED else GRAY_MUTED)
             cell.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
         }
     }
@@ -362,6 +404,8 @@ internal class SettingsPanel(
     private fun recycleCells() {
         for (cell in cells) {
             cell.root.setOnClickListener(null)
+            // 格子还挂在上一轮的横向行里，不摘下来下次 addView 会报「已经有父容器」
+            (cell.root.parent as? ViewGroup)?.removeView(cell.root)
             cellPool.add(cell)
         }
         cells.clear()
