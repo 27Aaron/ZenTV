@@ -19,6 +19,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.VelocityTracker
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -149,7 +150,103 @@ class ChannelDrawer(
             setOnClickListener { close() }
         }
 
-        panel = LinearLayout(context).apply {
+        panel = object : LinearLayout(context) {
+            private var downX = 0f
+            private var downY = 0f
+            private var startTranslation = 0f
+            private var decided = false
+            private var swiping = false
+            private var tracker: VelocityTracker? = null
+
+            /**
+             * 面板上横向左滑收起。主方向判定为纵向时一律不拦，滚轮的上下拖动照旧；
+             * 横着划过标签或设置列表时把子视图的点击取消掉，免得滑动末尾顺手选中一项。
+             */
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                if (!isOpen) return false
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = ev.x
+                        downY = ev.y
+                        startTranslation = translationX
+                        decided = false
+                        swiping = false
+                        animate().cancel()
+                        recycleTracker()
+                        tracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                    }
+
+                    MotionEvent.ACTION_MOVE -> {
+                        tracker?.addMovement(ev)
+                        if (!decided) {
+                            val dx = ev.x - downX
+                            val dy = ev.y - downY
+                            if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                                decided = true
+                                swiping = dx < 0 && abs(dx) > abs(dy) * SWIPE_DOMINANCE
+                                if (swiping) {
+                                    translationX = (startTranslation + dx).coerceIn(-width.toFloat(), 0f)
+                                    return true
+                                }
+                            }
+                        }
+                        if (swiping) return true
+                    }
+
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!swiping) recycleTracker()
+                    }
+                }
+                return false
+            }
+
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                if (!swiping) return super.onTouchEvent(ev)
+                tracker?.addMovement(ev)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> {
+                        translationX = (startTranslation + (ev.x - downX)).coerceIn(-width.toFloat(), 0f)
+                    }
+
+                    MotionEvent.ACTION_UP -> {
+                        tracker?.computeCurrentVelocity(1000)
+                        val velocityX = tracker?.xVelocity ?: 0f
+                        val draggedFar = -translationX >= width * CLOSE_DRAG_FRACTION
+                        if (draggedFar || velocityX <= -CLOSE_FLING_VELOCITY) {
+                            close()
+                        } else {
+                            snapBack()
+                        }
+                        endGesture()
+                    }
+
+                    MotionEvent.ACTION_CANCEL -> {
+                        snapBack()
+                        endGesture()
+                    }
+                }
+                return true
+            }
+
+            private fun snapBack() {
+                animate()
+                    .translationX(0f)
+                    .setDuration(SNAP_BACK_MS)
+                    .setInterpolator(slideInterpolator)
+                    .start()
+            }
+
+            private fun endGesture() {
+                swiping = false
+                decided = false
+                recycleTracker()
+            }
+
+            private fun recycleTracker() {
+                tracker?.recycle()
+                tracker = null
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
             isClickable = true
@@ -1043,6 +1140,12 @@ class ChannelDrawer(
     companion object {
         private const val OPEN_CLOSE_MS = 200L
         private const val SLIDE_MS = 150L
+        /** 面板左滑收起：纵向位移是横向的 1.5 倍以上就归滚轮，不拦 */
+        private const val SWIPE_DOMINANCE = 1.5f
+        /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */
+        private const val CLOSE_DRAG_FRACTION = 0.25f
+        private const val CLOSE_FLING_VELOCITY = 700f
+        private const val SNAP_BACK_MS = 150L
         private const val PROGRESS_TICK_MS = 15_000L
         private const val MINUTES_PER_DAY = 24 * 60L
 
