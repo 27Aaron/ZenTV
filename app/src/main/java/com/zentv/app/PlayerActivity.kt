@@ -786,27 +786,35 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /**
      * 侧边栏打开时把视频和不可播/加载遮罩一起等比缩到右侧中央，关掉时按画面比例复原全屏。
      *
+     * 异步回调（首帧才发现比例、转向、换分辨率）在过渡途中改目标时，从当前位置接着走到新目标，
+     * 不 cancel 之后一步跳过去；过渡途中被要求同一个目标则完全不打断。
+     *
      * [animate] 为真时在预览位和全屏之间过渡：每帧改画面容器和遮罩的布局，SurfaceView 的 Surface
      * 对象不变，ExoPlayer 不会因此重配解码器。Android 7 以前 SurfaceView 的窗口位置跟着 View 渲染
      * 异步更新，逐帧改尺寸会看到画面边缘跟不上，所以那些设备上仍然一步到位，只让侧边栏自己滑。
      */
     private fun updatePreviewBounds(shrunk: Boolean, animate: Boolean = false) {
         val rect = computePreviewRect(shrunk) ?: return
+        val inFlight = previewAnimator?.isRunning == true
         // 过渡途中同一目标又被要求一次（首帧回调常落在这 200 ms 里）：不打断，免得画面一顿
-        if (previewAnimator?.isRunning == true && previewTargetShrunk == shrunk && previewTargetRect == rect) {
-            return
-        }
+        if (inFlight && previewTargetShrunk == shrunk && previewTargetRect == rect) return
         cancelPreviewAnimation()
         val from = lastVideoRect
-        val canAnimate = animate &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-            from != null &&
-            from != rect
-        if (!canAnimate) {
-            applyPreviewRect(rect)
-            applyPreviewStyle(shrunk)
+        // 过渡途中目标变了（转向、首帧才发现比例、换分辨率）：从当前位置接着走。
+        // 这些回调都传 animate = false，正跑到一半时不能 cancel 之后一步跳过去
+        if (from != null &&
+            shouldMorphPreview(animate, inFlight, from, rect) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+        ) {
+            startPreviewMorph(from, rect, shrunk)
             return
         }
+        applyPreviewRect(rect)
+        applyPreviewStyle(shrunk)
+    }
+
+    /** 从 [from] 过渡到 [rect]：圆角跟着矩形一起插值，遮罩样式切目标值 */
+    private fun startPreviewMorph(from: VideoRect, rect: VideoRect, shrunk: Boolean) {
         val toRadius = if (shrunk) dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f
         val fromRadius = previewCornerRadiusPx
         applyCoverStyle(shrunk)
@@ -1269,6 +1277,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         SnapshotLoader.trim()
         stopLoadingPulse()
+        // 停页面不需要看到过渡：把可能在跑的形变收掉，直接对齐
+        cancelPreviewAnimation()
         updatePreviewBounds(shrunk = false)
         programOverlay.hide(immediate = true)
         reloadOnStart = true
@@ -1376,6 +1386,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 VideoRect(0, (screenHeight - height) / 2, screenWidth, height)
             }
         }
+
+        /**
+         * 画面要在预览位和全屏之间走一段过渡吗：调用方要求（[animate]），
+         * 或者已经有一段在跑、目标又变了（[inFlight]）——这种情况从当前位置接着走，不能一步跳过去。
+         */
+        internal fun shouldMorphPreview(
+            animate: Boolean,
+            inFlight: Boolean,
+            from: VideoRect?,
+            to: VideoRect,
+        ): Boolean = (animate || inFlight) && from != null && from != to
 
         /** 两个矩形之间按比例取中间值；两端宽高比相同时中间值也保持同一比例 */
         internal fun lerpVideoRect(from: VideoRect, to: VideoRect, fraction: Float): VideoRect {

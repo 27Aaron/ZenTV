@@ -199,6 +199,22 @@ class SnapshotAndLayoutTest {
     }
 
     @Test
+    fun previewMorphKeepsGoingWhenTheTargetChangesMidAnimation() {
+        val full = PlayerActivity.VideoRect(0, 0, 1920, 1080)
+        val preview = PlayerActivity.VideoRect(300, 100, 900, 500)
+        // 正常请求过渡
+        assertTrue(PlayerActivity.shouldMorphPreview(animate = true, inFlight = false, from = full, to = preview))
+        // 不在过渡中、调用方也不要求：直接对齐
+        assertFalse(PlayerActivity.shouldMorphPreview(animate = false, inFlight = false, from = full, to = preview))
+        // 过渡途中目标变了（转向、首帧才发现比例）：即使调用方说直接对齐，也从当前位置接着走
+        assertTrue(PlayerActivity.shouldMorphPreview(animate = false, inFlight = true, from = full, to = preview))
+        // 已经在这个位置：不用再动
+        assertFalse(PlayerActivity.shouldMorphPreview(animate = true, inFlight = true, from = preview, to = preview))
+        // 还没布局过：没有起点可插值
+        assertFalse(PlayerActivity.shouldMorphPreview(animate = true, inFlight = false, from = null, to = preview))
+    }
+
+    @Test
     fun fitFallsBackTo16By9ForAnInvalidAspectAndNeverGoesNegative() {
         // 还没出帧时 videoAspectRatio 是 16:9；异常值也按 16:9 兜底
         val rect = PlayerActivity.computeVideoRect(1920, 1080, Float.NaN, AspectMode.FIT)
