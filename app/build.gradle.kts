@@ -38,6 +38,8 @@ android {
         versionName = "0.1.0"
 
         // 只打包这两个 ABI：cKey 相关的 .so 只有 arm64-v8a 和 armeabi-v7a 两份。
+        // 这两个名字是 AOSP 里的平台 ABI 名（arm64-v8a 是 64 位 ARM，armeabi-v7a 是 32 位 ARM），
+        // 装到设备上时安装器按这个名字认，原样就能对上。
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -65,6 +67,17 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+    }
+
+    // 拆成三份发布：两个架构各一份，再加一份两个都带的通用包。
+    // 通用包 1.7 MB，单独一份 1.2 MB 左右；省下的不多，主要是为了让不知道自己是 32 位还是 64 位的人直接拿通用包。
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
 

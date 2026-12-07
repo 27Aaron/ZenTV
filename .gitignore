@@ -14,6 +14,8 @@ local.properties
 *.ap_
 *.apk
 *.dex
+# 发布脚本的暂存目录（CI 里用来上传 Release 资源）
+dist/
 
 # Signing keys and certificates
 keystore.properties
