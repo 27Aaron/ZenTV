@@ -693,6 +693,26 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         statusAccent.alpha = 1f
     }
 
+    /** 加载/出错遮罩：出现时直接亮起（马上要给人看），不跟画面抢那 150 ms */
+    private fun showCover() {
+        cover.animate().cancel()
+        cover.alpha = 1f
+        cover.visibility = View.VISIBLE
+    }
+
+    /** 出画后把黑场淡出：遮罩是整块纯黑，一帧切开就是一次硬切 */
+    private fun fadeOutCover() {
+        if (cover.visibility != View.VISIBLE) return
+        cover.animate().cancel()
+        cover.animate()
+            .alpha(0f)
+            .setDuration(COVER_FADE_MS)
+            .withEndAction {
+                if (isPlaying) cover.visibility = View.GONE
+            }
+            .start()
+    }
+
     private fun loadChannel(
         channel: Channel,
         title: String = loadingTitle(channel.name),
@@ -704,7 +724,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         isPlaying = false
         showedInitialOverlay = false
         setCoverMessage(title, subtitle)
-        cover.visibility = View.VISIBLE
+        showCover()
         startLoadingPulse()
         syncPreviewLayout(channel)
         val reason = CKey.unavailableReason()
@@ -726,7 +746,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.stop()
         setCoverMessage("播放组件未能加载", "请关闭应用后重新打开试试")
         stopLoadingPulse()
-        cover.visibility = View.VISIBLE
+        showCover()
         syncPreviewLayout(channels.getOrNull(channelIndex))
     }
 
@@ -1000,7 +1020,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val wasSlowSwitch = slowSwitchShown
         isPlaying = true
         stopLoadingPulse()
-        cover.visibility = View.GONE
+        fadeOutCover()
         cancelSwitchHint()
 
         if (channel != null) {
@@ -1099,7 +1119,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.updateQuality("")
         setCoverMessage(COPYRIGHT_TITLE, COPYRIGHT_SUBTITLE)
         stopLoadingPulse()
-        cover.visibility = View.VISIBLE
+        showCover()
         syncPreviewLayout(channel)
         retryScheduled = true
         handler.postDelayed(delayedRetryRunnable, RetryBackoff.MAX_DELAY_MS)
@@ -1137,7 +1157,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.updateQuality("")
         setCoverMessage(GIVE_UP_TITLE, giveUpSubtitle())
         stopLoadingPulse()
-        cover.visibility = View.VISIBLE
+        showCover()
         syncPreviewLayout(channel)
         retryScheduled = true
         handler.postDelayed(delayedRetryRunnable, delayMs)
@@ -1262,6 +1282,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CHANNEL_CARD_DURATION_MS = 3000L
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
+        private const val COVER_FADE_MS = 150L
         private const val PREVIEW_MORPH_MS = 200L
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
