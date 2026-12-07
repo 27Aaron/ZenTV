@@ -242,6 +242,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onDecoderModeSelected = { selectDecoderMode(it) },
             onAspectModeSelected = { selectAspectMode(it) },
             onVisibilityChanged = { onDrawerVisibilityChanged(it) },
+            onDragProgress = { applyDrawerDragProgress(it) },
+            onDragCanceled = { updatePreviewBounds(shrunk = true, animate = true) },
         )
         created.setDefinitions(lastDefinitions, lastActualFn)
         created.setDecoderMode(decoderMode)
@@ -989,6 +991,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         applyPreviewRect(rect)
         applyPreviewStyle(shrunk)
+    }
+
+    /**
+     * 侧边栏跟手左滑：画面按拖动进度从预览位连续放大到全屏，面板走到哪画面长到哪。
+     * 松手后收起就从当前位置接着长到全屏，没到收起线就退回预览位（见 [updatePreviewBounds]）。
+     */
+    private fun applyDrawerDragProgress(progress: Float) {
+        val shrunkRect = computePreviewRect(shrunk = true) ?: return
+        val fullRect = computePreviewRect(shrunk = false) ?: return
+        cancelPreviewAnimation()
+        val fraction = progress.coerceIn(0f, 1f)
+        applyPreviewRect(lerpVideoRect(shrunkRect, fullRect, fraction))
+        setPreviewCornerRadius(dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() * (1f - fraction))
     }
 
     /** 从 [from] 过渡到 [rect]：圆角跟着矩形一起插值，遮罩样式切目标值 */

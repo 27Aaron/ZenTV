@@ -57,6 +57,10 @@ class ChannelDrawer(
     private val onDecoderModeSelected: (DecoderMode) -> Unit,
     private val onAspectModeSelected: (AspectMode) -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit = {},
+    /** 跟手左滑的进度（0 = 完全展开，1 = 移出屏幕）：播放页按它把右侧画面连续放大 */
+    private val onDragProgress: (Float) -> Unit = {},
+    /** 跟手滑动没到收起线、要弹回：播放页把画面退回预览大小 */
+    private val onDragCanceled: () -> Unit = {},
 ) {
 
     private val groups: List<String> = Channels.groups(channels)
@@ -162,6 +166,11 @@ class ChannelDrawer(
         }
 
         panel = object : LinearLayout(context) {
+            /**
+             * 手势坐标一律用屏幕坐标（rawX/rawY）：面板自己会跟着手指横向移动，
+             * MotionEvent 的 x 是相对面板的，每移动一次下一次事件的 x 就反向抵消一段，
+             * 直接拿它算位移会让面板原地来回抖（实测每帧能倒退 30~40 px）。
+             */
             private var downX = 0f
             private var downY = 0f
             private var startTranslation = 0f
@@ -177,26 +186,28 @@ class ChannelDrawer(
                 if (!isOpen) return false
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        downX = ev.x
-                        downY = ev.y
+                        downX = ev.rawX
+                        downY = ev.rawY
                         startTranslation = translationX
                         decided = false
                         swiping = false
                         animate().cancel()
                         recycleTracker()
-                        tracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                        tracker = VelocityTracker.obtain()
+                        track(ev)
                     }
 
                     MotionEvent.ACTION_MOVE -> {
-                        tracker?.addMovement(ev)
+                        track(ev)
                         if (!decided) {
-                            val dx = ev.x - downX
-                            val dy = ev.y - downY
+                            val dx = ev.rawX - downX
+                            val dy = ev.rawY - downY
                             if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
                                 decided = true
                                 swiping = dx < 0 && abs(dx) > abs(dy) * SWIPE_DOMINANCE
                                 if (swiping) {
                                     translationX = (startTranslation + dx).coerceIn(-width.toFloat(), 0f)
+                                    reportDrag()
                                     return true
                                 }
                             }
@@ -213,10 +224,11 @@ class ChannelDrawer(
 
             override fun onTouchEvent(ev: MotionEvent): Boolean {
                 if (!swiping) return super.onTouchEvent(ev)
-                tracker?.addMovement(ev)
+                track(ev)
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_MOVE -> {
-                        translationX = (startTranslation + (ev.x - downX)).coerceIn(-width.toFloat(), 0f)
+                        translationX = (startTranslation + (ev.rawX - downX)).coerceIn(-width.toFloat(), 0f)
+                        reportDrag()
                     }
 
                     MotionEvent.ACTION_UP -> {
@@ -226,17 +238,25 @@ class ChannelDrawer(
                         if (draggedFar || velocityX <= -CLOSE_FLING_VELOCITY) {
                             close()
                         } else {
+                            onDragCanceled()
                             snapBack()
                         }
                         endGesture()
                     }
 
                     MotionEvent.ACTION_CANCEL -> {
+                        onDragCanceled()
                         snapBack()
                         endGesture()
                     }
                 }
                 return true
+            }
+
+            private fun reportDrag() {
+                val w = width
+                if (w <= 0) return
+                onDragProgress((-translationX / w).coerceIn(0f, 1f))
             }
 
             private fun snapBack() {
@@ -256,6 +276,19 @@ class ChannelDrawer(
             private fun recycleTracker() {
                 tracker?.recycle()
                 tracker = null
+            }
+
+            /**
+             * 速度也要按屏幕坐标喂给 VelocityTracker：面板跟着手指走，
+             * 手指在面板内的相对位置整段手势几乎不变，用相对坐标算出来的速度接近 0，
+             * 「甩一下就收起」就失效了。
+             */
+            private fun track(ev: MotionEvent) {
+                val tracker = tracker ?: return
+                val copy = MotionEvent.obtain(ev)
+                copy.setLocation(ev.rawX, ev.rawY)
+                tracker.addMovement(copy)
+                copy.recycle()
             }
         }.apply {
             orientation = LinearLayout.VERTICAL
