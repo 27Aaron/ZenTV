@@ -973,7 +973,9 @@ class ChannelDrawer(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             isFocusable = false
-            setPadding(0, context.dp(4), 0, context.dp(4))
+            // 手机上把标签加到接近 48dp 的触摸目标；电视用遥控器，保持原来的紧凑高度
+            val verticalPadding = context.dp(if (context.isTv()) 4 else 12)
+            setPadding(0, verticalPadding, 0, verticalPadding)
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
