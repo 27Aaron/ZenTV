@@ -28,6 +28,7 @@ import android.widget.TextView
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
+import com.zentv.app.data.ClockMode
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
@@ -56,6 +57,7 @@ class ChannelDrawer(
     private val onQualitySelected: (YspClient.Definition) -> Unit,
     private val onDecoderModeSelected: (DecoderMode) -> Unit,
     private val onAspectModeSelected: (AspectMode) -> Unit,
+    private val onClockModeSelected: (ClockMode) -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit = {},
     /** 跟手左滑的进度（0 = 完全展开，1 = 移出屏幕）：播放页按它把右侧画面连续放大 */
     private val onDragProgress: (Float) -> Unit = {},
@@ -78,6 +80,7 @@ class ChannelDrawer(
                 is SettingsEntry.Quality -> onQualitySelected(entry.definition)
                 is SettingsEntry.Decoder -> onDecoderModeSelected(entry.mode)
                 is SettingsEntry.Aspect -> onAspectModeSelected(entry.mode)
+                is SettingsEntry.Clock -> onClockModeSelected(entry.mode)
             }
         },
         onClose = { close() },
@@ -591,6 +594,10 @@ class ChannelDrawer(
 
     fun setAspectMode(mode: AspectMode) {
         settingsPanel.setAspectMode(mode)
+    }
+
+    fun setClockMode(mode: ClockMode) {
+        settingsPanel.setClockMode(mode)
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {

@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.zentv.app.data.AspectMode
+import com.zentv.app.data.ClockMode
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.YspClient
 
@@ -29,6 +30,10 @@ internal sealed interface SettingsEntry {
 
     data class Aspect(val mode: AspectMode, val label: String) : SettingsEntry {
         override val key: String get() = "aspect:${mode.name}"
+    }
+
+    data class Clock(val mode: ClockMode, val label: String) : SettingsEntry {
+        override val key: String get() = "clock:${mode.name}"
     }
 }
 
@@ -113,6 +118,7 @@ internal class SettingsPanel(
     private var currentFn: String = ""
     private var decoderMode: DecoderMode = DecoderMode.AUTO
     private var aspectMode: AspectMode = AspectMode.FIT
+    private var clockMode: ClockMode = ClockMode.HIDDEN
     private var activeKeys: Set<String> = emptySet()
     private var focusedKey: String? = null
     private var focusedIndex = 0
@@ -180,6 +186,14 @@ internal class SettingsPanel(
     fun setAspectMode(mode: AspectMode) {
         if (aspectMode == mode) return
         aspectMode = mode
+        activeKeys = computeActiveKeys()
+        if (isVisible) updateCellStates()
+    }
+
+    /** 页面确认后的时间显示，同样只改选中颜色 */
+    fun setClockMode(mode: ClockMode) {
+        if (clockMode == mode) return
+        clockMode = mode
         activeKeys = computeActiveKeys()
         if (isVisible) updateCellStates()
     }
@@ -287,6 +301,7 @@ internal class SettingsPanel(
         val qualityEntries = qualities.map { SettingsEntry.Quality(it) }
         val decoderEntries = DECODER_OPTIONS.map { (mode, label) -> SettingsEntry.Decoder(mode, label) }
         val aspectEntries = ASPECT_OPTIONS.map { (mode, label) -> SettingsEntry.Aspect(mode, label) }
+        val clockEntries = CLOCK_OPTIONS.map { (mode, label) -> SettingsEntry.Clock(mode, label) }
         sections = buildList {
             add(
                 Section(
@@ -297,6 +312,7 @@ internal class SettingsPanel(
             )
             add(Section("解码方式", decoderEntries))
             add(Section("画面比例", aspectEntries))
+            add(Section("时间显示", clockEntries))
         }
         entries = sections.flatMap { it.entries }
         rows = buildList {
@@ -325,6 +341,7 @@ internal class SettingsPanel(
             qualityActiveKey(),
             decoderActiveKey(),
             aspectActiveKey(),
+            clockActiveKey(),
         )) {
             val found = entries.indexOfFirst { it.key == key }
             if (found >= 0) {
@@ -342,6 +359,7 @@ internal class SettingsPanel(
             is SettingsEntry.Quality -> currentFn = entry.definition.fn
             is SettingsEntry.Decoder -> Unit
             is SettingsEntry.Aspect -> Unit
+            is SettingsEntry.Clock -> Unit
         }
         activeKeys = computeActiveKeys()
     }
@@ -353,10 +371,13 @@ internal class SettingsPanel(
 
     private fun aspectActiveKey(): String = "aspect:${aspectMode.name}"
 
+    private fun clockActiveKey(): String = "clock:${clockMode.name}"
+
     private fun computeActiveKeys(): Set<String> = buildSet {
         qualityActiveKey()?.let { add(it) }
         add(decoderActiveKey())
         add(aspectActiveKey())
+        add(clockActiveKey())
     }
 
     private fun render() {
@@ -432,11 +453,12 @@ internal class SettingsPanel(
         is SettingsEntry.Quality -> qualityParts(entry.definition.name).first
         is SettingsEntry.Decoder -> entry.label
         is SettingsEntry.Aspect -> entry.label
+        is SettingsEntry.Clock -> entry.label
     }
 
     private fun subLabelOf(entry: SettingsEntry): String = when (entry) {
         is SettingsEntry.Quality -> qualityParts(entry.definition.name).second
-        is SettingsEntry.Decoder, is SettingsEntry.Aspect -> ""
+        is SettingsEntry.Decoder, is SettingsEntry.Aspect, is SettingsEntry.Clock -> ""
     }
 
     private fun qualityParts(name: String): Pair<String, String> {
@@ -634,6 +656,11 @@ internal class SettingsPanel(
             AspectMode.FIT to "适应屏幕",
             AspectMode.STRETCH to "拉伸铺满",
             AspectMode.CROP to "裁剪铺满",
+        )
+
+        private val CLOCK_OPTIONS = listOf(
+            ClockMode.HIDDEN to "关闭",
+            ClockMode.ALWAYS to "显示",
         )
 
         // 严格四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰

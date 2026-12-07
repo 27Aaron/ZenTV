@@ -43,6 +43,7 @@ import com.zentv.app.ckey.CKey
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
+import com.zentv.app.data.ClockMode
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.PlaybackSettings
 import com.zentv.app.data.ProgramGuide
@@ -76,6 +77,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var cutoutBottom = 0
     private val drawerOpen: Boolean get() = channelDrawer?.isOpen == true
     private lateinit var programOverlay: ProgramOverlay
+    private var clockMode = ClockMode.HIDDEN
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
     private lateinit var statusTitle: TextView
@@ -209,10 +211,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setDecoderMode(decoderMode)
         aspectMode = PlaybackSettings.aspectMode(this)
         player.setVideoScalingMode(aspectMode.scalingMode())
+        clockMode = PlaybackSettings.clockMode(this)
 
         programOverlay = ProgramOverlay(this)
         ProgramGuide.onUpdated = guideListener
         setContentView(buildContentView(initialName))
+        applyClockMode()
         hideSystemBars()
 
         channels.getOrNull(channelIndex)?.let {
@@ -241,6 +245,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onQualitySelected = { selectQualityFromDrawer(it) },
             onDecoderModeSelected = { selectDecoderMode(it) },
             onAspectModeSelected = { selectAspectMode(it) },
+            onClockModeSelected = { selectClockMode(it) },
             onVisibilityChanged = { onDrawerVisibilityChanged(it) },
             onDragProgress = { applyDrawerDragProgress(it) },
             onDragCanceled = {
@@ -251,6 +256,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         created.setDefinitions(lastDefinitions, lastActualFn)
         created.setDecoderMode(decoderMode)
         created.setAspectMode(aspectMode)
+        created.setClockMode(clockMode)
         created.setCutoutInsets(cutoutLeft, cutoutTop, cutoutBottom)
         drawerHost.addView(created.view, fullScreenParams())
         created.updateLayoutForScreenWidth(rootView.width)
@@ -414,7 +420,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             setOnApplyWindowInsetsListener { _, insets ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     insets.displayCutout?.let {
-                        updateCutoutInsets(it.safeInsetLeft, it.safeInsetTop, it.safeInsetBottom)
+                        updateCutoutInsets(
+                            it.safeInsetLeft,
+                            it.safeInsetTop,
+                            it.safeInsetBottom,
+                        )
                     }
                 }
                 insets
@@ -751,6 +761,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(channelIndex) ?: return
         Log.d(TAG, "decoder mode -> $mode")
         loadChannel(channel, title = "正在切换解码方式", subtitle = "请稍候…")
+    }
+
+    /**
+     * 设置页的「时间显示」：开着时浮层右上角那个时钟在浮层收起后继续留着。
+     * 和画质/解码方式一样按设备记住，切换即时生效，不用重播。
+     */
+    private fun selectClockMode(mode: ClockMode) {
+        if (mode == clockMode) return
+        clockMode = mode
+        PlaybackSettings.saveClockMode(this, mode)
+        channelDrawer?.setClockMode(mode)
+        Log.d(TAG, "clock mode -> $mode")
+        applyClockMode()
+    }
+
+    private fun applyClockMode() {
+        programOverlay.setClockPersistent(clockMode == ClockMode.ALWAYS)
     }
 
     /** 画面比例即时生效，不用重新取流 */

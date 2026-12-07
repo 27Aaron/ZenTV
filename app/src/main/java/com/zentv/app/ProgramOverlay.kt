@@ -68,6 +68,7 @@ class ProgramOverlay(private val context: Context) {
         visibility = View.GONE
         alpha = 0f
     }
+    private val leftHeader: LinearLayout
     private val topBar: LinearLayout
     private val bottomBar: LinearLayout
     private val topScrim = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
@@ -120,6 +121,23 @@ class ProgramOverlay(private val context: Context) {
     /** 停靠程度：0 = 完全停靠（紧凑字号、没有遮罩），1 = 全屏铺满。停靠和归位时逐帧插值 */
     private var dockFraction: Float = 1f
 
+    /** 停靠进度决定的那层遮罩的不透明度（0 ~ 255）；实际绘制还要再乘 [infoAlpha] */
+    private var dockScrimAlpha: Int = 255
+
+    /**
+     * 顶部文字条、底部节目块和顶部遮罩的不透明度。
+     * 平常是 1；开了常显时钟后浮层收起时它淡到 0，只留右上角那个时钟，时钟的样式和位置始终不变。
+     */
+    private var infoAlpha: Float = 1f
+    private var infoAnimator: ValueAnimator? = null
+
+    /** 开了常显时钟时，浮层收起后每分钟对一次表；平时由 15 秒的 [tickRunnable] 顺带刷新 */
+    private var clockPersistent: Boolean = false
+    private val clockTickRunnable = Runnable {
+        renderClock()
+        scheduleMinuteClock()
+    }
+
     var isShown: Boolean = false
         private set
 
@@ -128,7 +146,7 @@ class ProgramOverlay(private val context: Context) {
 
     init {
         // ---- 顶部柔和羽化遮罩：左上「频道名 + 画质标签」，右上「时钟」 ----
-        val leftHeader = LinearLayout(context).apply {
+        leftHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(
@@ -321,6 +339,40 @@ class ProgramOverlay(private val context: Context) {
         scheduleAutoHide(durationMs)
     }
 
+    /**
+     * 设置里的「时间显示」：开着时浮层收起后只把文字条淡掉，右上角那个时钟继续留着。
+     *
+     * 时钟还是浮层自己那一个（同一个视图、同样的字号和位置，停靠时照样跟着缩小挪位），
+     * 所以不会出现两只钟，浮层收放时也不会有跳一下的问题。
+     */
+    fun setClockPersistent(persistent: Boolean) {
+        if (persistent == clockPersistent) return
+        clockPersistent = persistent
+        cancelInfoAnimation()
+        if (persistent) {
+            renderClock()
+            root.animate().cancel()
+            root.visibility = View.VISIBLE
+            root.alpha = 1f
+            if (isShown) {
+                applyInfoAlpha(1f)
+            } else {
+                // 浮层此刻是收起的：只把时钟亮出来，别的保持隐藏
+                applyInfoAlpha(0f)
+                scheduleMinuteClock()
+            }
+        } else {
+            handler.removeCallbacks(clockTickRunnable)
+            // 关掉时浮层还开着的话，文字条可能正淡到一半：直接补满，别停在半透明
+            applyInfoAlpha(1f)
+            if (!isShown) {
+                root.animate().cancel()
+                root.alpha = 0f
+                root.visibility = View.GONE
+            }
+        }
+    }
+
     /** 仅更新当前画质标签；若浮层正在显示，立刻刷新 */
     fun updateQuality(qualityLabel: String) {
         qualityName = qualityLabel
@@ -412,13 +464,28 @@ class ProgramOverlay(private val context: Context) {
     fun hide(immediate: Boolean = false) {
         handler.removeCallbacks(autoHideRunnable)
         handler.removeCallbacks(tickRunnable)
-        if (!isShown && root.visibility == View.GONE) return
+        val alreadyHidden = if (clockPersistent) infoAlpha == 0f else root.visibility == View.GONE
+        if (!isShown && alreadyHidden) return
         isShown = false
-        root.animate().cancel()
         if (immediate) {
+            // 页面退后台、停靠位放不下：整层收掉，常显时钟也一起（窗口都看不见了，不留后台计时）
+            cancelInfoAnimation()
+            handler.removeCallbacks(clockTickRunnable)
+            applyInfoAlpha(1f)
+            root.animate().cancel()
             root.alpha = 0f
             root.visibility = View.GONE
+            return
+        }
+        if (clockPersistent) {
+            // 只淡掉文字条和遮罩，右上角的时钟留着；根布局一直是可见的
+            root.animate().cancel()
+            root.alpha = 1f
+            root.visibility = View.VISIBLE
+            animateInfoAlpha(0f)
+            scheduleMinuteClock()
         } else {
+            root.animate().cancel()
             root.animate()
                 .alpha(0f)
                 .setDuration(FADE_OUT_MS)
@@ -432,6 +499,7 @@ class ProgramOverlay(private val context: Context) {
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
         cancelDockAnimation()
+        cancelInfoAnimation()
         root.animate().cancel()
         isShown = false
     }
@@ -444,12 +512,19 @@ class ProgramOverlay(private val context: Context) {
             root.alpha = 0f
             root.visibility = View.VISIBLE
         }
-        if (!wasShown || root.alpha < 1f) {
+        if (clockPersistent) {
+            // 根布局里有时钟，不能再整层淡入；只有从「整层收掉」（退后台、停靠位放不下）回来时才补一次淡入
+            if (root.alpha < 1f) {
+                root.animate().alpha(1f).setDuration(FADE_IN_MS).start()
+            }
+            animateInfoAlpha(1f)
+        } else if (!wasShown || root.alpha < 1f) {
             root.animate()
                 .alpha(1f)
                 .setDuration(FADE_IN_MS)
                 .start()
         }
+        handler.removeCallbacks(clockTickRunnable)
         handler.removeCallbacks(tickRunnable)
         handler.postDelayed(tickRunnable, TICK_INTERVAL_MS)
     }
@@ -459,6 +534,49 @@ class ProgramOverlay(private val context: Context) {
         if (durationMs > 0L) {
             handler.postDelayed(autoHideRunnable, durationMs)
         }
+    }
+
+    /** 顶部/底部文字和遮罩的不透明度；时钟不跟着变，常显时只有它留在画面上 */
+    private fun applyInfoAlpha(alpha: Float) {
+        infoAlpha = alpha
+        leftHeader.alpha = alpha
+        bottomBar.alpha = alpha
+        if (topBar.background === topScrim) {
+            topScrim.alpha = (dockScrimAlpha * alpha).roundToInt()
+        }
+        if (bottomBar.background === bottomScrim) {
+            bottomScrim.alpha = (dockScrimAlpha * alpha).roundToInt()
+        }
+    }
+
+    private fun animateInfoAlpha(target: Float) {
+        cancelInfoAnimation()
+        if (infoAlpha == target) {
+            applyInfoAlpha(target)
+            return
+        }
+        val from = infoAlpha
+        val animator = ValueAnimator.ofFloat(from, target).apply {
+            duration = if (target > from) FADE_IN_MS else FADE_OUT_MS
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { applyInfoAlpha(it.animatedValue as Float) }
+        }
+        animator.start()
+        infoAnimator = animator
+    }
+
+    private fun cancelInfoAnimation() {
+        infoAnimator?.cancel()
+        infoAnimator = null
+    }
+
+    /** 浮层收起后每分钟整点对一次表（用服务器时间），不用一直跑 15 秒的整层刷新 */
+    private fun scheduleMinuteClock() {
+        handler.removeCallbacks(clockTickRunnable)
+        if (!clockPersistent) return
+        val nowSec = ProgramGuide.nowSec()
+        val toNextMinute = MINUTE_MS - nowSec * 1000L % MINUTE_MS + CLOCK_TICK_SLACK_MS
+        handler.postDelayed(clockTickRunnable, toNextMinute)
     }
 
     private fun hasRoomWhenDocked(): Boolean {
@@ -535,17 +653,17 @@ class ProgramOverlay(private val context: Context) {
         val topTail = lerpDp(COMPACT_TOP_TAIL_DP, FULL_TOP_TAIL_DP, f)
         val bottomHead = lerpDp(COMPACT_BOTTOM_HEAD_DP, FULL_BOTTOM_HEAD_DP, f)
         val bottomPad = lerpDp(COMPACT_BOTTOM_PADDING_DP, BOTTOM_PADDING_DP, f)
-        // 停靠时不留羽化遮罩（面板就贴在右边，遮罩只会压暗视频）；归位途中按进度淡回来
-        val scrimAlpha = (f * 255f).toInt()
-        if (scrimAlpha > 0) {
+        // 停靠时不留羽化遮罩（面板就贴在右边，遮罩只会压暗视频）；归位途中按进度淡回来。
+        // 实际透明还要乘上 infoAlpha：常显时钟时浮层收起后遮罩和文字一起淡掉，只留时钟
+        dockScrimAlpha = (f * 255f).roundToInt()
+        if (dockScrimAlpha > 0) {
             if (topBar.background !== topScrim) topBar.background = topScrim
             if (bottomBar.background !== bottomScrim) bottomBar.background = bottomScrim
-            topScrim.alpha = scrimAlpha
-            bottomScrim.alpha = scrimAlpha
         } else {
             if (topBar.background != null) topBar.background = null
             if (bottomBar.background != null) bottomBar.background = null
         }
+        applyInfoAlpha(infoAlpha)
         qualityBadgeBackground.setColor(lerpColor(QUALITY_BADGE_DOCKED_FILL, QUALITY_BADGE_FILL, f))
         qualityBadgeView.setTextColor(lerpColor(QUALITY_BADGE_DOCKED_TEXT, BADGE_TEXT_COLOR, f))
         progressBar.setTrackColor(lerpColor(TRACK_DOCKED_COLOR, TRACK_COLOR, f))
@@ -586,7 +704,7 @@ class ProgramOverlay(private val context: Context) {
         val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
 
         channelNameView.text = channel.name
-        clockView.text = ChannelDrawer.formatClock(now, tzOffsetMs)
+        renderClock()
 
         if (qualityName.isNotEmpty()) {
             qualityBadgeView.text = qualityName
@@ -608,6 +726,12 @@ class ProgramOverlay(private val context: Context) {
         val next = ProgramGuide.next(channel.pid, now)
         if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
         renderPrograms(current, next, now, tzOffsetMs)
+    }
+
+    /** 只刷新右上角的时间（服务器校对过的），浮层收起后常显时钟靠它每分钟走一格 */
+    private fun renderClock() {
+        val now = ProgramGuide.nowSec()
+        clockView.text = ChannelDrawer.formatClock(now, TimeZone.getDefault().getOffset(now * 1000L))
     }
 
     /** 顶部一行从左到右是「频道名 画质 状态 … 时钟」，名字最多占到其余部分，超出省略 */
@@ -785,6 +909,9 @@ class ProgramOverlay(private val context: Context) {
         const val MANUAL_DURATION_MS = 5000L
 
         private const val TICK_INTERVAL_MS = 15_000L
+        private const val MINUTE_MS = 60_000L
+        /** 对齐到下一分钟时多等一点点，免得刚好在整分前一瞬触发、显示上一分钟 */
+        private const val CLOCK_TICK_SLACK_MS = 50L
         /** 停靠/归位：和侧边栏滑入滑出、画面放大缩回同一条 200 ms，改要一起改 */
         private const val DOCK_MORPH_MS = 200L
         /** 侧边栏收起、浮层归位落位后还显示多久再淡出 */

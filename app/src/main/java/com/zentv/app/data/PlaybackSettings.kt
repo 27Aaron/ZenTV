@@ -28,11 +28,23 @@ enum class AspectMode {
     CROP,
 }
 
+/**
+ * 时间显示。
+ *
+ * - [HIDDEN]：默认，只在节目浮层出现时显示时间；
+ * - [ALWAYS]：浮层收起后右上角那个时钟继续留着，别的信息照常淡出。
+ */
+enum class ClockMode {
+    HIDDEN,
+    ALWAYS,
+}
+
 /** 按设备记住播放相关的选择，默认自动和适应屏幕 */
 object PlaybackSettings {
 
     private const val KEY_DECODER_MODE = "decoder_mode"
     private const val KEY_ASPECT_MODE = "aspect_mode"
+    private const val KEY_CLOCK_MODE = "clock_mode"
 
     fun decoderMode(context: Context): DecoderMode {
         val raw = prefs(context).getString(KEY_DECODER_MODE, null) ?: return DecoderMode.AUTO
@@ -52,6 +64,16 @@ object PlaybackSettings {
     fun saveAspectMode(context: Context, mode: AspectMode) {
         if (mode == aspectMode(context)) return
         prefs(context).edit().putString(KEY_ASPECT_MODE, mode.name).apply()
+    }
+
+    fun clockMode(context: Context): ClockMode {
+        val raw = prefs(context).getString(KEY_CLOCK_MODE, null) ?: return ClockMode.HIDDEN
+        return ClockMode.entries.firstOrNull { it.name == raw } ?: ClockMode.HIDDEN
+    }
+
+    fun saveClockMode(context: Context, mode: ClockMode) {
+        if (mode == clockMode(context)) return
+        prefs(context).edit().putString(KEY_CLOCK_MODE, mode.name).apply()
     }
 
     private fun prefs(context: Context) =
