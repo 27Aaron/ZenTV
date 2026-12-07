@@ -410,8 +410,9 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun hasRoomWhenDocked(): Boolean {
-        val screenWidth = context.resources.displayMetrics.widthPixels
-        return screenWidth - dockedLeftInset >= context.dp(MIN_DOCKED_WIDTH_DP)
+        val containerWidth = (root.parent as? View)?.width?.takeIf { it > 0 }
+            ?: context.resources.displayMetrics.widthPixels
+        return containerWidth - dockedLeftInset >= context.dp(MIN_DOCKED_WIDTH_DP)
     }
 
     private fun applyDockingLayout() {

@@ -109,6 +109,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         applyQualityInternal(def, fromDrawer = true)
     }
 
+    /** 根容器尺寸变化后的重排推迟到当前 layout 结束之后执行，避免在 OnLayoutChangeListener 里改 LayoutParams 被吞 */
+    private val rootReflowRunnable = Runnable { onRootSizeChanged() }
+
     /** 节目单到了刷新侧边栏和播放页浮层。存成变量，销毁时只清掉自己挂的那个 */
     private val guideListener: () -> Unit = {
         channelDrawer?.refreshPrograms()
@@ -200,6 +203,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         )
         created.setDefinitions(lastDefinitions, lastActualFn)
         drawerHost.addView(created.view, fullScreenParams())
+        created.updateLayoutForScreenWidth(rootView.width)
         channelDrawer = created
         return created
     }
@@ -244,7 +248,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             val width = right - left
             val height = bottom - top
             val sizeChanged = width != oldRight - oldLeft || height != oldBottom - oldTop
-            if (sizeChanged && width > 0 && height > 0) onRootSizeChanged()
+            if (sizeChanged && width > 0 && height > 0) {
+                handler.removeCallbacks(rootReflowRunnable)
+                handler.post(rootReflowRunnable)
+            }
         }
 
         shrunkCoverBackground = GradientDrawable().apply {
@@ -721,7 +728,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 根布局尺寸变化（分屏、投屏分辨率切换、折叠屏展开）：重排侧边栏、右侧预览和停靠浮层 */
     private fun onRootSizeChanged() {
-        channelDrawer?.updateLayoutForScreenWidth()
+        channelDrawer?.updateLayoutForScreenWidth(rootView.width)
         if (drawerOpen) {
             updatePreviewBounds(shrunk = true)
             programOverlay.setDocked(true, channelDrawer!!.panelWidth, channels.getOrNull(channelIndex))

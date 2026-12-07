@@ -87,6 +87,7 @@ class ChannelDrawer(
             handler.postDelayed(this, PROGRESS_TICK_MS)
         }
     }
+    private val repositionRunnable = Runnable { positionWheelSlots() }
 
     private val thumbOutlineProvider = object : ViewOutlineProvider() {
         private val radiusPx = context.dp(THUMB_RADIUS_DP).toFloat()
@@ -103,6 +104,7 @@ class ChannelDrawer(
     private var activeQualities: List<YspClient.Definition> = emptyList()
     private var focusedQualityIndex = 0
 
+    private var containerWidthPx = context.resources.displayMetrics.widthPixels
     private var lastScreenWidth = -1
     private var lastViewportHeight = -1
 
@@ -234,7 +236,8 @@ class ChannelDrawer(
                 val h = bottom - top
                 if (h > 0 && h != lastViewportHeight) {
                     lastViewportHeight = h
-                    positionWheelSlots()
+                    handler.removeCallbacks(repositionRunnable)
+                    handler.post(repositionRunnable)
                 }
             }
         }
@@ -383,7 +386,7 @@ class ChannelDrawer(
         isOpen = false
         stopProgressTicker()
         stopPlayingAnimations()
-        wheelTrack.animate().cancel()
+        wheelTrack.animate().setUpdateListener(null).cancel()
         wheelTrack.translationY = 0f
         updateWheelSlotAlpha()
         root.animate().cancel()
@@ -403,9 +406,9 @@ class ChannelDrawer(
     }
 
     fun destroy() {
-        stopProgressTicker()
+        handler.removeCallbacksAndMessages(null)
         stopPlayingAnimations()
-        wheelTrack.animate().cancel()
+        wheelTrack.animate().setUpdateListener(null).cancel()
         root.animate().cancel()
         isOpen = false
     }
@@ -542,20 +545,32 @@ class ChannelDrawer(
         }
     }
 
+    private fun resolveContainerWidth(availableWidthPx: Int = 0): Int =
+        availableWidthPx.takeIf { it > 0 }
+            ?: (root.parent as? View)?.width?.takeIf { it > 0 }
+            ?: containerWidthPx.takeIf { it > 0 }
+            ?: context.resources.displayMetrics.widthPixels
+
     private fun computePanelWidth(): Int {
-        val screenWidth = context.resources.displayMetrics.widthPixels
-        return (screenWidth * PANEL_WIDTH_RATIO).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
+        return (containerWidthPx * PANEL_WIDTH_RATIO).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
     }
 
     private fun isCompactPanel(): Boolean = computePanelWidth() < context.dp(COMPACT_PANEL_THRESHOLD_DP)
 
     private fun rowHeightPx(): Int = context.dp(if (isCompactPanel()) ROW_COMPACT_H_DP else ROW_H_DP)
 
-    /** 屏幕尺寸变化（横竖屏过渡、折叠屏展开、分屏）时重算面板宽度和滚轮槽位尺寸 */
-    fun updateLayoutForScreenWidth() {
-        val screenWidth = context.resources.displayMetrics.widthPixels
+    private fun titleMaxWidth(isPlaying: Boolean): Int = if (isPlaying) {
+        (titleTextWidth - context.dp(BARS_WIDTH_DP + BARS_MARGIN_START_DP)).coerceAtLeast(context.dp(48))
+    } else {
+        titleTextWidth
+    }
+
+    /** 窗口尺寸变化（分屏、折叠屏展开、投屏分辨率切换）时按实际容器宽度重算面板和滚轮尺寸 */
+    fun updateLayoutForScreenWidth(availableWidthPx: Int = 0) {
+        val screenWidth = resolveContainerWidth(availableWidthPx)
         if (screenWidth == lastScreenWidth) return
         lastScreenWidth = screenWidth
+        containerWidthPx = screenWidth
         val width = computePanelWidth()
         (panel.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.width != width) {
@@ -594,7 +609,7 @@ class ChannelDrawer(
                 }
             }
             row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 17.5f)
-            row.nameView.maxWidth = titleTextWidth
+            row.nameView.maxWidth = titleMaxWidth(isPlaying = row.playingBars.visibility == View.VISIBLE)
             row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12.5f else 13f)
             row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
         }
@@ -668,6 +683,7 @@ class ChannelDrawer(
         wheelTrack.translationY = 0f
 
         if (activeGroupIndex == qualityIndex) {
+            stopProgressTicker()
             wheelTrack.visibility = View.GONE
             qualityListContainer.visibility = View.VISIBLE
             for (slot in wheelSlots) {
@@ -769,11 +785,7 @@ class ChannelDrawer(
             val isPlaying = channel.pid == playingPid
             slot.root.visibility = View.VISIBLE
             slot.nameView.text = channel.name
-            slot.nameView.maxWidth = if (isPlaying) {
-                (titleTextWidth - context.dp(BARS_WIDTH_DP + BARS_MARGIN_START_DP)).coerceAtLeast(context.dp(48))
-            } else {
-                titleTextWidth
-            }
+            slot.nameView.maxWidth = titleMaxWidth(isPlaying)
 
             if (isPlaying) {
                 slot.playingBars.visibility = View.VISIBLE
