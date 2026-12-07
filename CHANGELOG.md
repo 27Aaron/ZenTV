@@ -2,6 +2,12 @@
 
 ## [未发布]
 
+## [0.2.1] - 2026-12-07
+
+### 修复
+- Android 6 及以下设备（如小米电视 4）起播几秒后闪退：改为先直接加载 cKey 引擎优先走系统自带的 `libstdc++.so`，仅在缺库的新系统上才加载空桩兜底，避免全局链接器命名空间下空桩顶掉系统库导致厂商解码器 `SIGSEGV`。
+- 电视桌面图标发糊且比系统图标小一圈：自适应图标前景层、单色层与旧版图标改为单份高清无损 WebP 放进 `nodpi`，旧版方圆底板铺满 48dp 画布与电视桌面图标齐平，保留原柔和渐变立体 `ZenTV` 字标并优化清晰度与留白比例（电视横幅同步改为无损 WebP）。
+
 ## [0.2.0] - 2026-12-07
 
 ### 新增
@@ -33,6 +39,7 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.2.0...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.2.1
 [0.2.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.2.0
 [0.1.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.1.0
