@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-从 design/tv-logo.png（黑底上抠出来的 TV 字标，带透明通道）生成应用图标和电视横幅。
+从 design/zentv-logo.png（黑底上抠出来的 ZenTV 字标，带透明通道）生成应用图标和电视横幅。
 
 在 nix develop .#icons 里跑：
     python3 tools/icons/build.py                     生成 app/src/main/res 下的全部位图
     python3 tools/icons/build.py --preview           另出一张预览 build/icons-preview.png
     python3 tools/icons/build.py --store             另出应用商店要的两张图到 design/store/
     python3 tools/icons/build.py --png               位图存成 PNG 而不是 WebP（体积大三倍多，一般用不着）
-    python3 tools/icons/build.py --extract 原图.jpg   换图时才用：黑底 JPG → design/tv-logo.png
+    python3 tools/icons/build.py --extract 原图.jpg   换图时才用：黑底 JPG → design/zentv-logo.png
 
-尺寸都是官方规格，写在下面的常量里，来由见 AGENTS.md 的「图标」一节。
+尺寸都是官方规格，写在下面的常量里，来由见 AGENTS.md 的「图标和电视横幅」一节。
 """
 
 import argparse
@@ -17,11 +17,11 @@ import math
 import pathlib
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RES = ROOT / "app" / "src" / "main" / "res"
-MASTER = ROOT / "design" / "tv-logo.png"
+MASTER = ROOT / "design" / "zentv-logo.png"
 
 # (目录名后缀, 1dp 等于几个像素)
 DENSITIES = (("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxxhdpi", 4))
@@ -33,8 +33,8 @@ SCALE = dict(DENSITIES)
 ADAPTIVE_DP = 108
 VIEWPORT_DP = 72
 SAFE_DP = 66
-# 字标宽度占露出区域的比例，跟原图构图一致。
-LOGO_IN_VIEWPORT = 0.605
+# 字标宽度占露出区域的比例，跟原图构图一致，且四个角稳稳落在 66dp 安全圆里。
+LOGO_IN_VIEWPORT = 0.80
 
 # ---- 旧版图标（Android 7.1 及以前，没有自适应图标）----
 LEGACY_DP = 48
@@ -48,20 +48,8 @@ BANNER_DP = (160, 90)
 # 官方要求 xhdpi 必须有；再给一份 xxxhdpi，桌面放大显示时不糊，
 # 中间的密度由系统从这两张里挑合适的一张缩放。
 BANNER_DENSITIES = ("xhdpi", "xxxhdpi")
-# 横幅上要写应用名：字标靠左，右侧留出「ZenTV」。官方规范要求横幅能看到应用名。
-BANNER_NAME = "ZenTV"
-BANNER_LOGO_RATIO = 0.34
-BANNER_LOGO_LEFT = 0.08
-BANNER_NAME_GAP = 0.05
-BANNER_NAME_RIGHT = 0.06
-BANNER_NAME_SP = 22
-BANNER_NAME_COLOR = (255, 255, 255)
-# 只用来画横幅上的应用名；找不到就退回 Pillow 自带字体，不阻塞生成
-FONT_CANDIDATES = (
-    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-    "/System/Library/Fonts/Helvetica.ttc",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-)
+# ZenTV 字标本身就是应用名，居中摆在纯黑底板上，左右各留 20dp（远宽于官方 10dp 安全边）。
+LOGO_IN_BANNER = 0.75
 
 # ---- 应用商店要的图（Play 商店：图标 512×512，电视横幅 1280×720）----
 STORE_ICON_PX = 512
@@ -70,54 +58,51 @@ STORE_BANNER_PX = (1280, 720)
 # 底色：自适应图标的背景层、旧版图标和横幅的底板，纯黑
 BACKGROUND_RGB = (0, 0, 0)
 
-# 品牌红：母版是柔和彩虹色，跟界面严格的黑/红/白/灰不是一套；生成时统一压成这个红
-BRAND_RGB = (255, 77, 79)
-
 # res 下的位图存什么格式，--png 改成 png
 FORMAT = "webp"
 
-# 抠图：最亮的通道超过这个值算字标。边缘的描边亮度在 220 以上，字标内部每个通道都远高于它，
-# 所以这条线只会落在边缘的半透明过渡带中间。
+# 抠图：黑底 JPEG 杂点最亮不超过 7，字标本体亮度在 220 以上。
+# 在低阈值到高阈值之间做线性软边缘，保留抗锯齿过渡，不留暗边也不生硬。
+EXTRACT_LOW = 14.0
+EXTRACT_HIGH = 235.0
+# 裁切包围盒时用的定位阈值，及一行/一列最少字标像素数（避开偶发杂点）
 EXTRACT_THRESHOLD = 110
-# 一行（一列）里至少要有这么多个字标像素才算数，JPEG 在黑底上蹦出来的孤立杂点不算
 EXTRACT_MIN_RUN = 8
-# 母版里字标的宽度（像素）。应用里最大的一张（xxxhdpi 横幅）字标才 307 像素宽，母版留一倍余量
-MASTER_LOGO_PX = 660
+# 母版里字标的宽度（像素）。覆盖 1280×720 商店横幅（960px）且给 xxxhdpi 横幅留足两倍余量
+MASTER_LOGO_PX = 960
 
 
 def load_master():
     rgba = np.asarray(Image.open(MASTER).convert("RGBA")).astype(np.float32) / 255
     alpha = rgba[..., 3]
-    premul = rgba[..., :3] * alpha[..., None]
-    # 颜色统一成品牌红，形状和抗锯齿边全部由 alpha 保留
-    return alpha[..., None] * (np.asarray(BRAND_RGB, np.float32) / 255), alpha
+    return rgba[..., :3] * alpha[..., None], alpha
 
 
 def extract(source):
     """黑底 JPG → 带透明通道的母版。黑底上的颜色本身就是「预乘过」的：字标外全是 0。"""
     rgb = np.asarray(Image.open(source).convert("RGB"))
-    mask = rgb.max(axis=2) > EXTRACT_THRESHOLD
+    max_ch = rgb.max(axis=2)
+    mask = max_ch > EXTRACT_THRESHOLD
     rows = np.nonzero(mask.sum(axis=1) >= EXTRACT_MIN_RUN)[0]
     cols = np.nonzero(mask.sum(axis=0) >= EXTRACT_MIN_RUN)[0]
-    rgb = rgb[rows.min() : rows.max() + 1, cols.min() : cols.max() + 1]
-    mask = mask[rows.min() : rows.max() + 1, cols.min() : cols.max() + 1]
-    height, width = mask.shape
+    pad = 2
+    r0 = max(0, rows.min() - pad)
+    r1 = min(rgb.shape[0], rows.max() + 1 + pad)
+    c0 = max(0, cols.min() - pad)
+    c1 = min(rgb.shape[1], cols.max() + 1 + pad)
+    rgb = rgb[r0:r1, c0:c1]
+    max_ch = max_ch[r0:r1, c0:c1]
+    height, width = max_ch.shape
 
-    # 缩到母版尺寸。面积平均之后，mask 的平均值就是覆盖率（带抗锯齿的 alpha），
-    # 颜色的平均值是「预乘过颜色的平均」，除以覆盖率还原成本来的颜色。
-    def shrink(img):
-        return np.asarray(
-            Image.fromarray(img).resize(
-                (MASTER_LOGO_PX, round(height * MASTER_LOGO_PX / width)), Image.BOX
-            )
-        ).astype(np.float32)
+    soft_alpha = np.clip((max_ch.astype(np.float32) - EXTRACT_LOW) / (EXTRACT_HIGH - EXTRACT_LOW), 0.0, 1.0)
+    premul = rgb.astype(np.float32) / 255.0
+    premul[soft_alpha <= 0.0] = 0.0
 
-    coverage = shrink(mask.astype(np.uint8) * 255) / 255
-    color = shrink(rgb)
-    straight = np.zeros(color.shape, np.float32)
-    inside = coverage > 1e-3
-    straight[inside] = color[inside] / (255 * coverage[inside][:, None])
-    out = np.dstack([np.clip(straight, 0, 1) * 255, coverage * 255]).round().astype(np.uint8)
+    # 用精确面积平均缩到母版尺寸，再反解直通 RGB，保证边缘抗锯齿丝滑且无黑边
+    dst_size = (MASTER_LOGO_PX, round(height * MASTER_LOGO_PX / width))
+    color, coverage = place(premul, soft_alpha, dst_size, (0.0, 0.0, float(dst_size[0]), float(dst_size[1])))
+    straight = unpremultiply(color, coverage)
+    out = np.dstack([np.clip(straight, 0, 1) * 255, np.clip(coverage, 0, 1) * 255]).round().astype(np.uint8)
     MASTER.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(out, "RGBA").save(MASTER, optimize=True)
     print(
@@ -216,44 +201,11 @@ def centered_box(size, logo_width, aspect):
     )
 
 
-def bold_font(size_px):
-    """横幅上的应用名用系统自带的粗体无衬线字体；找不到就用 Pillow 内置字体。"""
-    for path in FONT_CANDIDATES:
-        try:
-            return ImageFont.truetype(path, size_px)
-        except OSError:
-            continue
-    return ImageFont.load_default(size=size_px)
-
-
 def banner_canvas(premul, alpha, size):
-    """电视横幅：品牌字标靠左，应用名靠右，黑底。返回不透明 RGB。"""
+    """电视横幅：ZenTV 字标居中，纯黑底板。返回不透明 RGB。"""
     aspect = alpha.shape[1] / alpha.shape[0]
-    width, height = size
-    logo_width = BANNER_LOGO_RATIO * width
-    logo_height = logo_width / aspect
-    left = BANNER_LOGO_LEFT * width
-    top = (height - logo_height) / 2
-    color, _ = place(premul, alpha, size, (left, top, left + logo_width, top + logo_height))
-
-    name_x = (BANNER_LOGO_LEFT + BANNER_LOGO_RATIO + BANNER_NAME_GAP) * width
-    max_name_width = width - name_x - BANNER_NAME_RIGHT * width
-    font_size = max(8, round(BANNER_NAME_SP * width / BANNER_DP[0]))
-    font = bold_font(font_size)
-    while font_size > 8 and font.getlength(BANNER_NAME) > max_name_width:
-        font_size -= 1
-        font = bold_font(font_size)
-
-    image = Image.fromarray(np.clip(np.round(color * 255), 0, 255).astype(np.uint8), "RGB")
-    draw = ImageDraw.Draw(image)
-    bbox = draw.textbbox((0, 0), BANNER_NAME, font=font)
-    draw.text(
-        (name_x - bbox[0], (height - (bbox[3] - bbox[1])) / 2 - bbox[1]),
-        BANNER_NAME,
-        font=font,
-        fill=BANNER_NAME_COLOR,
-    )
-    return np.asarray(image).astype(np.float32) / 255
+    color, _ = place(premul, alpha, size, centered_box(size, LOGO_IN_BANNER * size[0], aspect))
+    return color
 
 
 def check_safe_zone(aspect):
@@ -369,7 +321,7 @@ def store(premul, alpha):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--extract", metavar="JPG", help="从黑底原图重新抠出 design/tv-logo.png")
+    parser.add_argument("--extract", metavar="JPG", help="从黑底原图重新抠出 design/zentv-logo.png")
     parser.add_argument("--preview", action="store_true", help="另出一张预览图")
     parser.add_argument("--store", action="store_true", help="另出应用商店要的两张图")
     parser.add_argument("--png", action="store_true", help="位图存成 PNG 而不是 WebP")

@@ -249,8 +249,8 @@ JCE 那套代码不靠反射：报文结构都是直接 new 出来填字段，�
 
 ## 图标和电视横幅
 
-位图都是 `tools/icons/build.py` 从 `design/tv-logo.png`（黑底上抠出来的 TV 字标，带透明通道）生成的，**不要手改 `res` 下的位图**。
-母版本身是柔和的彩虹色，生成时会统一压成品牌红 `#FF4D4F`，跟界面的黑/红/白/灰一致。
+位图都是 `tools/icons/build.py` 从 `design/zentv-logo.png`（黑底上抠出来的柔和渐变立体 `ZenTV` 字标，带透明通道）生成的，**不要手改 `res` 下的位图**。
+保留母版本身的柔和渐变立体色，单色层（主题图标）单独输出纯白 alpha 形状。
 在 `nix develop .#icons` 里跑（要 Pillow 和 numpy）：
 
 ```bash
@@ -258,17 +258,15 @@ python3 tools/icons/build.py                 # 生成 app/src/main/res 下的全
 python3 tools/icons/build.py --preview       # 另出一张预览 build/icons-preview.png
 python3 tools/icons/build.py --store         # 另出应用商店要的两张图到 design/store/
 python3 tools/icons/build.py --png           # 位图存成 PNG（体积大三倍多，一般用不着）
-python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 JPG → design/tv-logo.png
+python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 JPG → design/zentv-logo.png
 ```
 
-- 自适应图标（Android 8.0 起，手机和电视都用它）：`mipmap-anydpi-v26/ic_launcher.xml` = 黑色背景层 + 字标前景层 + 单色层
-  （Android 13 起的主题图标）。每层 108dp，系统只露出中间 72dp，字标落在直径 66dp 的安全圆里，什么形状都裁不到。
-- 旧版图标（Android 7.1 及以前）：各密度下的 `mipmap-*/ic_launcher`，黑色方圆底板。没有 `roundIcon`，
+- 自适应图标（Android 8.0 起，手机和电视都用它）：`mipmap-anydpi-v26/ic_launcher.xml` = 黑色背景层 + `ZenTV` 字标前景层 + 单色层
+  （Android 13 起的主题图标）。每层 108dp，系统只露出中间 72dp，字标占露出宽度的 80%（四个角落在直径 66dp 的安全圆里），什么形状都裁不到。
+- 旧版图标（Android 7.1 及以前）：各密度下的 `mipmap-*/ic_launcher`，黑色方圆底板 + 居中 `ZenTV` 字标。没有 `roundIcon`，
   它只在一两个启动器上用，8.0 起被自适应图标取代了。
-- 电视横幅（`android:banner`）是位图，160×90dp（xhdpi、xxxhdpi 各一张），不是自适应图标。
-- 位图是有损 WebP（质量 95）：alpha 一个字节不动，17 张共约 31 KB，PNG 要 112 KB。
-- 官方规范要求横幅上写应用名：现在的横幅是左侧红色字标 + 右侧白色 `ZenTV`。名字用系统粗体无衬线字体画，
-  找不到字体时退回 Pillow 内置字体（`build.py` 里的 `FONT_CANDIDATES`）。
+- 电视横幅（`android:banner`）是位图，160×90dp（xhdpi、xxxhdpi 各一张），纯黑底板居中放 `ZenTV` 字标（占宽 75%，自带应用名，左右各留 20dp 安全边），不是自适应图标。
+- 位图是有损 WebP（质量 95）：alpha 一个字节不动，17 张共约 49 KB。
 - Pixel 启动器不给不在它名单里的应用上主题图标，带单色层的第三方应用都一样；单色层本身用平台接口验过是好的。
 
 ## 目标设备与约束

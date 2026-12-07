@@ -1,5 +1,5 @@
 {
-  description = "Development environment for Yangshipin Android TV player";
+  description = "Development environment for ZenTV";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
