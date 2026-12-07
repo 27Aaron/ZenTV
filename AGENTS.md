@@ -25,7 +25,14 @@ Android Studio 直接打开仓库根目录即可同步；首次构建约 40 秒�
 **`flake.nix` 和 `flake.lock` 必须是 git 跟踪的文件**：nix 只看得到 git 跟踪的文件，新加的还没 `git add` 的话 `nix develop` 会报找不到。
 
 **测播放必须用 release 构建验一遍**：debug 下 cKey 一定是 682，R8 改掉类名就会掉到 607 → CDN 403。
-在根目录放未跟踪的 `keystore.properties` 或设 `ZENTV_KEYSTORE_*` 环境变量后，`assembleRelease` 直接产出已签名的 `app-release.apk`；没配时产出 `app-release-unsigned.apk`（可手动 `apksigner sign`）。
+在根目录放未跟踪的 `keystore.properties` 或设 `ZENTV_KEYSTORE_*` 环境变量后，`assembleRelease` 直接产出已签名的 APK；
+没配时产出 `app-*-release-unsigned.apk`（可手动 `apksigner sign`）。
+
+**release 按 ABI 拆成三份**（`splits.abi` + `isUniversalApk`）：`arm64-v8a`（64 位 ARM）和 `armeabi-v7a`（32 位 ARM）各一份，
+外加一份两个都带的通用包。通用包 1.7 MB，单独一份 1.2 MB 左右，省得不多，主要是不用让人为架构发愁。
+`installDebug` 只会给设备装匹配的那一份，开发流程不受影响。
+`.github/workflows/release.yml` 认 `output-metadata.json` 里的输出，发布时改名成 `ZenTV-<tag>-<架构>.apk`，
+三个包加一份 `SHA256SUMS.txt` 一起挂到 Release 上。
 
 AGP 9 内置 Kotlin 编译，不要再引入 `org.jetbrains.kotlin.android` 插件。AGP 9 也不再压缩 PNG，位图存成什么样子就原样进包。
 Gradle 发行包的 SHA-256 写在 `gradle/wrapper/gradle-wrapper.properties` 里，换版本时照着发布页一起改。

@@ -28,6 +28,17 @@ Android TV 与安卓手机上的轻量直播电视应用。免登录，操作简
 - Android 5.0 及以上的电视盒子和安卓手机，打开默认横屏。
 - 从 [Releases](https://github.com/27Aaron/ZenTV/releases) 下载最新 APK 安装。
 
+下载页里有三个包，按设备挑：
+
+| 文件 | 适用设备 |
+| --- | --- |
+| `ZenTV-<版本>-arm64-v8a.apk` | 64 位 ARM，大多数手机和电视盒子 |
+| `ZenTV-<版本>-armeabi-v7a.apk` | 32 位 ARM，老电视盒子 |
+| `ZenTV-<版本>-universal.apk` | 两个架构都带，拿不准就装这个 |
+
+装不上（提示「应用未安装」）多半是架构选错了，换一个再试。
+下完可以校验一下：`sha256sum -c SHA256SUMS.txt`（macOS 上用 `shasum -a 256 -c SHA256SUMS.txt`）。
+
 ## 更多
 
 - 更新记录：[CHANGELOG.md](CHANGELOG.md)
