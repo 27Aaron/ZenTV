@@ -12,6 +12,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
@@ -19,13 +20,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.util.TypedValue
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -76,6 +78,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var statusSubtitle: TextView
     private lateinit var statusAccent: View
     private lateinit var channelCard: TextView
+    private lateinit var levelIndicator: LevelIndicator
+    private val audioManager: AudioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    /** 窗口亮度（0.05~1）；小于 0 表示这次还没调过，跟随系统 */
+    private var windowBrightness = -1f
+    private var lastBrightnessPercent = -1
+    private var lastVolumeLevel = -1
     private lateinit var shrunkCoverBackground: GradientDrawable
     private var accentPulse: ObjectAnimator? = null
 
@@ -365,6 +373,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         root.addView(player.view, fullScreenParams())
         root.addView(cover, fullScreenParams())
         root.addView(createTouchOverlay(), fullScreenParams())
+        levelIndicator = LevelIndicator(this).apply {
+            translationY = -dp(LEVEL_INDICATOR_OFFSET_DP).toFloat()
+        }
+        root.addView(
+            levelIndicator,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ),
+        )
         drawerHost = FrameLayout(this)
         root.addView(drawerHost, fullScreenParams())
         root.addView(programOverlay.view, fullScreenParams())
@@ -386,74 +405,132 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         ViewGroup.LayoutParams.MATCH_PARENT,
     )
 
+    /**
+     * 手机触屏手势（电视没有触屏，走不到这条路径）：
+     * - 左半屏上下滑调亮度、右半屏上下滑调音量，居中显示指示条；
+     * - 轻点打开侧边栏，换台从侧边栏里选；
+     * - 横向滑动不承担操作，主方向判定为横向时整次手势忽略。
+     */
     @SuppressLint("ClickableViewAccessibility")
     private fun createTouchOverlay(): View {
-        val minSwipeDistance = dp(64).toFloat()
-        val minSwipeVelocity = dp(120).toFloat()
-        var tapped = false
+        val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        var downX = 0f
+        var downY = 0f
+        var mode = TOUCH_IDLE
+        var onLeftHalf = true
+        var startBrightness = 1f
+        var startVolume = 0
         var resumedOnDown = false
-        val detector = GestureDetector(
-            this,
-            object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent): Boolean {
-                    tapped = false
-                    return true
-                }
-
-                override fun onSingleTapUp(e: MotionEvent): Boolean {
-                    tapped = true
-                    return true
-                }
-
-                override fun onFling(
-                    e1: MotionEvent?,
-                    e2: MotionEvent,
-                    velocityX: Float,
-                    velocityY: Float,
-                ): Boolean {
-                    val start = e1 ?: return false
-                    val dy = e2.y - start.y
-                    val dx = e2.x - start.x
-                    if (abs(dy) > abs(dx) &&
-                        abs(dy) >= minSwipeDistance &&
-                        abs(velocityY) >= minSwipeVelocity
-                    ) {
-                        switchChannel(if (dy < 0) 1 else -1)
-                        return true
-                    }
-                    if (abs(dx) > abs(dy) &&
-                        abs(dx) >= minSwipeDistance &&
-                        abs(velocityX) >= minSwipeVelocity
-                    ) {
-                        toggleProgramOverlay()
-                        return true
-                    }
-                    return false
-                }
-            },
-        )
         return View(this).apply {
             isFocusable = false
             isClickable = true
             setOnClickListener { ensureChannelDrawer().open(channels.getOrNull(channelIndex)) }
             setOnTouchListener { v, event ->
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    resumedOnDown = resumeIfPaused()
-                    if (resumedOnDown) return@setOnTouchListener true
-                }
-                if (resumedOnDown) {
-                    if (event.actionMasked == MotionEvent.ACTION_UP ||
-                        event.actionMasked == MotionEvent.ACTION_CANCEL
-                    ) {
-                        resumedOnDown = false
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        // 画面被别的应用暂停时，这一下只用来继续播放
+                        resumedOnDown = resumeIfPaused()
+                        if (!resumedOnDown) {
+                            downX = event.x
+                            downY = event.y
+                            mode = TOUCH_IDLE
+                            onLeftHalf = event.x < v.width / 2f
+                        }
                     }
-                    return@setOnTouchListener true
+
+                    MotionEvent.ACTION_POINTER_DOWN -> mode = TOUCH_IGNORED
+
+                    MotionEvent.ACTION_MOVE -> {
+                        if (resumedOnDown) return@setOnTouchListener true
+                        val dx = event.x - downX
+                        val dy = event.y - downY
+                        if (mode == TOUCH_IDLE && (abs(dx) > slop || abs(dy) > slop)) {
+                            mode = if (abs(dy) > abs(dx) * VERTICAL_DOMINANCE) {
+                                startBrightness = currentBrightness()
+                                startVolume = currentVolume()
+                                lastBrightnessPercent = (startBrightness * 100).roundToInt()
+                                lastVolumeLevel = startVolume
+                                if (onLeftHalf) showBrightness(startBrightness) else showVolume(startVolume)
+                                TOUCH_LEVEL
+                            } else {
+                                // 横着划过屏幕时不该顺手改亮度或音量
+                                TOUCH_IGNORED
+                            }
+                        }
+                        if (mode == TOUCH_LEVEL) {
+                            if (onLeftHalf) {
+                                val value = LevelGesture.brightness(startBrightness, dy, v.height)
+                                val percent = (value * 100).roundToInt()
+                                if (percent != lastBrightnessPercent) {
+                                    lastBrightnessPercent = percent
+                                    applyBrightness(value)
+                                    showBrightness(value)
+                                }
+                            } else {
+                                val level = LevelGesture.volume(startVolume, dy, v.height, volumeMax())
+                                if (level != lastVolumeLevel) {
+                                    lastVolumeLevel = level
+                                    applyVolume(level)
+                                    showVolume(level)
+                                }
+                            }
+                            levelIndicator.scheduleHide()
+                        }
+                    }
+
+                    MotionEvent.ACTION_UP -> {
+                        if (!resumedOnDown && mode == TOUCH_IDLE) v.performClick()
+                        if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
+                        resumedOnDown = false
+                        mode = TOUCH_IDLE
+                    }
+
+                    MotionEvent.ACTION_CANCEL -> {
+                        resumedOnDown = false
+                        mode = TOUCH_IDLE
+                    }
                 }
-                val handled = detector.onTouchEvent(event)
-                if (event.actionMasked == MotionEvent.ACTION_UP && tapped) v.performClick()
-                handled
+                true
             }
         }
+    }
+
+    private fun currentBrightness(): Float {
+        if (windowBrightness < 0f) {
+            val system = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            windowBrightness = LevelGesture.brightnessFromSystem(system)
+        }
+        return windowBrightness
+    }
+
+    private fun applyBrightness(value: Float) {
+        windowBrightness = value
+        val attrs = window.attributes
+        if (attrs.screenBrightness != value) {
+            attrs.screenBrightness = value
+            window.attributes = attrs
+        }
+    }
+
+    private fun currentVolume(): Int = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+    private fun volumeMax(): Int =
+        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    private fun applyVolume(level: Int) {
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
+    }
+
+    private fun showBrightness(value: Float) {
+        levelIndicator.show("亮度", "${(value * 100).roundToInt()}%", value)
+    }
+
+    private fun showVolume(level: Int) {
+        levelIndicator.show(
+            "音量",
+            if (level == 0) "静音" else level.toString(),
+            level.toFloat() / volumeMax(),
+        )
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1310,6 +1387,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelPreviewAnimation()
         stopLoadingPulse()
         programOverlay.destroy()
+        levelIndicator.destroy()
         channelDrawer?.destroy()
         player.release()
         super.onDestroy()
@@ -1341,6 +1419,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CARD_FADE_RISE_DP = 6
         private const val PREVIEW_MORPH_MS = 200L
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
+        /** 主方向判定：纵向位移要是横向的 1.5 倍以上才算调亮度/音量 */
+        private const val VERTICAL_DOMINANCE = 1.5f
+        private const val TOUCH_IDLE = 0
+        private const val TOUCH_LEVEL = 1
+        private const val TOUCH_IGNORED = 2
+        private const val LEVEL_INDICATOR_OFFSET_DP = 36
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
         private const val SHRUNK_VIDEO_LEFT_PAD_DP = 18

@@ -1,0 +1,44 @@
+package com.zentv.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** 手机左右半屏上下滑换算的单元测试。 */
+class LevelGestureTest {
+
+    @Test
+    fun brightnessFollowsTheFingerAndStopsAtBothEnds() {
+        // 往上滑变大、往下滑变小
+        assertEquals(0.7f, LevelGesture.brightness(0.5f, -0.18f * 1000, 1000), 0.001f)
+        assertEquals(0.3f, LevelGesture.brightness(0.5f, 0.18f * 1000, 1000), 0.001f)
+        // 从屏幕一头滑到另一头能走完整个量程，但不会越界
+        assertEquals(1f, LevelGesture.brightness(0.2f, -0.9f * 1000, 1000), 0.001f)
+        assertEquals(LevelGesture.MIN_BRIGHTNESS, LevelGesture.brightness(0.2f, 0.9f * 1000, 1000), 0.001f)
+        // 最低不会到全黑
+        assertEquals(LevelGesture.MIN_BRIGHTNESS, LevelGesture.brightness(0f, 10f, 1000), 0.001f)
+        // 还没布局完的 0 高度不除零
+        assertEquals(0.5f, LevelGesture.brightness(0.5f, -100f, 0), 0.001f)
+    }
+
+    @Test
+    fun volumeStepsAreRoundedAndClamped() {
+        // 上下滑动方向和一屏的行程：从静音往上滑一屏到最大
+        assertEquals(15, LevelGesture.volume(0, -0.8f * 1000, 1000, 15))
+        assertEquals(0, LevelGesture.volume(15, 0.8f * 1000, 1000, 15))
+        // 半程约一半，按整数级取整
+        assertEquals(8, LevelGesture.volume(0, -0.4f * 1000, 1000, 15))
+        // 越界夹住
+        assertEquals(15, LevelGesture.volume(15, -500f, 1000, 15))
+        assertEquals(0, LevelGesture.volume(0, 500f, 1000, 15))
+        // 异常参数原样返回
+        assertEquals(3, LevelGesture.volume(3, -100f, 0, 15))
+        assertEquals(0, LevelGesture.volume(0, -100f, 1000, 0))
+    }
+
+    @Test
+    fun systemBrightnessIsMappedIntoTheVisibleRange() {
+        assertEquals(LevelGesture.MIN_BRIGHTNESS, LevelGesture.brightnessFromSystem(0), 0.001f)
+        assertEquals(0.5f, LevelGesture.brightnessFromSystem(128), 0.002f)
+        assertEquals(1f, LevelGesture.brightnessFromSystem(255), 0.001f)
+    }
+}
