@@ -78,6 +78,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var statusSubtitle: TextView
     private lateinit var statusAccent: View
     private lateinit var channelCard: TextView
+    private lateinit var touchGuide: TextView
+    /** 首次操作提示显示过就不再显示；只在手机上有 */
+    private var touchGuideShown = false
+    private val hideTouchGuideRunnable = Runnable { hideTouchGuide() }
     private lateinit var levelIndicator: LevelIndicator
     private val audioManager: AudioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     /** 窗口亮度（0.05~1）；小于 0 表示这次还没调过，跟随系统 */
@@ -182,6 +186,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
         channels = Channels.all(this)
         channelPids = channels.map { it.pid }
+        touchGuideShown = Channels.touchGuideShown(this)
 
         val requestedPid = intent.getStringExtra(EXTRA_PID).orEmpty()
         val startChannel = if (requestedPid.isEmpty()) {
@@ -397,6 +402,27 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 bottomMargin = dp(40)
             },
         )
+        touchGuide = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(9), dp(20), dp(9))
+            background = GradientDrawable().apply {
+                setColor(0xE6000000.toInt())
+                setStroke(dp(1).coerceAtLeast(1), 0xFF262626.toInt())
+                cornerRadius = dp(20).toFloat()
+            }
+            text = TOUCH_GUIDE_TEXT
+            visibility = View.GONE
+        }
+        root.addView(
+            touchGuide,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ),
+        )
         return root
     }
 
@@ -428,6 +454,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        hideTouchGuide()
                         // 画面被别的应用暂停时，这一下只用来继续播放
                         resumedOnDown = resumeIfPaused()
                         if (!resumedOnDown) {
@@ -531,6 +558,37 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (level == 0) "静音" else level.toString(),
             level.toFloat() / volumeMax(),
         )
+    }
+
+    /** 手机第一次出画时教一遍手势，只显示一次；电视有遥控器，不打扰 */
+    private fun maybeShowTouchGuide() {
+        if (isTelevision || touchGuideShown) return
+        touchGuideShown = true
+        Channels.markTouchGuideShown(this)
+        handler.removeCallbacks(hideTouchGuideRunnable)
+        touchGuide.animate().cancel()
+        touchGuide.alpha = 0f
+        touchGuide.visibility = View.VISIBLE
+        touchGuide.animate().alpha(1f).setDuration(CARD_FADE_MS).start()
+        handler.postDelayed(hideTouchGuideRunnable, TOUCH_GUIDE_DURATION_MS)
+    }
+
+    private fun hideTouchGuide(immediate: Boolean = false) {
+        handler.removeCallbacks(hideTouchGuideRunnable)
+        touchGuide.animate().cancel()
+        if (touchGuide.visibility != View.VISIBLE) return
+        if (immediate) {
+            touchGuide.alpha = 0f
+            touchGuide.visibility = View.GONE
+            return
+        }
+        touchGuide.animate()
+            .alpha(0f)
+            .setDuration(TOUCH_GUIDE_FADE_MS)
+            .withEndAction {
+                if (touchGuide.alpha == 0f) touchGuide.visibility = View.GONE
+            }
+            .start()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1167,6 +1225,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         requestPrograms()
         scheduleDrawerPrewarm()
+        maybeShowTouchGuide()
     }
 
     override fun onPausedByOtherApp() {
@@ -1363,6 +1422,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()
+        hideTouchGuide(immediate = true)
         channelDrawer?.let {
             it.close(immediate = true)
             it.clearSnapshots()
@@ -1425,6 +1485,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val TOUCH_LEVEL = 1
         private const val TOUCH_IGNORED = 2
         private const val LEVEL_INDICATOR_OFFSET_DP = 36
+        private const val TOUCH_GUIDE_DURATION_MS = 5000L
+        private const val TOUCH_GUIDE_FADE_MS = 300L
+        private const val TOUCH_GUIDE_TEXT = "轻点选台 · 左半屏上下滑调亮度 · 右半屏上下滑调音量"
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
         private const val SHRUNK_VIDEO_LEFT_PAD_DP = 18

@@ -30,6 +30,7 @@ object Channels {
 
     private const val KEY_LAST_PID = "last_pid"
     private const val KEY_LAST_DEFN = "last_defn"
+    private const val KEY_TOUCH_GUIDE_SHOWN = "touch_guide_shown"
 
     /** 清单里没写分组时归到这一组 */
     internal const val DEFAULT_GROUP = "其他"
@@ -111,6 +112,20 @@ object Channels {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LAST_DEFN, normalized)
+            .apply()
+    }
+
+    /** 手机端第一次的操作提示显示过没有；电视不需要，不会去写这个标记 */
+    fun touchGuideShown(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TOUCH_GUIDE_SHOWN, false)
+
+    fun markTouchGuideShown(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_TOUCH_GUIDE_SHOWN, true)
             .apply()
     }
 
