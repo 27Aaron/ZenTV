@@ -82,7 +82,7 @@ object SnapshotLoader {
         val cached = synchronized(cache) { cache.get(url) }
         val now = SystemClock.elapsedRealtime()
         if (cached != null) {
-            applyBitmap(target, cached.bitmap)
+            applyBitmap(target, cached.bitmap, animate = false)
             if (now - cached.fetchedAtMs < CACHE_TTL_MS) return
             // 缓存已过期：先留着旧图不闪烁，后台静默拉一张新的
             enqueue(url, target)
@@ -102,17 +102,17 @@ object SnapshotLoader {
     }
 
     /**
-     * 新图从占位底色上淡入，别让缩略图一帧蹦出来；
-     * 同一张图重绑、或同一地址的 60 秒静默刷新直接换，不闪。
+     * 异步新图从占位底色上淡入，别让缩略图一帧蹦出来；
+     * 命中内存缓存直接显示（避免快速滚动或切分组时发虚），同一地址的 60 秒静默刷新也直接换。
      */
-    private fun applyBitmap(target: ImageView, bitmap: Bitmap) {
+    private fun applyBitmap(target: ImageView, bitmap: Bitmap, animate: Boolean) {
         val showing = (target.drawable as? BitmapDrawable)?.bitmap
         target.animate().cancel()
         if (showing === bitmap) {
             target.alpha = 1f
             return
         }
-        if (showing != null) {
+        if (!animate || showing != null) {
             target.alpha = 1f
             target.setImageBitmap(bitmap)
             return
@@ -149,7 +149,7 @@ object SnapshotLoader {
                 for (ref in waiters) {
                     val view = ref.get() ?: continue
                     if (view.tag == url) {
-                        applyBitmap(view, bitmap)
+                        applyBitmap(view, bitmap, animate = true)
                     }
                 }
             }
