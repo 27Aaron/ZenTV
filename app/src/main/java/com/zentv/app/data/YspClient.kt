@@ -18,6 +18,8 @@ object YspClient {
         val url: String,
         val defn: String,
         val definitions: List<Definition>,
+        /** 这路地址的 vkey 续期间隔（秒）；0 = 服务端没给或不续期 */
+        val renewIntervalSec: Long,
     )
 
     /**
@@ -59,6 +61,15 @@ object YspClient {
     private const val MIN_REVOI_LENGTH = 32
     private const val CALIBRATION_VALID_MS = 10 * 60_000L
     private const val CHECKTIME_BACKOFF_MS = 30_000L
+
+    /**
+     * liveinfo 没下发 vkey_renew_interval（或下发非正数）时的兜底续期间隔。
+     * 和官方 TVK 播放器一致：`TVKLiveYSPVkeyRenewIntervalFeature` 默认解析成 0，
+     * 续期定时器（`logic.d.b()`）遇到 <=0 就按 1800 秒算。
+     */
+    internal const val DEFAULT_VKEY_RENEW_SEC = 1800L
+    internal const val MIN_VKEY_RENEW_SEC = 60L
+    internal const val MAX_VKEY_RENEW_SEC = 24 * 3600L
 
     internal const val MIN_SERVER_TIME_SEC = 1_000_000_000L
     internal const val MAX_SERVER_TIME_SEC = 4_102_444_800L
@@ -148,13 +159,28 @@ object YspClient {
             ?.lowercase(Locale.US)
             ?: normalized
         val definitions = parseDefinitions(obj)
+        val renewIntervalSec = sanitizeRenewIntervalSec(
+            obj.optLong("vkey_renew_interval", 0L),
+        )
         Log.d(
             TAG,
-            "resolve ch=${channel.name} defn=$actualDefn " +
+            "resolve ch=${channel.name} defn=$actualDefn vkeyRenew=${renewIntervalSec}s " +
                 "url=${playurl.substringBefore('?')} (${playurl.length} chars)",
         )
-        return PlayInfo(playurl, actualDefn, definitions)
+        return PlayInfo(playurl, actualDefn, definitions, renewIntervalSec)
     }
+
+    /**
+     * vkey 续期间隔的清洗：字段缺失或非正数和官方 TVK 一样按 [DEFAULT_VKEY_RENEW_SEC]（1800 秒）算，
+     * 其余夹在 [MIN_VKEY_RENEW_SEC] ~ [MAX_VKEY_RENEW_SEC]，
+     * 免得服务端一个异常的短/长间隔打乱续期时机。
+     */
+    internal fun sanitizeRenewIntervalSec(raw: Long): Long =
+        if (raw <= 0L) {
+            DEFAULT_VKEY_RENEW_SEC
+        } else {
+            raw.coerceIn(MIN_VKEY_RENEW_SEC, MAX_VKEY_RENEW_SEC)
+        }
 
     internal fun isValidServerTime(t: Long): Boolean =
         t in MIN_SERVER_TIME_SEC..MAX_SERVER_TIME_SEC

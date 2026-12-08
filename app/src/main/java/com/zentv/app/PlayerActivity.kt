@@ -1790,10 +1790,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     override fun onDefinitions(definitions: List<YspClient.Definition>, currentFn: String) {
         if (isFinishing || isDestroyed) return
+        // 换画质过程中的 appliedFn/switchApplied 记账不能省，续期重报同一份清单时也要走
+        qualityState.onDefinitions(currentFn)
+        // 静默续期每次都重报同一份清单（官方 TVK 也走 onNetVideoInfo）：不变就不重刷侧边栏和设置页
+        if (definitions == lastDefinitions && currentFn == lastActualFn) return
         lastDefinitions = definitions
         lastActualFn = currentFn
         currentQualityName = definitions.firstOrNull { it.fn == currentFn }?.name.orEmpty()
-        qualityState.onDefinitions(currentFn)
         channelDrawer?.setDefinitions(definitions, currentFn)
         programOverlay.updateQuality(currentQualityName)
 
@@ -1955,6 +1958,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         showChannelCard("已追上直播，正在切换", CardKind.TRANSIENT, 4000)
         clearCatchupState()
         loadChannel(channel)
+    }
+
+    /** 回看流挂上播放器：静默续期会把起点往后折，页面跟着播放器走，重连/退后台才不会跳回更早的位置 */
+    override fun onCatchupStreamApplied(startAtSec: Long) {
+        if (isFinishing || isDestroyed) return
+        if (catchupStreamStartAtSec == startAtSec) return
+        Log.d(TAG, "catchup stream start -> $startAtSec")
+        catchupStreamStartAtSec = startAtSec
+        channelDrawer?.setWatchingCatchup(startAtSec)
+        bindCatchupOverlay()
     }
 
     // ---------- 回看 ----------

@@ -114,7 +114,7 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 - `CatchupPanel.kt`：侧边栏「节目单」页的档位列表和交互。详见下面「回看」。
 - `PlayingBarsView.kt`：频道滚轮用的红色音浪。
 - `UiExt.kt`：通用的 `dp()` 换算、`isTv()` 和沉浸式隐藏系统栏工具。
-- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、解码偏好、画面缩放方式、视频比例回调和音频焦点都在这里。
+- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、解码偏好、画面缩放方式、视频比例回调、音频焦点和 vkey 静默续期都在这里。
 - `player/CatchupPlaylistRewriter.kt`：把回看的「直播形态」m3u8 改写成 VOD。详见下面「回看」。
 - `player/CatchupDataSource.kt`：包在 HttpDataSource 外面拦截 m3u8 响应、交给改写器的数据源。
 - `player/VendorCodecSelector.kt`：解码器清单的排序，以及「出过事就换人」的记录。详见下面「看门狗和解码器」。
@@ -136,6 +136,16 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 2. `YspClient.resolve()` 拿服务器时间（最近 10 分钟对过就直接外推，不重复请求）→ 生成 cKey → 请求 liveinfo
    → 拿到一条 `_dlna.m3u8`（普通 TS）；
 3. ExoPlayer 直接解，直接出画。
+
+**播放地址里的 vkey 会过期**：liveinfo 响应里的 `vkey_renew_interval` 给出续期间隔（字段缺失或非正数
+按 1800 秒兜底，和官方 TVK 的续期定时器一致）。到期后 CDN 对播放列表刷新回 403，ExoPlayer 只会一直重试、
+不报错，最后靠缓冲看门狗按断流处理（黑屏重连）。`NativePlayer` 在间隔的 80% 处静默重取一次流
+（`renewRunnable`，时机见 `VkeyRenewal.delayMs`，和官方 TVK 的 `logic.d` 一样提前 20%），
+走无缝换台那条路，旧流一直放到新流首帧，用户看不到中断；回看中把回看起点往后推间隔的 80%
+（官方 TVK 也是把定时器传入的 80% 间隔直接加在 `liveBackPlayTimeSec` 上，不看播放器当前位置），再重取流。
+续期成功后照常上报画质清单（官方走 `onNetVideoInfo`），页面在清单没变时不重刷。
+续期失败和官方一样只记日志、不重排也不弹提示，旧流继续放；真到期了才由缓冲看门狗按断流处理。
+每次取流的日志里带 `vkeyRenew=…s`。
 
 页面每次起播之前先看 `CKey.unavailableReason()`：引擎彻底起不来（`.so` 加载失败、初始化出错）时重试多少次都一样，
 不白试，直接把话说明白（「节目看不了：这台设备上的播放组件没加载起来」）。
@@ -483,6 +493,9 @@ python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 J
 
 - 正式发布密钥托管（Gradle 侧已支持 `keystore.properties` 与 `ZENTV_KEYSTORE_*` 环境变量，正式发版前生成并妥善备份长期 keystore 即可）。
 - 真机验证：解码器排名表和解码器出错换人都只在模拟器上验过，老盒子的真机上可能落到软解。
+- vkey 续期：续期时机照官方 TVK（间隔的 80%，缺省 1800 秒）实现，但还没在真机上 soak 过（只跑了单元测试）。
+  第一次上真机时看 logcat 里的 `vkeyRenew=…s` 和 `vkey renew: re-resolve`，
+  确认服务端实际给的值，以及续期后没有出现「信号不太好」。
 - 画面比例的真机验证：只在电视模拟器上用 `wm size` 改成 4:3 逻辑分辨率验过适应 / 拉伸 / 裁剪，长屏手机和真实 4:3 电视还没上过手。
 - 针对特定频道画质档位的逐个核验。
 - 直播侧的节目单只做了「正在播出 + 下一档」。「节目单」页的整天档位只服务回看（那些「已过期/可回看」的状态就是回看功能的），直播滚轮没有必要摆全天。

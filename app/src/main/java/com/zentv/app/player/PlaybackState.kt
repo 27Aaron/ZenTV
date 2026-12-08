@@ -302,3 +302,32 @@ internal object SeekSteps {
         else -> 10L
     }
 }
+
+/**
+ * vkey 静默续期的时机。
+ *
+ * 播放地址里带着会过期的票据（`vkey`），到期后 CDN 对播放列表刷新回 403。
+ * 换台链路本来就是「先取好新地址、旧流放到新流首帧」，所以像换台一样提前重取一次，
+ * 用户看不到中断。
+ *
+ * 续期点和官方 TVK 播放器一致：在间隔的 80% 处（`logic.d` 把秒数乘 800 当作毫秒），
+ * 留 20% 的余量给取流、起播和失败重试。间隔 <= 0 时返回 -1，表示不续期。
+ */
+internal object VkeyRenewal {
+    /** 间隔秒数 → 续期毫秒数的系数：80% */
+    private const val RENEW_AT_MILLIS_PER_SECOND = 800L
+
+    /** 返回下次续期前应等待的毫秒数；间隔 <= 0 返回 -1，表示不续期 */
+    fun delayMs(intervalSec: Long): Long {
+        if (intervalSec <= 0L) return -1L
+        return intervalSec * RENEW_AT_MILLIS_PER_SECOND
+    }
+
+    /**
+     * 续期时回看起点往后推的秒数：官方 TVK 把定时器传入的「间隔的 80%」直接加在
+     * `liveBackPlayTimeSec` 上（`TVKRegularLiveUpdateVkeyFunction.handleRequestVkey`），
+     * 不看播放器当前位置。整数秒，和官方一样截断。
+     */
+    fun catchupAdvanceSec(intervalSec: Long): Long =
+        intervalSec * RENEW_AT_MILLIS_PER_SECOND / 1000
+}

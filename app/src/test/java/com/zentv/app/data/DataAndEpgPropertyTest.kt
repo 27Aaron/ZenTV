@@ -48,6 +48,20 @@ class DataAndEpgPropertyTest {
     }
 
     @Test
+    fun yspClientSanitizesVkeyRenewInterval() {
+        // 正常值原样保留
+        assertEquals(14_400L, YspClient.sanitizeRenewIntervalSec(14_400L))
+        assertEquals(3_600L, YspClient.sanitizeRenewIntervalSec(3_600L))
+        // 字段缺失/非正数：和官方 TVK 一样按 1800 秒兜底，而不是「不续期」
+        assertEquals(1_800L, YspClient.DEFAULT_VKEY_RENEW_SEC)
+        assertEquals(YspClient.DEFAULT_VKEY_RENEW_SEC, YspClient.sanitizeRenewIntervalSec(0L))
+        assertEquals(YspClient.DEFAULT_VKEY_RENEW_SEC, YspClient.sanitizeRenewIntervalSec(-60L))
+        // 过小/过大的异常值夹到允许范围
+        assertEquals(YspClient.MIN_VKEY_RENEW_SEC, YspClient.sanitizeRenewIntervalSec(1L))
+        assertEquals(YspClient.MAX_VKEY_RENEW_SEC, YspClient.sanitizeRenewIntervalSec(7 * 24 * 3600L))
+    }
+
+    @Test
     fun programClientRejectsGzipBombOverMaxPlainBytes() {
         // 3 MiB 全零数据 gzip 后只有几 KB，unpack 必须在超过 2 MiB 时果断拒绝
         val hugePayload = ByteArray(ProgramClient.MAX_PLAIN_BYTES + 4096)

@@ -223,6 +223,31 @@ class PlaybackStateMachineTest {
     }
 
     @Test
+    fun vkeyRenewalSchedulesAtEightyPercentOfInterval() {
+        // 官方 TVK 在间隔的 80% 处续期：4 小时 → 3 小时 12 分
+        assertEquals(11_520_000L, VkeyRenewal.delayMs(4 * 3600L))
+        // 服务端没给时的兜底 1800 秒 → 24 分钟
+        assertEquals(1_440_000L, VkeyRenewal.delayMs(1_800L))
+        // 极短间隔也按 80% 走，绝不返回负的等待
+        assertEquals(48_000L, VkeyRenewal.delayMs(60L))
+        assertEquals(800L, VkeyRenewal.delayMs(1L))
+        // 非正数：不续期（YspClient 的清洗不会放行 0，这里是防御）
+        assertEquals(-1L, VkeyRenewal.delayMs(0L))
+        assertEquals(-1L, VkeyRenewal.delayMs(-1L))
+        // 任意正间隔：等待始终是间隔的 80%
+        val rng = Random(0x7E1E0003L)
+        repeat(200) {
+            val sec = 1L + rng.nextInt(86_400)
+            assertEquals(sec * 800L, VkeyRenewal.delayMs(sec))
+        }
+
+        // 回看续期按官方口径把起点往后推 80% 间隔（整数秒截断）
+        assertEquals(11_520L, VkeyRenewal.catchupAdvanceSec(14_400L))
+        assertEquals(1_440L, VkeyRenewal.catchupAdvanceSec(1_800L))
+        assertEquals(48L, VkeyRenewal.catchupAdvanceSec(61L)) // 61 × 800 / 1000 = 48.8 → 48
+    }
+
+    @Test
     fun seekStepsAccelerateWithKeyRepeat() {
         // 按下 ±10 秒；按住连发 ±30，更久 ±60
         assertEquals(10L, SeekSteps.stepSec(0))

@@ -79,6 +79,13 @@ class NativePlayer(
         /** 回看追上了直播头（改写的 VOD 播完了），页面应重新取流转普通直播 */
         fun onCatchupWindowEnded()
 
+        /**
+         * 回看流挂到了播放器上，[startAtSec] 是它实际的起点。
+         * 静默续期会把起点往后折，页面据此同步自己那份回看起点，
+         * 免得重连、退后台时按旧起点重新起播，画面跳回更早的位置。
+         */
+        fun onCatchupStreamApplied(startAtSec: Long) {}
+
         /** 服务端下发了该频道的画质清单 */
         fun onDefinitions(definitions: List<YspClient.Definition>, currentFn: String)
 
@@ -175,6 +182,9 @@ class NativePlayer(
     /** 上一次接着放的时候跳到直播最新位置的时刻，uptimeMillis */
     private var liveEdgeJumpAt = Long.MIN_VALUE / 4
 
+    /** 当前这路流地址的 vkey 续期间隔（秒），每次取流成功时更新；0 = 不续期 */
+    private var renewIntervalSec: Long = 0L
+
     @Volatile
     private var currentChannel: Channel? = null
 
@@ -206,6 +216,26 @@ class NativePlayer(
         Log.w(TAG, "no first frame within $WATCHDOG_TIMEOUT_MS ms, treat as stream failure")
         cancelWatchdogs()
         listener.onError("没有画面")
+    }
+
+    /**
+     * vkey 静默续期：播放地址里的票据到期后 CDN 会 403，按官方 TVK 的做法在间隔的 80% 处
+     * 重新取一次 net video info。走无缝换台那条路（旧流一直放到新流首帧），用户看不到中断；
+     * 回看中把回看起点往后推「间隔的 80%」（官方也是直接加在 liveBackPlayTimeSec 上）。
+     * 失败和官方一样只记日志、不重试也不惊动页面：旧流还在放，真到期了由缓冲看门狗按断流处理。
+     */
+    private val renewRunnable = Runnable {
+        if (released || !isAppliedCurrent()) return@Runnable
+        val channel = currentChannel ?: return@Runnable
+        Log.d(TAG, "vkey renew: re-resolve ${channel.name} defn=$defn")
+        resolveAsync(
+            channel = channel,
+            targetDefn = defn,
+            gen = generation.beginSwitch(),
+            resetSurface = false,
+            catchupStartAtSec = catchupStartAtSec?.plus(VkeyRenewal.catchupAdvanceSec(renewIntervalSec)),
+            renewing = true,
+        )
     }
 
     /** 记下这一路用的视频解码器。用 MediaItem tag 校验代数，丢弃上一代迟到的异步回调。 */
@@ -477,6 +507,7 @@ class NativePlayer(
     fun stop() {
         generation.stop()
         cancelWatchdogs()
+        mainHandler.removeCallbacks(renewRunnable)
         suppressedByFocus = false
         catchupStartAtSec = null
         CatchupSessions.clearAll()
@@ -503,8 +534,11 @@ class NativePlayer(
         gen: Int,
         resetSurface: Boolean,
         catchupStartAtSec: Long?,
+        renewing: Boolean = false,
     ) {
         if (released) return
+        // 每次取流都取消排着的续期；成功后按新地址的间隔重排
+        mainHandler.removeCallbacks(renewRunnable)
         resolveExecutor.execute {
             if (released || !generation.isResolveCurrent(gen)) return@execute
             try {
@@ -513,11 +547,14 @@ class NativePlayer(
                 }
                 mainHandler.post {
                     if (released || !generation.isResolveCurrent(gen)) return@post
+                    renewIntervalSec = info.renewIntervalSec
                     listener.onDefinitions(info.definitions, info.defn)
                     // 页面可能在 onDefinitions 里当场又起了一路（这一档放不出来，退回默认档），这一路就作废了
                     if (released || !generation.isResolveCurrent(gen)) return@post
                     if (resetSurface) resetSurfaceAndCodec()
                     applyUrl(info.url, gen, catchupStartAtSec)
+                    // 每次成功取到新的 net video info 都按新间隔重排续期（官方 TVK 也在 onNetVideoInfo 里重排）
+                    scheduleVkeyRenewal(VkeyRenewal.delayMs(renewIntervalSec))
                 }
             } catch (t: Throwable) {
                 if (released || !generation.isResolveCurrent(gen)) {
@@ -529,6 +566,16 @@ class NativePlayer(
                 Log.e(TAG, "resolve failed for ${channel.name}", t)
                 mainHandler.post {
                     if (released || !generation.isResolveCurrent(gen)) return@post
+                    if (renewing) {
+                        // 和官方 TVK 一样：续期失败只记日志，不重排、不弹重连，旧流继续放。
+                        // 恢复旧流的看门狗（beginSwitch 把代数推进了）；这条流可能在续期这一小段里
+                        // 刚好卡住，期间的状态回调都被丢掉了，按当前状态补一次检查，
+                        // 不然 15 秒看门狗不会重新武装。真到期了由它按断流处理，页面照常重连
+                        generation.cancelPendingSwitch()
+                        if (player.playbackState == Player.STATE_BUFFERING) scheduleStallCheck()
+                        Log.w(TAG, "vkey renew failed for ${channel.name}: ${t.message}")
+                        return@post
+                    }
                     cancelWatchdogs()
                     listener.onError(t.message ?: "取流失败")
                 }
@@ -553,6 +600,7 @@ class NativePlayer(
                     rewriter = CatchupPlaylistRewriter(catchupStartAtSec) { YspClient.serverNowSec() },
                 ),
             )
+            listener.onCatchupStreamApplied(catchupStartAtSec)
         } else {
             CatchupSessions.clearAll()
         }
@@ -645,14 +693,24 @@ class NativePlayer(
     fun switchQuality(fn: String) {
         defn = fn
         val channel = currentChannel ?: return
-        val catchupAt = catchupStartAtSec?.let { start ->
-            if (player.playbackState == Player.STATE_IDLE) {
-                start
-            } else {
-                start + player.currentPosition / 1000
-            }
-        }
-        resolveAsync(channel, fn, generation.beginSwitch(), resetSurface = true, catchupAt)
+        resolveAsync(
+            channel = channel,
+            targetDefn = fn,
+            gen = generation.beginSwitch(),
+            resetSurface = true,
+            catchupStartAtSec = currentCatchupPosition(),
+        )
+    }
+
+    /** 回看时已经播到的节目时刻（服务器时间，秒）；普通直播为 null。重取流时折进新的回看起点 */
+    private fun currentCatchupPosition(): Long? = catchupStartAtSec?.let { start ->
+        if (player.playbackState == Player.STATE_IDLE) start else start + player.currentPosition / 1000
+    }
+
+    /** 排下一次 vkey 续期；[delayMs] < 0 表示不续期 */
+    private fun scheduleVkeyRenewal(delayMs: Long) {
+        mainHandler.removeCallbacks(renewRunnable)
+        if (delayMs >= 0L) mainHandler.postDelayed(renewRunnable, delayMs)
     }
 
     /** 播放器上挂着的那一路，是不是最新要播的 */
