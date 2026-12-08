@@ -173,6 +173,11 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 API 34 电视镜像上（debug）验过：连按 5 下后只预取最后停的台，`prefetch hit ... age=6~44ms`，换台照常出画；
 省下的就是 liveinfo + cKey 那一段（这台模拟器上约 60~100 ms），大头仍然是等 CDN 首片。
 
+**滚出去又滚回正在看的台不重新取流**：预览滚动会把待切换的台记下来，但真提交时如果
+`channel.pid == player.channel?.pid`，这一路还在放就直接留着（`commitChannelSwitch`）。
+回看里滚回来例外：必须切回直播，所以判断用的是 `player.catchupStartAtSec`——
+页面那份 `catchupStreamStartAtSec` 在预览时就已经清掉了，拿它判断会把回看留在原地。
+
 **换台实测（模拟器，release 构建）：按键到新画面 188 ~ 1000 ms。**
 同一台设备 1080P 均值 434 ms、720P 均值 836 ms（各 8 次）：画质档位对耗时没有明显影响，
 差的是 **CDN 首片什么时候到**，不是代码慢也不是分辨率（拆时间轴：cKey 22 ms + liveinfo 40 ms，剩下的全在等第一个分片）。

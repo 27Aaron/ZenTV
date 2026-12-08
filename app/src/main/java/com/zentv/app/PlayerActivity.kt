@@ -1193,11 +1193,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun commitChannelSwitch(channel: Channel) {
         // 换台就是换直播：回看那档到头了（预览滚动也会路过这里）
+        // 用播放器里的回看状态判断：页面那份在 previewChannelInDrawer 里已经提前清掉了
+        val wasCatchup = player.catchupStartAtSec != null
         clearCatchupState()
         if (!isPlaying) {
             // 同一个台正在起播/重连：去抖提交和恢复重试撞在一起时别再发一次取流
             if (loadingChannelPid == channel.pid) return
             loadChannel(channel)
+            return
+        }
+        // 滚出去又滚回正在看的台：这一路还在放，别再取一次流。
+        // 回看里滚回来不算，要走下面的换台才能真正回到直播
+        if (!wasCatchup && channel.pid == player.channel?.pid) {
+            Log.d(TAG, "same channel, keep playing: ${channel.name}")
             return
         }
         beginSwitchHint("正在打开…")
