@@ -63,6 +63,8 @@ class ChannelDrawer(
     private val pids: List<String>,
     private val onChannelSelected: (Channel) -> Unit,
     private val onChannelPreview: (Channel) -> Unit,
+    /** 手机上滚轮只是浏览（不换台），也告诉页面一声，好提前取流 */
+    private val onChannelBrowsed: (Channel) -> Unit = {},
     private val onQualitySelected: (YspClient.Definition) -> Unit,
     private val onDecoderModeSelected: (DecoderMode) -> Unit,
     private val onAspectModeSelected: (AspectMode) -> Unit,
@@ -1212,6 +1214,8 @@ class ChannelDrawer(
         }
         if (preview) {
             onChannelPreview(target)
+        } else {
+            onChannelBrowsed(target)
         }
     }
 

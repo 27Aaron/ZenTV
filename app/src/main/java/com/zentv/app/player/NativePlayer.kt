@@ -33,6 +33,7 @@ import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.Http
 import com.zentv.app.data.YspClient
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -154,6 +155,28 @@ class NativePlayer(
     ) { r ->
         Thread(r, "ysp-resolve").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
+
+    /**
+     * 换台预取单独一个线程池：滚动时提前取好的地址卡住也占不到换台那条路。
+     * 优先级压低，别和正在起播的流抢 CPU。
+     */
+    private val prefetchExecutor = ThreadPoolExecutor(
+        2,
+        2,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(),
+    ) { r ->
+        Thread(r, "ysp-prefetch").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }.apply { allowCoreThreadTimeOut(true) }
+
+    private val prefetchLock = Any()
+
+    @Volatile
+    private var prefetchSlot: Prefetch? = null
 
     private val generation = StreamGeneration()
 
@@ -507,6 +530,7 @@ class NativePlayer(
     fun stop() {
         generation.stop()
         cancelWatchdogs()
+        cancelPrefetch()
         mainHandler.removeCallbacks(renewRunnable)
         suppressedByFocus = false
         catchupStartAtSec = null
@@ -528,6 +552,200 @@ class NativePlayer(
         generation.cancelPendingSwitch()
     }
 
+    /**
+     * 侧边栏滚到某个台时提前取流并预热 CDN（尽力而为，失败静默）。
+     *
+     * 滚动停下 [PREFETCH_DEBOUNCE_MS] 后才真正开始，长按连滚时只取最后停下来的那个台；
+     * 换台自己去抖 140 ms，留给预取的时间就是两者的差。
+     * 预取只在普通直播换台时被 [resolveAsync] 认领，失败、太旧或者还没开始就照常自己取一遍。
+     */
+    fun prefetch(channel: Channel) {
+        if (released) return
+        // 滚回正在看的台：之前为别的台做的预取没用了，放掉
+        if (channel == currentChannel) {
+            cancelPrefetch()
+            return
+        }
+        val slot = Prefetch(channel, defn)
+        val previous = synchronized(prefetchLock) {
+            val old = prefetchSlot
+            prefetchSlot = slot
+            old
+        }
+        previous?.cancel()
+        // 排着的都是滚动路过的台，没必要再跑；只留最后停下来的那一次
+        prefetchExecutor.queue.clear()
+        mainHandler.removeCallbacks(prefetchLaunchRunnable)
+        mainHandler.postDelayed(prefetchLaunchRunnable, PREFETCH_DEBOUNCE_MS)
+    }
+
+    /** 去抖结束：滚动停下来了，开始取当前槽位这一路 */
+    private val prefetchLaunchRunnable = Runnable {
+        val slot = synchronized(prefetchLock) { prefetchSlot } ?: return@Runnable
+        if (slot.canceled || slot.started) return@Runnable
+        slot.started = true
+        launchPrefetch(slot)
+    }
+
+    private fun launchPrefetch(slot: Prefetch) {
+        prefetchExecutor.execute {
+            if (released || slot.canceled || prefetchSlot !== slot) return@execute
+            Log.d(TAG, "prefetch ${slot.channel.name} defn=${slot.defn}")
+            try {
+                val info = YspClient.resolve(
+                    channel = slot.channel,
+                    defn = slot.defn,
+                    timeoutMs = PREFETCH_TIMEOUT_MS,
+                ) { released || slot.canceled || prefetchSlot !== slot }
+                slot.complete(info)
+                // 地址到手后再摸一下 CDN：DNS、TLS、首个 m3u8 都热起来，换台时首片能早一点。
+                // 失败不要紧，正常起播会自己再请求一次
+                if (!slot.canceled) {
+                    runCatching {
+                        Http.getBytes(info.url, PREFETCH_WARM_TIMEOUT_MS, PREFETCH_WARM_MAX_BYTES)
+                    }.onFailure {
+                        Log.d(TAG, "prefetch warm-up for ${slot.channel.name} failed: ${it.message}")
+                    }
+                }
+            } catch (t: Throwable) {
+                if (!slot.canceled && t !is CancellationException) {
+                    Log.d(TAG, "prefetch ${slot.channel.name} failed: ${t.message}")
+                }
+                slot.cancel()
+            }
+        }
+    }
+
+    /** 一次预取。`started == false` 说明任务还排在队里，换台不用等它，自己取更快。 */
+    private class Prefetch(val channel: Channel, val defn: String) {
+        private val latch = CountDownLatch(1)
+
+        @Volatile
+        var started = false
+
+        @Volatile
+        var canceled = false
+
+        @Volatile
+        var readyAtMs = 0L
+
+        @Volatile
+        var info: YspClient.PlayInfo? = null
+
+        fun complete(value: YspClient.PlayInfo) {
+            if (canceled) return
+            info = value
+            readyAtMs = SystemClock.elapsedRealtime()
+            latch.countDown()
+        }
+
+        fun cancel() {
+            canceled = true
+            latch.countDown()
+        }
+
+        /** 等结果；超时或 [isStale] 变真就返回 null */
+        fun await(timeoutMs: Long, isStale: () -> Boolean): YspClient.PlayInfo? {
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            while (true) {
+                if (isStale()) return null
+                val left = deadline - SystemClock.elapsedRealtime()
+                if (left <= 0L) return null
+                if (latch.await(minOf(left, POLL_MS), TimeUnit.MILLISECONDS)) return info
+            }
+        }
+
+        private companion object {
+            /** 等待时多久看一眼代际，换台被顶掉后及时放手 */
+            const val POLL_MS = 100L
+        }
+    }
+
+    /** 取流结果：地址、预取年龄，以及它是不是从预取里拿的 */
+    private class Resolved(
+        val info: YspClient.PlayInfo,
+        val ageMs: Long,
+        val prefetched: Boolean,
+    )
+
+    /**
+     * 真正的换台/续期开始了：和它无关的预取让路，别占网络。
+     * 同一路的预取留着，[takePrefetched] 马上要用。
+     */
+    private fun dropStalePrefetch(channel: Channel, targetDefn: String) {
+        val stale = synchronized(prefetchLock) {
+            val slot = prefetchSlot
+            if (slot != null && (slot.channel != channel || slot.defn != targetDefn)) {
+                prefetchSlot = null
+                slot
+            } else {
+                null
+            }
+        }
+        stale?.cancel()
+    }
+
+    /** 停播、退后台时把预取一并放掉，不占网络也不留排着的任务 */
+    private fun cancelPrefetch() {
+        mainHandler.removeCallbacks(prefetchLaunchRunnable)
+        val slot = synchronized(prefetchLock) {
+            val old = prefetchSlot
+            prefetchSlot = null
+            old
+        }
+        slot?.cancel()
+        prefetchExecutor.queue.clear()
+    }
+
+    /**
+     * 有匹配的预取就用它。任务还没开始跑就直接作废——自己取比等队列快；
+     * 已经开始跑了最多等 [PrefetchPolicy.JOIN_TIMEOUT_MS]，取到的地址太旧也重新取。
+     */
+    private fun takePrefetched(channel: Channel, targetDefn: String, gen: Int): Resolved? {
+        val slot = synchronized(prefetchLock) {
+            val current = prefetchSlot ?: return null
+            if (current.channel != channel || current.defn != targetDefn) return null
+            current
+        }
+        if (!slot.started) {
+            synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
+            slot.cancel()
+            return null
+        }
+        val info = slot.await(PrefetchPolicy.JOIN_TIMEOUT_MS) {
+            released || !generation.isResolveCurrent(gen)
+        }
+        synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
+        if (released || !generation.isResolveCurrent(gen)) {
+            slot.cancel()
+            throw CancellationException("superseded")
+        }
+        if (info == null) {
+            slot.cancel()
+            Log.d(TAG, "prefetch for ${channel.name} not ready in time or failed, resolve again")
+            return null
+        }
+        val ageMs = (SystemClock.elapsedRealtime() - slot.readyAtMs).coerceAtLeast(0L)
+        if (!PrefetchPolicy.isFresh(ageMs, info.renewIntervalSec)) {
+            Log.d(TAG, "prefetch for ${channel.name} too old (${ageMs}ms), resolve again")
+            return null
+        }
+        Log.d(TAG, "prefetch hit for ${channel.name} defn=${info.defn} age=${ageMs}ms")
+        return Resolved(info, ageMs, prefetched = true)
+    }
+
+    private fun resolveFresh(
+        channel: Channel,
+        targetDefn: String,
+        catchupStartAtSec: Long?,
+        gen: Int,
+    ): Resolved {
+        val info = YspClient.resolve(channel, targetDefn, catchupStartAtSec) {
+            released || !generation.isResolveCurrent(gen)
+        }
+        return Resolved(info, 0L, prefetched = false)
+    }
+
     private fun resolveAsync(
         channel: Channel,
         targetDefn: String,
@@ -539,12 +757,24 @@ class NativePlayer(
         if (released) return
         // 每次取流都取消排着的续期；成功后按新地址的间隔重排
         mainHandler.removeCallbacks(renewRunnable)
+        // 预取只服务普通直播换台；回看、续期和换画质都走正常取流
+        val liveSwitch = !renewing && catchupStartAtSec == null
+        if (liveSwitch) {
+            dropStalePrefetch(channel, targetDefn)
+        } else {
+            // 预取的是直播地址，这些路径用不上，放掉
+            cancelPrefetch()
+        }
         resolveExecutor.execute {
             if (released || !generation.isResolveCurrent(gen)) return@execute
             try {
-                val info = YspClient.resolve(channel, targetDefn, catchupStartAtSec) {
-                    released || !generation.isResolveCurrent(gen)
+                val resolved = if (liveSwitch) {
+                    takePrefetched(channel, targetDefn, gen)
+                        ?: resolveFresh(channel, targetDefn, catchupStartAtSec, gen)
+                } else {
+                    resolveFresh(channel, targetDefn, catchupStartAtSec, gen)
                 }
+                val info = resolved.info
                 mainHandler.post {
                     if (released || !generation.isResolveCurrent(gen)) return@post
                     renewIntervalSec = info.renewIntervalSec
@@ -553,8 +783,15 @@ class NativePlayer(
                     if (released || !generation.isResolveCurrent(gen)) return@post
                     if (resetSurface) resetSurfaceAndCodec()
                     applyUrl(info.url, gen, catchupStartAtSec)
-                    // 每次成功取到新的 net video info 都按新间隔重排续期（官方 TVK 也在 onNetVideoInfo 里重排）
-                    scheduleVkeyRenewal(VkeyRenewal.delayMs(renewIntervalSec))
+                    // 每次成功取到新的 net video info 都按新间隔重排续期（官方 TVK 也在 onNetVideoInfo 里重排）。
+                    // 预取来的地址已经放了一会儿，续期点要相应提前
+                    scheduleVkeyRenewal(
+                        if (resolved.prefetched) {
+                            PrefetchPolicy.renewDelayMs(info.renewIntervalSec, resolved.ageMs)
+                        } else {
+                            VkeyRenewal.delayMs(info.renewIntervalSec)
+                        },
+                    )
                 }
             } catch (t: Throwable) {
                 if (released || !generation.isResolveCurrent(gen)) {
@@ -647,10 +884,12 @@ class NativePlayer(
         released = true
         suppressedByFocus = false
         generation.stop()
+        cancelPrefetch()
         catchupStartAtSec = null
         CatchupSessions.clearAll()
         mainHandler.removeCallbacksAndMessages(null)
         resolveExecutor.shutdownNow()
+        prefetchExecutor.shutdownNow()
         // 先摘掉挂在 SurfaceView 上的监听，窗口销毁时就不会再来碰已经释放的播放器
         player.clearVideoSurfaceView(surfaceView)
         player.release()
@@ -767,6 +1006,14 @@ class NativePlayer(
         private const val WATCHDOG_TIMEOUT_MS = 15_000L
         private const val LIVE_EDGE_SEEK_AFTER_MS = 5_000L
         private const val BUFFERING_AFTER_JUMP_MS = 2_000L
+
+        /** 预取是尽力而为：liveinfo 和预热各给这么长，超时就放弃，不拖正常换台 */
+        private const val PREFETCH_TIMEOUT_MS = 4_000
+        private const val PREFETCH_WARM_TIMEOUT_MS = 4_000
+        private const val PREFETCH_WARM_MAX_BYTES = 256 * 1024
+
+        /** 滚动停下多久后开始预取：换台去抖 140 ms，留 80 ms 给它先跑 */
+        private const val PREFETCH_DEBOUNCE_MS = 60L
 
         // 直播缓冲参数：比默认 50s/2.5s 更贴合直播换台，减少起播等待和老设备内存压力
         private const val LIVE_MIN_BUFFER_MS = 15_000

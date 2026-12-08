@@ -97,11 +97,14 @@ object YspClient {
      *
      * [isStale] 返回 true 说明这次取流已被更新的换台顶掉，
      * 每个耗步骤之前都及时停下，不再白占网络或 JNI。
+     *
+     * [timeoutMs] 给预取用：预取是尽力而为，超时短一点，卡住时不拖后面的换台。
      */
     fun resolve(
         channel: Channel,
         defn: String,
         playbacktime: Long? = null,
+        timeoutMs: Int = Http.TIMEOUT_MS,
         isStale: () -> Boolean = { false },
     ): PlayInfo {
         if (isStale()) throw CancellationException("superseded")
@@ -129,7 +132,7 @@ object YspClient {
                 (playbacktime?.let { " playbacktime=$it" } ?: ""),
         )
 
-        val obj = JSONObject(Http.get(url))
+        val obj = JSONObject(Http.get(url, timeoutMs))
         obj.optJSONObject("playback")?.let {
             Log.d(TAG, "playback window=$it")
         }

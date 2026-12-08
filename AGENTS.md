@@ -114,7 +114,7 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 - `CatchupPanel.kt`：侧边栏「节目单」页的档位列表和交互。详见下面「回看」。
 - `PlayingBarsView.kt`：频道滚轮用的红色音浪。
 - `UiExt.kt`：通用的 `dp()` 换算、`isTv()` 和沉浸式隐藏系统栏工具。
-- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、解码偏好、画面缩放方式、视频比例回调、音频焦点和 vkey 静默续期都在这里。
+- `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、解码偏好、画面缩放方式、视频比例回调、音频焦点、换台预取和 vkey 静默续期都在这里。
 - `player/CatchupPlaylistRewriter.kt`：把回看的「直播形态」m3u8 改写成 VOD。详见下面「回看」。
 - `player/CatchupDataSource.kt`：包在 HttpDataSource 外面拦截 m3u8 响应、交给改写器的数据源。
 - `player/VendorCodecSelector.kt`：解码器清单的排序，以及「出过事就换人」的记录。详见下面「看门狗和解码器」。
@@ -163,6 +163,15 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 **换台是无缝的**：上一路一直放到新流首帧出来才让位。超过 1.2 秒还没出画面，底部居中的卡片换成常驻的
 「正在打开 某某频道…」，免得以为按键没反应。
 **只有真正出过画面的频道和画质才被记住**：换到一个放不出来的台就退出，下次不该还停在那里。
+
+**换台预取**：在选台侧边栏里滚到某个台（手机上只是浏览、不换台）时，`NativePlayer.prefetch()` 记下这一路；
+滚动停下 60 ms 后（换台自己去抖 140 ms，留给它 80 ms）才在单独的低优先级线程上跑 liveinfo，
+拿到地址后再 GET 一次 m3u8，把 DNS / TLS 和首包热起来；真换过去时直接认领这条地址，省掉取流那一段。
+预取结果最多留 60 秒（也不超过 vkey 续期点的一半），用上后按已经过去的年龄顺延续期；
+还没开始、失败或太旧就照常自己取一遍，预取绝不拖慢换台。
+回看、vkey 续期和换画质不走预取；长按连滚时只有最后停下来的那个台会取。
+API 34 电视镜像上（debug）验过：连按 5 下后只预取最后停的台，`prefetch hit ... age=6~44ms`，换台照常出画；
+省下的就是 liveinfo + cKey 那一段（这台模拟器上约 60~100 ms），大头仍然是等 CDN 首片。
 
 **换台实测（模拟器，release 构建）：按键到新画面 188 ~ 1000 ms。**
 同一台设备 1080P 均值 434 ms、720P 均值 836 ms（各 8 次）：画质档位对耗时没有明显影响，
@@ -503,7 +512,9 @@ python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 J
 - 回看的真机验证：整条链路只在模拟器上验过（手机镜像 debug/release 各一轮），老盒子真机还没跑过；
   「确定键收起侧边栏再放」的电视分支（`selectOnTap=false` 那条）要在电视镜像上验一遍。
 - 回看没有逐档核验过画质：AVS Audio Vivid 3A 那档（`sfhd`）的排法和直播一样靠 `AudioCapability` 挡着，个别频道的历史档位组合没逐个试过。
-- 换台还能再快一点：现在每次换台是「一次 liveinfo + 一次 m3u8」。可以预取下一路的 m3u8（DNS + TLS 预热）省掉握手和首包 RTT。
+- 换台预取的真机收益：API 34 电视镜像上（debug）验过功能（`prefetch hit`，age 6~44 ms），
+  省下的就是取流那一段（模拟器上约 60~100 ms）；老盒子上 liveinfo 更慢，收益应该更大，但真机还没测。
+  另外要看滚动停下 60 ms 内预取来得及完成的比例（logcat 里的 `prefetch hit` / `not ready in time`）。
 - 依赖没升：media3 还在 1.3.1，lint 会提醒有新版本。升级要重新确认挂着 `UnstableApi` 的那几处接口
   （解码器清单、分析监听、音频焦点），以及「换节目时解码器被留着」的行为还在不在，得单独做一轮验证。
 - 协议失效的降级方案：这套做法依赖央视频的私有接口和 cKey 算法，对方改协议就会失效。

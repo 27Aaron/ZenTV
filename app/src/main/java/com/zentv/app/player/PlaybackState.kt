@@ -331,3 +331,38 @@ internal object VkeyRenewal {
     fun catchupAdvanceSec(intervalSec: Long): Long =
         intervalSec * RENEW_AT_MILLIS_PER_SECOND / 1000
 }
+
+/**
+ * 换台预取的可用窗口和续期顺延。
+ *
+ * 预取到的地址是在过去某一刻铸出来的，vkey 的 80% 续期点也从那一刻算。
+ * 真正用上时年龄不能太大；起播后的续期要减去已经过去的时间，
+ * 否则会按「刚取的」再等一个完整的 80%，票据可能先到期。
+ */
+internal object PrefetchPolicy {
+    /** 预取结果最多留这么久；再久就重新取，免得地址过期或服务端换了流 */
+    const val MAX_AGE_MS = 60_000L
+
+    /** 目标频道的预取已经在跑时，换台最多等它这么久；没开始就直接自己取 */
+    const val JOIN_TIMEOUT_MS = 800L
+
+    /** 离续期点太近时，至少隔这么久再续，避免刚用上就重取 */
+    const val MIN_RENEW_DELAY_MS = 5_000L
+
+    /** 预取年龄上限：最多 [MAX_AGE_MS]，且不超过 vkey 续期点的一半 */
+    fun maxAgeMs(intervalSec: Long): Long {
+        if (intervalSec <= 0L) return 0L
+        return minOf(MAX_AGE_MS, intervalSec * 1000L / 2)
+    }
+
+    // 不知道续期间隔就等于不知道票据什么时候到期，这种地址不拿来预取
+    fun isFresh(ageMs: Long, intervalSec: Long): Boolean =
+        intervalSec > 0L && ageMs in 0..maxAgeMs(intervalSec)
+
+    /** 用预取地址起播后，下一次续期还要等多久；interval <= 0 时返回 -1 */
+    fun renewDelayMs(intervalSec: Long, ageMs: Long): Long {
+        val base = VkeyRenewal.delayMs(intervalSec)
+        if (base < 0L) return -1L
+        return (base - ageMs).coerceAtLeast(MIN_RENEW_DELAY_MS)
+    }
+}

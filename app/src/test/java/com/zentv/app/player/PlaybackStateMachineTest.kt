@@ -248,6 +248,40 @@ class PlaybackStateMachineTest {
     }
 
     @Test
+    fun prefetchedStreamsExpireOnTimeAndKeepTheirRenewalSlot() {
+        // 预取结果有效期：最多 60 秒，且不超过续期点的一半（间隔很短时以续期点为准）
+        assertEquals(60_000L, PrefetchPolicy.maxAgeMs(1_800L))
+        assertEquals(30_000L, PrefetchPolicy.maxAgeMs(60L))
+        assertEquals(60_000L, PrefetchPolicy.maxAgeMs(86_400L))
+        assertEquals(0L, PrefetchPolicy.maxAgeMs(0L))
+        assertEquals(0L, PrefetchPolicy.maxAgeMs(-1L))
+
+        assertTrue(PrefetchPolicy.isFresh(0L, 1_800L))
+        assertTrue(PrefetchPolicy.isFresh(60_000L, 1_800L))
+        assertFalse(PrefetchPolicy.isFresh(60_001L, 1_800L))
+        assertFalse(PrefetchPolicy.isFresh(-1L, 1_800L))
+        assertFalse(PrefetchPolicy.isFresh(0L, 0L))
+
+        // 续期点从地址铸出来的那一刻算：用的时候已经过了多久，就往后顺延多久
+        assertEquals(1_440_000L, PrefetchPolicy.renewDelayMs(1_800L, 0L))
+        assertEquals(1_410_000L, PrefetchPolicy.renewDelayMs(1_800L, 30_000L))
+        // 离续期点太近时至少留 5 秒，别刚用上就重取
+        assertEquals(PrefetchPolicy.MIN_RENEW_DELAY_MS, PrefetchPolicy.renewDelayMs(60L, 60_000L))
+        assertEquals(-1L, PrefetchPolicy.renewDelayMs(0L, 10_000L))
+
+        // 有效期内的任意年龄，续期都还在未来，而且不会晚于按「刚取的」算出来的点
+        val rng = Random(0x9E3779B9L)
+        repeat(200) {
+            val sec = 60L + rng.nextInt(86_400)
+            val age = (rng.nextDouble() * (PrefetchPolicy.maxAgeMs(sec) + 1)).toLong()
+            assertTrue(PrefetchPolicy.isFresh(age, sec))
+            val delay = PrefetchPolicy.renewDelayMs(sec, age)
+            assertTrue(delay >= PrefetchPolicy.MIN_RENEW_DELAY_MS)
+            assertTrue(delay <= VkeyRenewal.delayMs(sec))
+        }
+    }
+
+    @Test
     fun seekStepsAccelerateWithKeyRepeat() {
         // 按下 ±10 秒；按住连发 ±30，更久 ±60
         assertEquals(10L, SeekSteps.stepSec(0))

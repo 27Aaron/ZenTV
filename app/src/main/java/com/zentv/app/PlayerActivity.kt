@@ -319,6 +319,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             channelPids,
             onChannelSelected = { selectChannelFromDrawer(it) },
             onChannelPreview = { previewChannelInDrawer(it) },
+            onChannelBrowsed = { player.prefetch(it) },
             onQualitySelected = { selectQualityFromDrawer(it) },
             onDecoderModeSelected = { selectDecoderMode(it) },
             onAspectModeSelected = { selectAspectMode(it) },
@@ -998,6 +999,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelDelayedRetry()
         retryBackoff.reset()
         clearCatchupState()
+        // 先去后台把这一路的地址取好，140ms 后真换过去时能省掉取流这一段
+        player.prefetch(channel)
         channelIndex = targetIndex
         showProgramOverlay(channel)
         pendingDrawerSwitchChannel = channel
@@ -1079,6 +1082,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelDelayedRetry()
         retryBackoff.reset()
         clearCatchupState()
+        player.prefetch(channel)
         channelIndex = targetIdx
         Log.d(TAG, "drawer preview -> ${channel.name}")
         if (drawerOpen) {
