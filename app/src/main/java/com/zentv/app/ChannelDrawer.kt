@@ -14,6 +14,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.SoundEffectConstants
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -812,22 +813,33 @@ class ChannelDrawer(
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MENU -> {
-                    if (event.repeatCount == 0) close()
+                    if (event.repeatCount == 0) {
+                        root.playTvSound(SoundEffectConstants.CLICK)
+                        close()
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (event.repeatCount == 0) moveSideways(-1)
+                    if (event.repeatCount == 0) {
+                        root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                        moveSideways(-1)
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (event.repeatCount == 0) moveSideways(1)
+                    if (event.repeatCount == 0) {
+                        root.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
+                        moveSideways(1)
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    root.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                     if (isSettingsTab) settingsPanel.step(-1) else stepChannel(-1, rapid = event.repeatCount > 0)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    root.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                     if (isSettingsTab) settingsPanel.step(1) else stepChannel(1, rapid = event.repeatCount > 0)
                     return true
                 }
@@ -835,7 +847,10 @@ class ChannelDrawer(
                 KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER,
                 -> {
-                    if (event.repeatCount == 0) confirmCurrentSelection()
+                    if (event.repeatCount == 0) {
+                        root.playTvSound(SoundEffectConstants.CLICK)
+                        confirmCurrentSelection()
+                    }
                     return true
                 }
             }

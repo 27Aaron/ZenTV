@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.SoundEffectConstants
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -30,6 +31,13 @@ fun Context.isTv(): Boolean =
 /** 系统是不是按电视界面在跑（桌面、设置都是电视那一套） */
 private fun Context.runsTelevisionInterface(): Boolean =
     resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+
+/** 电视端遥控器按键音效：遵循系统按键音设置，手机端不额外发声 */
+fun View.playTvSound(soundConstant: Int = SoundEffectConstants.CLICK) {
+    if (context.isTv()) {
+        playSoundEffect(soundConstant)
+    }
+}
 
 /** 手机端刻度微震动（滚轮过格、手势跨过阈值、亮度/音量触边）；电视无马达直接忽略 */
 fun View.hapticTick() {

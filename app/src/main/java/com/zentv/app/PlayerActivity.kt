@@ -26,6 +26,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.SoundEffectConstants
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
@@ -797,23 +798,31 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 KeyEvent.KEYCODE_MENU,
                 -> {
                     if (event.repeatCount == 0) {
+                        rootView.playTvSound(SoundEffectConstants.CLICK)
                         ensureChannelDrawer().open(channels.getOrNull(channelIndex))
                     }
                     return true
                 }
 
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP ->
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    rootView.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                     return consumeChannelKey(event, -1)
+                }
 
-                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN ->
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    rootView.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                     return consumeChannelKey(event, 1)
+                }
 
                 KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_INFO,
                 KeyEvent.KEYCODE_GUIDE,
                 -> {
-                    if (event.repeatCount == 0) toggleProgramOverlay()
+                    if (event.repeatCount == 0) {
+                        rootView.playTvSound(SoundEffectConstants.CLICK)
+                        toggleProgramOverlay()
+                    }
                     return true
                 }
             }
