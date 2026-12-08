@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.6.3] - 2026-12-08
+
 ### 变更
 - 换台更快：在选台侧边栏里滚动（手机上只是浏览）时，停下 60 毫秒后提前取好目标频道的播放地址并预热 CDN，长按连滚只取最后停下来的那个台；真换过去时省掉取流那一段。预取失败、太旧或还没开始就照常自己取，不影响正常换台，回看和续期也不走预取。
 - 侧边栏滚出去再滚回正在看的台时不再重新取流，这一路继续放；从回看滚回来仍然切回直播。
@@ -163,7 +165,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.2...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.3
 [0.6.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.2
 [0.6.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.1
 [0.6.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.0
