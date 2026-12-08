@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import kotlin.math.roundToInt
 
 /**
@@ -53,6 +54,7 @@ internal class LevelIndicator(context: Context) : View(context) {
     private var fraction = 0f
 
     private val hideRunnable = Runnable { fadeOut() }
+    private val fadeInterpolator = DecelerateInterpolator(1.6f)
 
     init {
         visibility = View.GONE
@@ -97,9 +99,17 @@ internal class LevelIndicator(context: Context) : View(context) {
         animate().cancel()
         if (visibility != View.VISIBLE) {
             alpha = 0f
+            scaleX = ENTRY_SCALE
+            scaleY = ENTRY_SCALE
             visibility = View.VISIBLE
         }
-        animate().alpha(1f).setDuration(FADE_IN_MS).start()
+        animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(FADE_IN_MS)
+            .setInterpolator(fadeInterpolator)
+            .start()
         invalidate()
     }
 
@@ -119,9 +129,16 @@ internal class LevelIndicator(context: Context) : View(context) {
         if (visibility != View.VISIBLE) return
         animate()
             .alpha(0f)
+            .scaleX(EXIT_SCALE)
+            .scaleY(EXIT_SCALE)
             .setDuration(FADE_OUT_MS)
+            .setInterpolator(fadeInterpolator)
             .withEndAction {
-                if (alpha == 0f) visibility = View.GONE
+                if (alpha == 0f) {
+                    visibility = View.GONE
+                    scaleX = 1f
+                    scaleY = 1f
+                }
             }
             .start()
     }
@@ -134,8 +151,10 @@ internal class LevelIndicator(context: Context) : View(context) {
         const val BAR_HEIGHT_DP = 3
         const val TEXT_BAR_GAP_DP = 4
         const val HIDE_DELAY_MS = 900L
-        const val FADE_IN_MS = 80L
+        const val FADE_IN_MS = 110L
         const val FADE_OUT_MS = 180L
+        const val ENTRY_SCALE = 0.94f
+        const val EXIT_SCALE = 0.96f
         const val PILL_COLOR = 0xD9000000.toInt()
         const val STROKE_COLOR = 0xFF2A2A2A.toInt()
         const val TRACK_COLOR = 0x40FFFFFF

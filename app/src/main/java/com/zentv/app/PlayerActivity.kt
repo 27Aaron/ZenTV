@@ -625,8 +625,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(hideTouchGuideRunnable)
         touchGuide.animate().cancel()
         touchGuide.alpha = 0f
+        touchGuide.scaleX = CARD_ENTRY_SCALE
+        touchGuide.scaleY = CARD_ENTRY_SCALE
         touchGuide.visibility = View.VISIBLE
-        touchGuide.animate().alpha(1f).setDuration(CARD_FADE_MS).start()
+        touchGuide.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(CARD_FADE_MS)
+            .setInterpolator(cardFadeInterpolator)
+            .start()
         handler.postDelayed(hideTouchGuideRunnable, TOUCH_GUIDE_DURATION_MS)
     }
 
@@ -636,14 +644,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (touchGuide.visibility != View.VISIBLE) return
         if (immediate) {
             touchGuide.alpha = 0f
+            touchGuide.scaleX = 1f
+            touchGuide.scaleY = 1f
             touchGuide.visibility = View.GONE
             return
         }
         touchGuide.animate()
             .alpha(0f)
+            .scaleX(CARD_ENTRY_SCALE)
+            .scaleY(CARD_ENTRY_SCALE)
             .setDuration(TOUCH_GUIDE_FADE_MS)
+            .setInterpolator(cardFadeInterpolator)
             .withEndAction {
-                if (touchGuide.alpha == 0f) touchGuide.visibility = View.GONE
+                if (touchGuide.alpha == 0f) {
+                    touchGuide.visibility = View.GONE
+                    touchGuide.scaleX = 1f
+                    touchGuide.scaleY = 1f
+                }
             }
             .start()
     }
@@ -1211,11 +1228,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (channelCard.visibility != View.VISIBLE) {
             channelCard.alpha = 0f
             channelCard.translationY = dp(CARD_FADE_RISE_DP).toFloat()
+            channelCard.scaleX = CARD_ENTRY_SCALE
+            channelCard.scaleY = CARD_ENTRY_SCALE
             channelCard.visibility = View.VISIBLE
         }
         channelCard.animate()
             .alpha(1f)
             .translationY(0f)
+            .scaleX(1f)
+            .scaleY(1f)
             .setDuration(CARD_FADE_MS)
             .setInterpolator(cardFadeInterpolator)
             .start()
@@ -1242,15 +1263,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             channelCard.visibility = View.GONE
             channelCard.alpha = 1f
             channelCard.translationY = 0f
+            channelCard.scaleX = 1f
+            channelCard.scaleY = 1f
             return
         }
         channelCard.animate()
             .alpha(0f)
             .translationY(dp(CARD_FADE_RISE_DP).toFloat())
+            .scaleX(CARD_ENTRY_SCALE)
+            .scaleY(CARD_ENTRY_SCALE)
             .setDuration(CARD_FADE_MS)
             .setInterpolator(cardFadeInterpolator)
             .withEndAction {
-                if (cardKind == CardKind.NONE) channelCard.visibility = View.GONE
+                if (cardKind == CardKind.NONE) {
+                    channelCard.visibility = View.GONE
+                    channelCard.scaleX = 1f
+                    channelCard.scaleY = 1f
+                }
             }
             .start()
     }
@@ -1597,6 +1626,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val COVER_FADE_MS = 150L
         private const val CARD_FADE_MS = 120L
         private const val CARD_FADE_RISE_DP = 6
+        private const val CARD_ENTRY_SCALE = 0.94f
         /** 画面在预览位和全屏之间过渡：和侧边栏滑入滑出、浮层停靠归位同一条 200 ms，改要一起改 */
         private const val PREVIEW_MORPH_MS = 200L
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
