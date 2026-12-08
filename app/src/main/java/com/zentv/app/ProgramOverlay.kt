@@ -171,6 +171,10 @@ class ProgramOverlay(private val context: Context) {
         val positionSec: () -> Long,
     )
 
+    /** 当前展示的节目是否支持回看拖动（决定圆球是否显示、是否响应拖动/左右回看） */
+    var isSeekable: Boolean = false
+        private set
+
     /** 进度条此刻代表的那档节目（回看时是回看档，直播时是正在播档），seek 的一致性依据它 */
     private var displayedProgramCache: Program? = null
 
@@ -616,6 +620,7 @@ class ProgramOverlay(private val context: Context) {
      * 可拖范围是这档节目的 [片头, min(节目尾, 现在)]；拉到直播边缘（现在 − 60 秒以内）即视为回到正常直播。
      */
     fun beginSeek(targetSec: Long) {
+        if (!isSeekable) return
         val prog = displayedProgramCache ?: return
         val now = ProgramGuide.nowSec()
         seekStartAtSec = prog.startAt
@@ -761,6 +766,7 @@ class ProgramOverlay(private val context: Context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!barDragging && abs(ev.x - barTouchDownX) > barTouchSlop) {
+                    if (!isSeekable) return true
                     val prog = displayedProgramCache ?: return true
                     if (prog.durationSec <= 0L) return true
                     val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
@@ -1241,6 +1247,7 @@ class ProgramOverlay(private val context: Context) {
         val current: Program?
         val next: Program?
         val nowForProgress: Long
+        val seekable: Boolean
         if (session != null) {
             // 回看：优先按当前播放时刻在回看节目单里匹配本档和下一档（跨档自动推进），
             // 节目单还没回来时回退到会话自带档位和直播下一档，「下一档」始终保留
@@ -1258,12 +1265,17 @@ class ProgramOverlay(private val context: Context) {
             )
             current = resolved.first
             next = resolved.second
+            seekable = current != null && current.durationSec > 0L
         } else {
             current = ProgramGuide.current(channel.pid, now)
             next = ProgramGuide.next(channel.pid, now)
             if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
             nowForProgress = now
+            val guide = CatchupGuides.guide(channel.pid)
+            seekable = isLiveProgramSeekable(current, guide?.channelPlayable == true, guide?.programs.orEmpty(), now)
         }
+        isSeekable = seekable
+        progressBar.setSeekable(seekable)
         renderPrograms(current, next, nowForProgress, tzOffsetMs)
     }
 
@@ -1456,6 +1468,7 @@ class ProgramOverlay(private val context: Context) {
         /** seek 中圆球的位置（0f..1f）；null = 跟着实际进度走 */
         private var seekThumbFraction: Float? = null
         private var idleThumbVisible: Boolean = true
+        private var seekable: Boolean = false
         private val rect = RectF()
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = TRACK_COLOR
@@ -1474,6 +1487,11 @@ class ProgramOverlay(private val context: Context) {
             style = Paint.Style.STROKE
             strokeWidth = context.dp(THUMB_RING_DP).toFloat()
         }
+        private val thumbShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = THUMB_SHADOW_COLOR
+            style = Paint.Style.STROKE
+            strokeWidth = context.dp(1).toFloat()
+        }
         private val thumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
 
         fun setTrackColor(color: Int) {
@@ -1485,6 +1503,13 @@ class ProgramOverlay(private val context: Context) {
         fun setIdleThumbVisible(visible: Boolean) {
             if (idleThumbVisible == visible) return
             idleThumbVisible = visible
+            invalidate()
+        }
+
+        /** 当前节目能否回看：不可回看的节目不画圆球，直观区分 */
+        fun setSeekable(value: Boolean) {
+            if (seekable == value) return
+            seekable = value
             invalidate()
         }
 
@@ -1548,18 +1573,21 @@ class ProgramOverlay(private val context: Context) {
             val radius = h / 2f
             rect.set(0f, 0f, w, h)
             canvas.drawRoundRect(rect, radius, radius, trackPaint)
-            val displayFraction = seekThumbFraction ?: progress
-            if (displayFraction > 0f) {
-                val fillWidth = (w * displayFraction).coerceAtLeast(h).coerceAtMost(w)
+            // 红色进度条始终保留当前真实播放进度；拖动/快进时只移动圆球，一眼看清相对直播的偏移
+            if (progress > 0f) {
+                val fillWidth = (w * progress).coerceAtLeast(h).coerceAtMost(w)
                 rect.set(0f, 0f, fillWidth, h)
                 canvas.drawRoundRect(rect, radius, radius, fillPaint)
             }
-            // 圆球尺寸恒定，全屏与拖动/快进时大小不变；停靠预览态隐藏
-            if (seekThumbFraction != null || idleThumbVisible) {
+            // 仅支持回看的节目显示圆球（停靠预览态隐藏）；红心白圈+细暗描边，压在红条和亮暗画面上都醒目
+            val preview = seekThumbFraction
+            if (preview != null || (seekable && idleThumbVisible)) {
+                val thumbFraction = preview ?: progress
                 val cy = h / 2f
-                val cx = (w * displayFraction).coerceIn(thumbRadius, w - thumbRadius)
+                val cx = (w * thumbFraction).coerceIn(thumbRadius, w - thumbRadius)
                 canvas.drawCircle(cx, cy, thumbRadius, thumbPaint)
                 canvas.drawCircle(cx, cy, thumbRadius - thumbRingPaint.strokeWidth / 2f, thumbRingPaint)
+                canvas.drawCircle(cx, cy, thumbRadius + thumbShadowPaint.strokeWidth / 2f, thumbShadowPaint)
             }
         }
     }
@@ -1648,10 +1676,11 @@ class ProgramOverlay(private val context: Context) {
         private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
         private const val FILL_END_COLOR = 0xFFFF4D4F.toInt()
 
-        /** 进度条圆球：恒定大小不跳变；一圈暗色描边防亮色画面吃掉 */
+        /** 进度条圆球：恒定大小不跳变；红心白圈+外侧细暗描边，压在红条与亮色画面上都清晰 */
         private const val THUMB_RADIUS_DP = 5
-        private const val THUMB_RING_DP = 1
-        private const val THUMB_RING_COLOR = 0x59000000
+        private const val THUMB_RING_DP = 2
+        private const val THUMB_RING_COLOR = 0xFFFFFFFF.toInt()
+        private const val THUMB_SHADOW_COLOR = 0x4D000000
         private const val SEEK_HINT_TV = "左右调整 · 松手生效 · 返回取消"
         private const val BAR_TOUCH_TOP_PAD_DP = 14
         private const val BAR_TOUCH_BOTTOM_PAD_DP = 8
@@ -1664,6 +1693,22 @@ class ProgramOverlay(private val context: Context) {
         private const val LIVE_HINT_TV = "返回键观看直播"
         private const val LIVE_ACTION_TOUCH = "回到直播"
         private const val LIVE_HINT_TV_SP = 14f
+
+        /**
+         * 直播态当前节目是否可回看（决定进度条是否展示圆球及响应回看拖动）：
+         * 频道与该档节目均允许回看，且已开播超过 60 秒（存在有效回看区间）。
+         */
+        internal fun isLiveProgramSeekable(
+            current: Program?,
+            channelPlayable: Boolean,
+            catchupPrograms: List<CatchupProgram>,
+            nowSec: Long,
+        ): Boolean {
+            if (current == null || current.durationSec <= 0L || !channelPlayable) return false
+            if (nowSec - current.startAt <= IntentSanitizer.CATCHUP_MIN_LAG_SEC) return false
+            val matched = catchupPrograms.lastOrNull { it.covers(nowSec) } ?: return false
+            return matched.playable
+        }
 
         /** 目标时刻是否已经进入直播边缘（距直播不足 60 秒）：松手/确认即回到正常直播 */
         internal fun isNearLiveEdge(targetSec: Long, nowSec: Long): Boolean =

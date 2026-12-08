@@ -1581,6 +1581,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     // ---------- 回看进度模式（遥控器左右键、手机拖进度条圆球） ----------
 
     private fun enterSeekMode(direction: Int, repeatCount: Int): Boolean {
+        if (!programOverlay.isSeekable) return false
         val prog = programOverlay.displayedProgram() ?: return false
         val now = YspClient.serverNowSec()
         seekStartSec = prog.startAt
@@ -1835,7 +1836,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             }
         }
         requestPrograms()
-        if (catchupStreamStartAtSec != null) ensureCatchupGuide()
+        // 出画后静默预取当前频道回看节目单（按频道缓存 30 分钟、不轮询），便于立刻判断当前节目能否回看并决定是否显示进度球
+        ensureCatchupGuide()
         scheduleDrawerPrewarm()
         maybeShowTouchGuide()
         updatePipParams()

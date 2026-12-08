@@ -158,4 +158,22 @@ class ProgramOverlayTest {
         assertEquals("08:00:05", ProgramOverlay.formatClockWithSeconds(5L, utcPlus8))
         assertEquals("23:59:59", ProgramOverlay.formatClockWithSeconds(16 * 3600L - 1L, utcPlus8))
     }
+
+    @Test
+    fun liveProgramSeekabilityRequiresPlayableChannelProgramAndMinLag() {
+        val current = Program("新闻联播", 1000L, 1800L)
+        val playable = listOf(CatchupProgram("1", "新闻联播", 1000L, 1800L, playable = true, imageUrl = ""))
+        val unplayable = listOf(CatchupProgram("1", "新闻联播", 1000L, 1800L, playable = false, imageUrl = ""))
+
+        // 频道可回看 + 节目可回看 + 已开播超过 60 秒 -> 可回看（显示圆球）
+        assertTrue(ProgramOverlay.isLiveProgramSeekable(current, true, playable, nowSec = 1061L))
+        // 开播不足或正好 60 秒 -> 无有效回看区间，不显示圆球
+        assertFalse(ProgramOverlay.isLiveProgramSeekable(current, true, playable, nowSec = 1060L))
+        // 节目不可回看 -> 不显示圆球
+        assertFalse(ProgramOverlay.isLiveProgramSeekable(current, true, unplayable, nowSec = 1500L))
+        // 频道不支持回看 -> 不显示圆球
+        assertFalse(ProgramOverlay.isLiveProgramSeekable(current, false, playable, nowSec = 1500L))
+        // 回看节目单尚未返回 -> 先不显示圆球
+        assertFalse(ProgramOverlay.isLiveProgramSeekable(current, true, emptyList(), nowSec = 1500L))
+    }
 }
