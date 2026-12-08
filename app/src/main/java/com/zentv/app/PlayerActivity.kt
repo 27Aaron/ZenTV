@@ -727,7 +727,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun showBrightness(value: Float) {
         levelIndicator.show(
             LevelIndicator.Kind.BRIGHTNESS,
-            "亮度",
             "${(value * 100).roundToInt()}%",
             value,
         )
@@ -736,7 +735,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun showVolume(level: Int) {
         levelIndicator.show(
             if (level == 0) LevelIndicator.Kind.MUTED else LevelIndicator.Kind.VOLUME,
-            "音量",
             if (level == 0) "静音" else level.toString(),
             level.toFloat() / volumeMax(),
         )
@@ -1856,7 +1854,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val EDGE_GESTURE_GUARD_DP = 32
         private const val DOUBLE_TAP_WINDOW_MS = 220L
         private const val ASPECT_HINT_DURATION_MS = 1600L
-        private const val LEVEL_INDICATOR_OFFSET_DP = 36
+        private const val LEVEL_INDICATOR_OFFSET_DP = 68
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L
         private const val TOUCH_GUIDE_TEXT = "轻点选台 · 左半屏上下滑调亮度 · 右半屏上下滑调音量"
