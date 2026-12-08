@@ -824,11 +824,11 @@ class ChannelDrawer(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                    if (isSettingsTab) settingsPanel.step(-1) else stepChannel(-1)
+                    if (isSettingsTab) settingsPanel.step(-1) else stepChannel(-1, rapid = event.repeatCount > 0)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                    if (isSettingsTab) settingsPanel.step(1) else stepChannel(1)
+                    if (isSettingsTab) settingsPanel.step(1) else stepChannel(1, rapid = event.repeatCount > 0)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER,
@@ -854,13 +854,23 @@ class ChannelDrawer(
         }
     }
 
-    /** 频道列表按上下键：首尾相连循环滚动，选中项固定在正中央，立刻实时换台 */
-    private fun stepChannel(delta: Int) {
+    /** 频道列表按上下键：首尾相连循环滚动，选中项固定在正中央，长按时缩短补间时长跟手加速 */
+    private fun stepChannel(delta: Int, rapid: Boolean = false) {
         if (activeChannels.isEmpty()) return
-        shiftCenterChannel(delta, animate = true, preview = true)
+        shiftCenterChannel(
+            delta = delta,
+            animate = true,
+            preview = true,
+            slideDurationMs = if (rapid) SLIDE_RAPID_MS else SLIDE_MS,
+        )
     }
 
-    private fun shiftCenterChannel(delta: Int, animate: Boolean, preview: Boolean) {
+    private fun shiftCenterChannel(
+        delta: Int,
+        animate: Boolean,
+        preview: Boolean,
+        slideDurationMs: Long = SLIDE_MS,
+    ) {
         val count = activeChannels.size
         if (count == 0) return
         centerChannelIndex = circularIndex(centerChannelIndex, delta, count)
@@ -877,7 +887,7 @@ class ChannelDrawer(
             wheelTrack.translationY = startOffset
             wheelTrack.animate()
                 .translationY(0f)
-                .setDuration(SLIDE_MS)
+                .setDuration(slideDurationMs)
                 .setInterpolator(slideInterpolator)
                 .setUpdateListener { updateWheelSlotAlpha() }
                 .withEndAction { updateWheelSlotAlpha() }
@@ -1537,6 +1547,8 @@ class ChannelDrawer(
         private const val OPEN_CLOSE_MS = 200L
         /** 滚轮松手对格位（纵向），跟上面那套开合编排无关，要更跟手 */
         private const val SLIDE_MS = 150L
+        /** 遥控器长按连续翻台时缩短单步动画时长，避免动画堆积拖尾 */
+        private const val SLIDE_RAPID_MS = 75L
         /** 滚轮惯性滑行上限：最多滑 12 行、不超过 650 ms，既顺滑又不至于停不下来 */
         private const val MAX_FLING_ROWS = 12
         private const val MAX_FLING_MS = 650

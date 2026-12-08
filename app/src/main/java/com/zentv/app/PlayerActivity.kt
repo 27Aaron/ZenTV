@@ -822,8 +822,26 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun consumeChannelKey(event: KeyEvent, delta: Int): Boolean {
-        if (event.repeatCount == 0) switchChannel(delta)
+        if (event.repeatCount == 0) {
+            switchChannel(delta)
+        } else {
+            previewChannelInFullscreen(delta)
+        }
         return true
+    }
+
+    /** 全屏长按上下键连续换台：先即时更新信息浮层，松手/停顿 140ms 后再去抖取流 */
+    private fun previewChannelInFullscreen(delta: Int) {
+        if (channelIndex < 0 || channels.size < 2) return
+        val targetIndex = (channelIndex + delta + channels.size) % channels.size
+        val channel = channels.getOrNull(targetIndex) ?: return
+        cancelDelayedRetry()
+        retryBackoff.reset()
+        channelIndex = targetIndex
+        showProgramOverlay(channel)
+        pendingDrawerSwitchChannel = channel
+        handler.removeCallbacks(drawerSwitchRunnable)
+        handler.postDelayed(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
     }
 
     private fun registerBackCallback() {
