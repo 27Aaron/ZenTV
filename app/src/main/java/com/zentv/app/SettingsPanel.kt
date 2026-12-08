@@ -172,9 +172,9 @@ internal class SettingsPanel(
         }
     }
 
-    /** 服务端下发的画质清单。不可播的档位由调用方先滤掉 */
+    /** 服务端下发的画质清单。不可播的档位由调用方先滤掉，这里按高画质优先排序（蓝光 → 超清 → 高清） */
     fun setQualities(list: List<YspClient.Definition>, current: String) {
-        qualities = list
+        qualities = sortQualitiesDescending(list)
         currentFn = current
         rebuild()
         dirty = true
@@ -774,5 +774,25 @@ internal class SettingsPanel(
         private const val GRAY_MUTED = 0xFF9A9A9A.toInt()
         private const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
         private const val VERSION_TEXT_COLOR = 0xFF666666.toInt()
+
+        private val PIXEL_REGEX = Regex("(\\d{3,4})\\s*[pP]")
+
+        /** 按清晰度从高到低排序：8K / 4K → 蓝光 1080P → 超清 720P → 高清 540P → 标清 */
+        fun sortQualitiesDescending(list: List<YspClient.Definition>): List<YspClient.Definition> =
+            list.sortedByDescending { qualityRank(it) }
+
+        private fun qualityRank(def: YspClient.Definition): Int {
+            val upper = def.name.uppercase()
+            if (upper.contains("8K")) return 4320
+            if (upper.contains("4K")) return 2160
+            PIXEL_REGEX.find(upper)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            return when {
+                def.name.contains("蓝光") -> 1080
+                def.name.contains("超清") -> 720
+                def.name.contains("高清") -> 540
+                def.name.contains("标清") -> 360
+                else -> 0
+            }
+        }
     }
 }
