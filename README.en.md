@@ -20,6 +20,7 @@ A lightweight, minimalist live TV player for Android TV and Android phones. No s
 
 - **53 Free Live Channels**: Organized into CCTV and Satellite TV groups (a **Favorites** tab automatically appears on the far left once you star any channel). Launches straight into your last-watched channel (CCTV1 on first launch).
 - **Built-in Live EPG & Snapshots**: Out-of-the-box real-time program guide for every channel — showing the current show, live progress bar, next program preview, midnight-crossing continuity, and live thumbnail snapshots in the channel list.
+- **7-Day Catchup Replay & Seeking**: Browse the full 7-day program schedule in the drawer's **Schedule** tab to replay past or currently airing shows from the start; rewind and fast-forward in fullscreen via remote or progress bar drag with instant release-to-play and automatic return to live.
 - **Side-by-Side Live Preview**: Opening the channel drawer smoothly shrinks the live stream into a right-hand preview alongside the channel name, stream quality, and server-synced clock.
 - **Playback Controls**: Quality selector (1080P → 720P → 540P), decoder mode (Auto / Hardware / Software), aspect ratio (Fit / Stretch / Fill), persistent top-right clock, and optional **Auto-start on boot** on Android TV.
 - **Mobile-Tailored Gestures**: Vertical swipes on the left/right half for brightness and volume, double-tap to cycle aspect ratio, interactive swipe-to-open/close drawer, and native **Picture-in-Picture** (Android 8.0+).
@@ -33,13 +34,15 @@ A lightweight, minimalist live TV player for Android TV and Android phones. No s
 | Switch Channel | `Up` / `Down`, `CH +/-` (hold for rapid zapping) | Scroll the wheel with inertia, tap a channel to switch |
 | Switch Group | `Left` / `Right` inside drawer | Tap group tabs at the top |
 | Favorite / Unfavorite | **Long-press** `OK` in channel list | Tap the star icon on the right of a channel row |
-| Program Overlay | `Left` / `Right` in fullscreen | Shown automatically on channel switch or drawer close |
+| Replay & Seeking | `Left` to rewind, `Right` to fast-forward (auto-commits on pause and returns to live at the live edge); pick any show in the **Schedule** tab | Drag the progress bar in fullscreen (applies on release); pick any show in the **Schedule** tab |
+| Return to Live | Press `Back` during replay (or top row in **Schedule**) | Tap **Back to Live** in the bottom-right or **Schedule** header, or press `Back` |
+| Program Overlay | `Right` (when live) / `Info` in fullscreen | Shown automatically on channel switch or drawer close |
 | Brightness / Volume | — | Swipe up/down on left half (brightness) or right half (volume) |
 | Cycle Aspect Ratio | Select in Settings | **Double-tap** fullscreen, or select in Settings |
 | Picture-in-Picture | — | Automatically enters PiP when leaving the app during playback (Android 8.0+) |
 | Exit App | Press `Back` twice within 2s | Press `Back` twice within 2s |
 
-The last tab in the drawer is **Settings** (Quality, Decoder, Aspect Ratio, Clock, plus Auto-start on TV): on a remote, the first `OK` press applies and saves the option, and pressing `OK` again on the active option closes the drawer.
+The last two tabs in the drawer are **Schedule** (7-day replay list for the current channel) and **Settings** (Quality, Decoder, Aspect Ratio, Clock, plus Auto-start on TV): in Settings on a remote, the first `OK` press applies and saves the option, and pressing `OK` again on the active option closes the drawer.
 
 ## Installation
 
