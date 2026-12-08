@@ -1264,6 +1264,7 @@ class ChannelDrawer(
             isFocusable = false
             setPadding(context.dp(ROW_H_PADDING_DP), 0, context.dp(ROW_H_PADDING_DP), 0)
             background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
+            attachTouchPressScale()
         }
 
         val thumbView = ImageView(context).apply {

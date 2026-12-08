@@ -1,14 +1,17 @@
 package com.zentv.app
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.animation.DecelerateInterpolator
 
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
@@ -44,6 +47,38 @@ fun View.hapticConfirm() {
         HapticFeedbackConstants.KEYBOARD_TAP
     }
     performHapticFeedback(constant)
+}
+
+private val pressScaleInterpolator = DecelerateInterpolator(1.6f)
+
+/** 手机端按压微缩放阻尼反馈；只观察触摸事件不消耗，点击和滚动照旧 */
+@SuppressLint("ClickableViewAccessibility")
+fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
+    if (context.isTv()) return
+    setOnTouchListener { v, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                v.animate().cancel()
+                v.animate()
+                    .scaleX(pressedScale)
+                    .scaleY(pressedScale)
+                    .setDuration(60L)
+                    .setInterpolator(pressScaleInterpolator)
+                    .start()
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                v.animate().cancel()
+                v.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(110L)
+                    .setInterpolator(pressScaleInterpolator)
+                    .start()
+            }
+        }
+        false
+    }
 }
 
 /** 全屏沉浸式，手机和电视盒子通用。 */

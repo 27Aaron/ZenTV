@@ -571,6 +571,7 @@ internal class SettingsPanel(
                 context.dp(CELL_VERTICAL_PADDING_DP),
             )
             background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
+            attachTouchPressScale(0.95f)
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
