@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.5.0] - 2026-12-08
+
 ### 新增
 - 手机端支持原生画中画（Android 8.0 及以上）：播放中切回桌面或切换其他应用时自动缩成悬浮小窗继续播放，Android 12 及以上支持全面屏手势无缝入画。
 - 电视端设置页新增「开机自启」（关闭 / 开启，默认关闭，手机端自动隐藏）：开启后电视或盒子开机完成自动拉起应用直达上次观看频道。
@@ -126,7 +128,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.4.0...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.5.0
 [0.4.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.4.0
 [0.3.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.3.0
 [0.2.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.2.2
