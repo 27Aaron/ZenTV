@@ -1,14 +1,18 @@
 package com.zentv.app
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -22,6 +26,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.util.Rational
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -1538,6 +1543,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (isFinishing || isDestroyed || drawerDragging) return
         if (rootView.width <= 0 || rootView.height <= 0) return
         updatePreviewBounds(shrunk = drawerOpen)
+        updatePipParams()
     }
 
     override fun onPlaying() {
@@ -1576,6 +1582,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         requestPrograms()
         scheduleDrawerPrewarm()
         maybeShowTouchGuide()
+        updatePipParams()
     }
 
     override fun onPausedByOtherApp() {
@@ -1743,6 +1750,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         stopLoadingPulse()
         showCover()
         syncPreviewLayout(channel)
+        updatePipParams()
         retryScheduled = true
         handler.postDelayed(delayedRetryRunnable, delayMs)
     }
@@ -1799,15 +1807,82 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (!drawerOpen) channelDrawer?.clearSnapshots()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // 手机端正在播放时按 Home 切走自动进入画中画（Android 12+ 同时支持无缝手势自动入画）
+        if (!supportsPip() || !isPlaying || isFinishing || isDestroyed) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode) {
+            try {
+                enterPictureInPictureMode(buildPipParams())
+            } catch (t: Throwable) {
+                Log.w(TAG, "enter PiP failed: ${t.message}")
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            // 小窗只留纯净视频：收起侧边栏、浮层和所有悬浮提示
+            channelDrawer?.close(immediate = true)
+            programOverlay.hide(immediate = true)
+            levelIndicator.hide(immediate = true)
+            hideTouchGuide(immediate = true)
+            hideCardIf(CardKind.TRANSIENT)
+            updatePreviewBounds(shrunk = false)
+        } else {
+            hideSystemBars()
+            updatePreviewBounds(shrunk = false)
+            updatePipParams()
+        }
+    }
+
+    private fun supportsPip(): Boolean =
+        !isTelevision &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    @TargetApi(Build.VERSION_CODES.O)
+    private fun buildPipParams(): PictureInPictureParams {
+        val ratio = player.videoAspectRatio
+            .takeIf { it.isFinite() && it > 0f }
+            ?.coerceIn(PIP_MIN_ASPECT, PIP_MAX_ASPECT)
+            ?: (16f / 9f)
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((ratio * 1000f).roundToInt(), 1000))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(isPlaying && !isFinishing)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams() {
+        if (!supportsPip() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            setPictureInPictureParams(buildPipParams())
+        } catch (t: Throwable) {
+            Log.w(TAG, "update PiP params failed: ${t.message}")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
         resumeIfPaused()
+        updatePipParams()
     }
 
     override fun onPause() {
         resumed = false
-        player.pause()
+        // 进入画中画小窗时 Activity 处于 PAUSED 但仍可见，不能暂停播放
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (!inPip) {
+            player.pause()
+        }
         super.onPause()
     }
 
@@ -1889,6 +1964,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val DOUBLE_TAP_WINDOW_MS = 220L
         private const val ASPECT_HINT_DURATION_MS = 1600L
         private const val FAVORITE_HINT_DURATION_MS = 1500L
+        /** Android 画中画比例限制为 1/2.39 .. 2.39，稍微收紧防浮点越界 */
+        private const val PIP_MIN_ASPECT = 0.42f
+        private const val PIP_MAX_ASPECT = 2.38f
         /** 落在顶部节目名下方，即使长频道名也不重叠，同时远离画面中央主体 */
         private const val LEVEL_INDICATOR_TOP_DP = 58
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
