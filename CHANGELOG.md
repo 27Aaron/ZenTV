@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.6.2] - 2026-12-08
+
 ### 修复
 - 电视端在选台侧边栏按左右键切换分组时不再自动切到目标组第一个频道：从「央视」按右路过「卫视」前往「节目单」或「设置」时保留当前正在观看的频道，切到目标组后按上下键或确定键才换台。
 
@@ -153,7 +155,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.1...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.2
 [0.6.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.1
 [0.6.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.0
 [0.5.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.5.1
