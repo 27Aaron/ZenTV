@@ -8,6 +8,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -75,6 +76,7 @@ internal class SettingsPanel(
     private val content = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.TOP
+        clipChildren = false
         setPadding(0, context.dp(CONTENT_TOP_PADDING_DP), 0, context.dp(CONTENT_BOTTOM_PADDING_DP))
     }
 
@@ -122,6 +124,8 @@ internal class SettingsPanel(
     private var activeKeys: Set<String> = emptySet()
     private var focusedKey: String? = null
     private var focusedIndex = 0
+    private var lastRenderedFocusedIndex = -1
+    private val cursorInterpolator = DecelerateInterpolator(1.6f)
 
     /** 光标这会儿停在顶上的「设置」标签上，还没进选项格 */
     private var cursorOnTab = false
@@ -226,7 +230,7 @@ internal class SettingsPanel(
         if (cursorOnTab) {
             if (delta > 0) {
                 setCursorOnTab(false)
-                updateCellStates()
+                updateCellStates(animateCursor = true)
                 postScrollToFocused()
             }
             return
@@ -236,7 +240,7 @@ internal class SettingsPanel(
         if (rowIndex < 0) return
         if (targetRow < 0) {
             setCursorOnTab(true)
-            updateCellStates()
+            updateCellStates(animateCursor = true)
             return
         }
         if (targetRow !in rows.indices) return
@@ -285,7 +289,7 @@ internal class SettingsPanel(
         focusedIndex = index
         focusedKey = entries[index].key
         setCursorOnTab(false)
-        updateCellStates()
+        updateCellStates(animateCursor = true)
         postScrollToFocused()
     }
 
@@ -394,6 +398,7 @@ internal class SettingsPanel(
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     weightSum = COLUMNS_PER_ROW.toFloat()
+                    clipChildren = false
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -428,11 +433,21 @@ internal class SettingsPanel(
         activate(entry)
     }
 
-    private fun updateCellStates() {
+    private fun updateCellStates(animateCursor: Boolean = false) {
+        val prevIndex = lastRenderedFocusedIndex
+        val nextIndex = if (cursorOnTab) -1 else focusedIndex
+        lastRenderedFocusedIndex = nextIndex
+        val sameRow = animateCursor &&
+            prevIndex >= 0 &&
+            nextIndex >= 0 &&
+            prevIndex != nextIndex &&
+            rowIndexOf(prevIndex) == rowIndexOf(nextIndex)
+        val prevCell = cells.getOrNull(prevIndex)
+
         for ((index, cell) in cells.withIndex()) {
             val entry = entries.getOrNull(index) ?: continue
             // 光标停在标签上时选项格里没有光标，只剩生效中的红字
-            val focused = !cursorOnTab && index == focusedIndex
+            val focused = index == nextIndex
             val active = entry.key in activeKeys
             // 生效中和光标停着都红，光标再加粗；画质的「1080P」跟着主名字一起变红。
             // 光标靠短底杠认：只在光标停着的那一格下面，生效中的没有。
@@ -440,7 +455,42 @@ internal class SettingsPanel(
             cell.label.setTextColor(color)
             cell.detail.setTextColor(if (focused || active) BRAND_RED else GRAY_MUTED)
             cell.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
-            cell.cursorBar.visibility = if (focused) View.VISIBLE else View.INVISIBLE
+            val bar = cell.cursorBar
+            bar.animate().cancel()
+            if (focused) {
+                bar.visibility = View.VISIBLE
+                if (sameRow && prevCell != null && cell.root.width > 0 && prevCell.root.width > 0) {
+                    val startDx = (prevCell.root.left + prevCell.root.width / 2f) -
+                        (cell.root.left + cell.root.width / 2f)
+                    bar.translationX = startDx
+                    bar.scaleX = 1f
+                    bar.alpha = 1f
+                    bar.animate()
+                        .translationX(0f)
+                        .setDuration(CURSOR_SLIDE_MS)
+                        .setInterpolator(cursorInterpolator)
+                        .start()
+                } else if (animateCursor && prevIndex != nextIndex) {
+                    bar.translationX = 0f
+                    bar.scaleX = 0.45f
+                    bar.alpha = 0f
+                    bar.animate()
+                        .scaleX(1f)
+                        .alpha(1f)
+                        .setDuration(CURSOR_FADE_MS)
+                        .setInterpolator(cursorInterpolator)
+                        .start()
+                } else {
+                    bar.translationX = 0f
+                    bar.scaleX = 1f
+                    bar.alpha = 1f
+                }
+            } else {
+                bar.translationX = 0f
+                bar.scaleX = 1f
+                bar.alpha = 1f
+                bar.visibility = View.INVISIBLE
+            }
         }
     }
 
@@ -510,6 +560,7 @@ internal class SettingsPanel(
         val cellRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            clipChildren = false
             isClickable = true
             isFocusable = false
             setPadding(
@@ -639,6 +690,8 @@ internal class SettingsPanel(
         private const val BAR_TOP_MARGIN_DP = 3
         private const val DETAIL_ROW_HEIGHT_DP = 16
         private const val DETAIL_TOP_MARGIN_DP = 3
+        private const val CURSOR_SLIDE_MS = 160L
+        private const val CURSOR_FADE_MS = 120L
         private const val SECTION_TOP_PADDING_DP = 18
         private const val SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_TOP_PADDING_DP = 6

@@ -86,9 +86,8 @@ class ChannelDrawer(
         },
         onClose = { close() },
         onTabCursor = { onTab ->
-            // 短底杠标的是光标：光标在「设置」标签上时杠在标签下，进了选项格就挪到选项下
-            groupTabs.getOrNull(settingsIndex)?.indicator?.visibility =
-                if (onTab) View.VISIBLE else View.INVISIBLE
+            // 短底杠标的是光标：光标在「设置」标签上时杠在标签下，进了选项格就柔和淡出
+            updateTabIndicator(animate = true, cursorVisible = !isSettingsTab || onTab)
         },
     )
 
@@ -98,6 +97,8 @@ class ChannelDrawer(
     private val wheelViewport: FrameLayout
     private val wheelTrack: FrameLayout
     private val groupTabs = ArrayList<GroupTab>()
+    private val tabIndicator: View
+    private var tabIndicatorPositioned = false
 
     private val slideInterpolator = DecelerateInterpolator(1.6f)
     private val viewConfig = ViewConfiguration.get(context)
@@ -348,12 +349,44 @@ class ChannelDrawer(
 
         groupTabs += groups.mapIndexed { index, group -> createGroupTab(group, index) }
         groupTabs += createGroupTab("设置", settingsIndex)
+        tabIndicator = cursorBar(context, 0).apply {
+            visibility = View.INVISIBLE
+            alpha = 0f
+        }
+        val tabRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            groupTabs.forEach { addView(it.container) }
+        }
+        val tabBarContainer = FrameLayout(context).apply {
+            addView(
+                tabRow,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(
+                tabIndicator,
+                FrameLayout.LayoutParams(
+                    context.dp(SHORT_BAR_W_DP),
+                    context.dp(SHORT_BAR_H_DP).coerceAtLeast(3),
+                    Gravity.BOTTOM or Gravity.START,
+                ).apply {
+                    bottomMargin = context.dp(if (context.isTv()) 2 else 6)
+                },
+            )
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (isOpen) {
+                    updateTabIndicator(
+                        animate = false,
+                        cursorVisible = !isSettingsTab || settingsPanel.isCursorOnTab,
+                    )
+                }
+            }
+        }
         panel.addView(
-            LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                groupTabs.forEach { addView(it.container) }
-            },
+            tabBarContainer,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -968,14 +1001,15 @@ class ChannelDrawer(
 
     private fun renderActiveGroup() {
         groupTabs.forEachIndexed { index, tab ->
-            // 选中的分组红字加粗；短底杠标的是光标，频道页的光标就是选中的分组，
-            // 设置页的标签上只在光标停着时才有杠
+            // 选中的分组红字加粗；短底杠由共享的 tabIndicator 滑行指示
             val marked = index == activeGroupIndex
-            val cursorHere = marked && (index != settingsIndex || settingsPanel.isCursorOnTab)
             tab.label.setTextColor(if (marked) BRAND_RED else Color.WHITE)
             tab.label.setTypeface(null, if (marked) Typeface.BOLD else Typeface.NORMAL)
-            tab.indicator.visibility = if (cursorHere) View.VISIBLE else View.INVISIBLE
         }
+        updateTabIndicator(
+            animate = tabIndicatorPositioned,
+            cursorVisible = !isSettingsTab || settingsPanel.isCursorOnTab,
+        )
 
         stopPlayingAnimations()
         stopWheelFling()
@@ -1272,6 +1306,59 @@ class ChannelDrawer(
         )
     }
 
+    /** 把顶部分组栏的红色短底杠平滑滑行到当前分组标签下；光标离开设置标签时柔和淡出 */
+    private fun updateTabIndicator(animate: Boolean, cursorVisible: Boolean) {
+        val tab = groupTabs.getOrNull(activeGroupIndex) ?: return
+        val tabW = tab.container.width
+        if (tabW <= 0) return
+        val barW = tabIndicator.width.takeIf { it > 0 } ?: context.dp(SHORT_BAR_W_DP)
+        val targetX = tab.container.left + (tabW - barW) / 2f
+        tabIndicator.animate().cancel()
+        if (!cursorVisible) {
+            if (animate && tabIndicator.visibility == View.VISIBLE && tabIndicator.alpha > 0f) {
+                tabIndicator.animate()
+                    .alpha(0f)
+                    .setDuration(TAB_INDICATOR_FADE_MS)
+                    .withEndAction {
+                        if (tabIndicator.alpha == 0f) tabIndicator.visibility = View.INVISIBLE
+                    }
+                    .start()
+            } else {
+                tabIndicator.alpha = 0f
+                tabIndicator.visibility = View.INVISIBLE
+            }
+            tabIndicator.translationX = targetX
+            tabIndicatorPositioned = true
+            return
+        }
+        if (!animate || !tabIndicatorPositioned) {
+            tabIndicator.translationX = targetX
+            tabIndicator.alpha = 1f
+            tabIndicator.visibility = View.VISIBLE
+            tabIndicatorPositioned = true
+            return
+        }
+        val wasHidden = tabIndicator.visibility != View.VISIBLE || tabIndicator.alpha < 0.05f
+        if (wasHidden) {
+            tabIndicator.translationX = targetX
+            tabIndicator.alpha = 0f
+            tabIndicator.visibility = View.VISIBLE
+            tabIndicator.animate()
+                .alpha(1f)
+                .setDuration(TAB_INDICATOR_FADE_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
+        } else {
+            tabIndicator.visibility = View.VISIBLE
+            tabIndicator.animate()
+                .translationX(targetX)
+                .alpha(1f)
+                .setDuration(TAB_INDICATOR_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
+        }
+    }
+
     private fun createGroupTab(title: String, index: Int): GroupTab {
         val label = TextView(context).apply {
             text = title
@@ -1280,34 +1367,32 @@ class ChannelDrawer(
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
         }
-        val indicator = cursorBar(context, context.dp(5))
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             isFocusable = false
             // 手机上把标签加到接近 48dp 的触摸目标；电视用遥控器，保持原来的紧凑高度
-            val verticalPadding = context.dp(if (context.isTv()) 4 else 12)
-            setPadding(0, verticalPadding, 0, verticalPadding)
+            val topPadding = context.dp(if (context.isTv()) 4 else 12)
+            val bottomPadding = context.dp(if (context.isTv()) 10 else 15)
+            setPadding(0, topPadding, 0, bottomPadding)
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f,
             )
             addView(label)
-            addView(indicator)
             setOnClickListener {
                 if (activeGroupIndex != index) {
                     selectGroup(index)
                 }
             }
         }
-        return GroupTab(container, label, indicator)
+        return GroupTab(container, label)
     }
 
     private class GroupTab(
         val container: LinearLayout,
         val label: TextView,
-        val indicator: View,
     )
 
     private class ChannelRow(
@@ -1406,6 +1491,8 @@ class ChannelDrawer(
         private const val MINI_TRACK_COLOR = 0x55FFFFFF
 
         private const val TAB_TEXT_SP = 17f
+        private const val TAB_INDICATOR_MS = 160L
+        private const val TAB_INDICATOR_FADE_MS = 100L
         private const val SHORT_BAR_W_DP = 14
         private const val SHORT_BAR_H_DP = 2
 
