@@ -1729,7 +1729,7 @@ class ChannelDrawer(
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = STAR_OUTLINE_COLOR
             style = Paint.Style.STROKE
-            strokeWidth = (1.4f * density).coerceAtLeast(1.5f)
+            strokeWidth = (1.6f * density).coerceAtLeast(1.8f)
             strokeJoin = Paint.Join.ROUND
             strokeCap = Paint.Cap.ROUND
         }
@@ -1867,9 +1867,9 @@ class ChannelDrawer(
 
         private const val FAVORITE_GROUP = "收藏"
         private const val LONG_PRESS_FAVORITE_MS = 420L
-        private const val STAR_SLOT_W_DP = 36
-        private const val STAR_SLOT_H_DP = 36
-        private const val STAR_ICON_DP = 16f
+        private const val STAR_SLOT_W_DP = 40
+        private const val STAR_SLOT_H_DP = 40
+        private const val STAR_ICON_DP = 20f
         private const val STAR_OUTLINE_COLOR = 0xFF5C5C5C.toInt()
 
         private const val TAB_TEXT_SP = 17f
