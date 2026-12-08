@@ -235,6 +235,21 @@ internal class LevelIndicator(context: Context) : View(context) {
         handler.postDelayed(hideRunnable, HIDE_DELAY_MS)
     }
 
+    /** 侧边栏展开等场景立即或快速收起，避免与停靠的顶部信息重叠 */
+    fun hide(immediate: Boolean = false) {
+        handler.removeCallbacks(hideRunnable)
+        if (immediate) {
+            animate().cancel()
+            visibility = View.GONE
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
+            translationY = 0f
+            return
+        }
+        fadeOut()
+    }
+
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
         fractionAnimator?.cancel()

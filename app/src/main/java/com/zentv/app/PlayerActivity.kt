@@ -610,6 +610,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                 dx > 0f && abs(dx) > abs(dy) * VERTICAL_DOMINANCE -> {
                                     val drawer = ensureChannelDrawer()
                                     val channel = channels.getOrNull(channelIndex)
+                                    levelIndicator.hide()
                                     hideCardIf(CardKind.TRANSIENT)
                                     drawer.beginPullOpen(channel)
                                     programOverlay.beginPullDock(drawer.panelWidth, channel)
@@ -1182,6 +1183,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(channelIndex)
         updateChannelCardInset()
         if (open && channel != null) {
+            levelIndicator.hide()
             hideCardIf(CardKind.TRANSIENT)
             updatePreviewBounds(shrunk = true, animate = true)
             programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
@@ -1861,7 +1863,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val EDGE_GESTURE_GUARD_DP = 32
         private const val DOUBLE_TAP_WINDOW_MS = 220L
         private const val ASPECT_HINT_DURATION_MS = 1600L
-        private const val LEVEL_INDICATOR_TOP_DP = 20
+        /** 落在顶部节目名下方，即使长频道名也不重叠，同时远离画面中央主体 */
+        private const val LEVEL_INDICATOR_TOP_DP = 58
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L
         private const val TOUCH_GUIDE_TEXT = "轻点选台 · 左半屏上下滑调亮度 · 右半屏上下滑调音量"
