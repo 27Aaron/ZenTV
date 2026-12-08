@@ -42,6 +42,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import com.zentv.app.ckey.CKey
 import com.zentv.app.data.AspectMode
+import com.zentv.app.data.AutoStartMode
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.ClockMode
@@ -79,6 +80,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private val drawerOpen: Boolean get() = channelDrawer?.isOpen == true
     private lateinit var programOverlay: ProgramOverlay
     private var clockMode = ClockMode.HIDDEN
+    private var autoStartMode = AutoStartMode.OFF
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
     private lateinit var coverContent: LinearLayout
@@ -223,6 +225,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         aspectMode = PlaybackSettings.aspectMode(this)
         player.setVideoScalingMode(aspectMode.scalingMode())
         clockMode = PlaybackSettings.clockMode(this)
+        autoStartMode = PlaybackSettings.autoStartMode(this)
 
         programOverlay = ProgramOverlay(this)
         ProgramGuide.onUpdated = guideListener
@@ -264,6 +267,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onDecoderModeSelected = { selectDecoderMode(it) },
             onAspectModeSelected = { selectAspectMode(it) },
             onClockModeSelected = { selectClockMode(it) },
+            onAutoStartModeSelected = { selectAutoStartMode(it) },
             onVisibilityChanged = { onDrawerVisibilityChanged(it) },
             onFavoriteToggled = { channel, added ->
                 if (isTelevision) {
@@ -282,6 +286,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         created.setDecoderMode(decoderMode)
         created.setAspectMode(aspectMode)
         created.setClockMode(clockMode)
+        created.setAutoStartMode(autoStartMode)
         created.setCutoutInsets(cutoutLeft, cutoutTop, cutoutBottom)
         drawerHost.addView(created.view, fullScreenParams())
         created.updateLayoutForScreenWidth(rootView.width)
@@ -975,6 +980,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelDrawer?.setClockMode(mode)
         Log.d(TAG, "clock mode -> $mode")
         applyClockMode()
+    }
+
+    /** 电视端设置页「开机自启」：默认关闭，开启后开机完成自动直达上次观看频道 */
+    private fun selectAutoStartMode(mode: AutoStartMode) {
+        if (mode == autoStartMode) return
+        autoStartMode = mode
+        PlaybackSettings.saveAutoStartMode(this, mode)
+        channelDrawer?.setAutoStartMode(mode)
+        Log.d(TAG, "auto-start mode -> $mode")
     }
 
     private fun applyClockMode() {

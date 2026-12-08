@@ -39,12 +39,24 @@ enum class ClockMode {
     ALWAYS,
 }
 
+/**
+ * 开机自启（仅电视端展示，默认关闭）。
+ *
+ * - [OFF]：默认，开机不自动拉起；
+ * - [ON]：电视或盒子开机完成后自动进入直播页，直达上次观看频道。
+ */
+enum class AutoStartMode {
+    OFF,
+    ON,
+}
+
 /** 按设备记住播放相关的选择，默认自动和适应屏幕 */
 object PlaybackSettings {
 
     private const val KEY_DECODER_MODE = "decoder_mode"
     private const val KEY_ASPECT_MODE = "aspect_mode"
     private const val KEY_CLOCK_MODE = "clock_mode"
+    private const val KEY_AUTO_START_MODE = "auto_start_mode"
 
     fun decoderMode(context: Context): DecoderMode {
         val raw = prefs(context).getString(KEY_DECODER_MODE, null) ?: return DecoderMode.AUTO
@@ -74,6 +86,16 @@ object PlaybackSettings {
     fun saveClockMode(context: Context, mode: ClockMode) {
         if (mode == clockMode(context)) return
         prefs(context).edit().putString(KEY_CLOCK_MODE, mode.name).apply()
+    }
+
+    fun autoStartMode(context: Context): AutoStartMode {
+        val raw = prefs(context).getString(KEY_AUTO_START_MODE, null) ?: return AutoStartMode.OFF
+        return AutoStartMode.entries.firstOrNull { it.name == raw } ?: AutoStartMode.OFF
+    }
+
+    fun saveAutoStartMode(context: Context, mode: AutoStartMode) {
+        if (mode == autoStartMode(context)) return
+        prefs(context).edit().putString(KEY_AUTO_START_MODE, mode.name).apply()
     }
 
     private fun prefs(context: Context) =

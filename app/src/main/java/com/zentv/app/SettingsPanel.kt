@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.zentv.app.data.AspectMode
+import com.zentv.app.data.AutoStartMode
 import com.zentv.app.data.ClockMode
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.YspClient
@@ -34,6 +35,10 @@ internal sealed interface SettingsEntry {
 
     data class Clock(val mode: ClockMode, val label: String) : SettingsEntry {
         override val key: String get() = "clock:${mode.name}"
+    }
+
+    data class AutoStart(val mode: AutoStartMode, val label: String) : SettingsEntry {
+        override val key: String get() = "autostart:${mode.name}"
     }
 }
 
@@ -125,6 +130,8 @@ internal class SettingsPanel(
     private var decoderMode: DecoderMode = DecoderMode.AUTO
     private var aspectMode: AspectMode = AspectMode.FIT
     private var clockMode: ClockMode = ClockMode.HIDDEN
+    private var autoStartMode: AutoStartMode = AutoStartMode.OFF
+    private val showAutoStart: Boolean = context.isTv()
     private var activeKeys: Set<String> = emptySet()
     private var focusedKey: String? = null
     private var focusedIndex = 0
@@ -201,6 +208,14 @@ internal class SettingsPanel(
     fun setClockMode(mode: ClockMode) {
         if (clockMode == mode) return
         clockMode = mode
+        activeKeys = computeActiveKeys()
+        if (isVisible) updateCellStates()
+    }
+
+    /** 电视端开机自启开关状态，只改选中颜色 */
+    fun setAutoStartMode(mode: AutoStartMode) {
+        if (autoStartMode == mode) return
+        autoStartMode = mode
         activeKeys = computeActiveKeys()
         if (isVisible) updateCellStates()
     }
@@ -337,6 +352,7 @@ internal class SettingsPanel(
         val decoderEntries = DECODER_OPTIONS.map { (mode, label) -> SettingsEntry.Decoder(mode, label) }
         val aspectEntries = ASPECT_OPTIONS.map { (mode, label) -> SettingsEntry.Aspect(mode, label) }
         val clockEntries = CLOCK_OPTIONS.map { (mode, label) -> SettingsEntry.Clock(mode, label) }
+        val autoStartEntries = AUTO_START_OPTIONS.map { (mode, label) -> SettingsEntry.AutoStart(mode, label) }
         sections = buildList {
             add(
                 Section(
@@ -348,6 +364,9 @@ internal class SettingsPanel(
             add(Section("解码方式", decoderEntries))
             add(Section("画面比例", aspectEntries))
             add(Section("时间显示", clockEntries))
+            if (showAutoStart) {
+                add(Section("开机自启", autoStartEntries))
+            }
         }
         entries = sections.flatMap { it.entries }
         rows = buildList {
@@ -391,6 +410,7 @@ internal class SettingsPanel(
             is SettingsEntry.Decoder -> Unit
             is SettingsEntry.Aspect -> Unit
             is SettingsEntry.Clock -> Unit
+            is SettingsEntry.AutoStart -> Unit
         }
         activeKeys = computeActiveKeys()
     }
@@ -404,11 +424,14 @@ internal class SettingsPanel(
 
     private fun clockActiveKey(): String = "clock:${clockMode.name}"
 
+    private fun autoStartActiveKey(): String = "autostart:${autoStartMode.name}"
+
     private fun computeActiveKeys(): Set<String> = buildSet {
         qualityActiveKey()?.let { add(it) }
         add(decoderActiveKey())
         add(aspectActiveKey())
         add(clockActiveKey())
+        if (showAutoStart) add(autoStartActiveKey())
     }
 
     private fun render() {
@@ -547,11 +570,16 @@ internal class SettingsPanel(
         is SettingsEntry.Decoder -> entry.label
         is SettingsEntry.Aspect -> entry.label
         is SettingsEntry.Clock -> entry.label
+        is SettingsEntry.AutoStart -> entry.label
     }
 
     private fun subLabelOf(entry: SettingsEntry): String = when (entry) {
         is SettingsEntry.Quality -> qualityParts(entry.definition.name).second
-        is SettingsEntry.Decoder, is SettingsEntry.Aspect, is SettingsEntry.Clock -> ""
+        is SettingsEntry.Decoder,
+        is SettingsEntry.Aspect,
+        is SettingsEntry.Clock,
+        is SettingsEntry.AutoStart,
+        -> ""
     }
 
     private fun qualityParts(name: String): Pair<String, String> {
@@ -767,6 +795,11 @@ internal class SettingsPanel(
         private val CLOCK_OPTIONS = listOf(
             ClockMode.HIDDEN to "关闭",
             ClockMode.ALWAYS to "显示",
+        )
+
+        private val AUTO_START_OPTIONS = listOf(
+            AutoStartMode.OFF to "关闭",
+            AutoStartMode.ON to "开启",
         )
 
         // 严格四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰

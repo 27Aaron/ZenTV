@@ -27,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.OverScroller
 import android.widget.TextView
 import com.zentv.app.data.AspectMode
+import com.zentv.app.data.AutoStartMode
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.ClockMode
@@ -63,6 +64,7 @@ class ChannelDrawer(
     private val onDecoderModeSelected: (DecoderMode) -> Unit,
     private val onAspectModeSelected: (AspectMode) -> Unit,
     private val onClockModeSelected: (ClockMode) -> Unit,
+    private val onAutoStartModeSelected: (AutoStartMode) -> Unit = {},
     private val onVisibilityChanged: (Boolean) -> Unit = {},
     /** 收藏状态变化（channel, added）：电视端用来弹出轻提示 */
     private val onFavoriteToggled: (Channel, Boolean) -> Unit = { _, _ -> },
@@ -93,6 +95,7 @@ class ChannelDrawer(
                 is SettingsEntry.Decoder -> onDecoderModeSelected(entry.mode)
                 is SettingsEntry.Aspect -> onAspectModeSelected(entry.mode)
                 is SettingsEntry.Clock -> onClockModeSelected(entry.mode)
+                is SettingsEntry.AutoStart -> onAutoStartModeSelected(entry.mode)
             }
         },
         onClose = { close() },
@@ -913,6 +916,10 @@ class ChannelDrawer(
 
     fun setClockMode(mode: ClockMode) {
         settingsPanel.setClockMode(mode)
+    }
+
+    fun setAutoStartMode(mode: AutoStartMode) {
+        settingsPanel.setAutoStartMode(mode)
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
