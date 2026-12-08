@@ -1194,7 +1194,7 @@ class ChannelDrawer(
                 if (slot.programView.visibility == View.VISIBLE) programChanged = true
                 continue
             }
-            if (slot.programView.visibility != View.VISIBLE || slot.programView.text != current.title) {
+            if (slot.programView.visibility != View.VISIBLE || slot.programView.tag != current.title) {
                 programChanged = true
                 continue
             }
@@ -1238,7 +1238,7 @@ class ChannelDrawer(
             val isCenter = offset == 0
             val isPlaying = channel.pid == playingPid
             slot.root.visibility = View.VISIBLE
-            slot.nameView.text = channel.name
+            slot.nameView.text = Typography.format(channel.name)
             slot.nameView.maxWidth = titleMaxWidth(isPlaying)
 
             if (isPlaying) {
@@ -1255,13 +1255,15 @@ class ChannelDrawer(
 
             val current = ProgramGuide.current(channel.pid, now)
             if (current != null) {
-                slot.programView.text = current.title
+                slot.programView.tag = current.title
+                slot.programView.text = Typography.format(current.title)
                 slot.programView.visibility = View.VISIBLE
                 slot.timeView.text = ProgramOverlay.formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
                 slot.timeView.visibility = View.VISIBLE
                 slot.progressBar.setProgress(ProgramOverlay.computeProgress(current.startAt, current.durationSec, now))
                 slot.progressBar.visibility = View.VISIBLE
             } else {
+                slot.programView.tag = null
                 slot.programView.visibility = View.GONE
                 slot.timeView.visibility = View.GONE
                 slot.progressBar.visibility = View.GONE
@@ -1354,6 +1356,7 @@ class ChannelDrawer(
         val nameView = TextView(context).apply {
             setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = false
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -1381,11 +1384,13 @@ class ChannelDrawer(
 
         val programView = TextView(context).apply {
             setTextColor(GRAY_SUB)
+            includeFontPadding = false
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         val timeView = TextView(context).apply {
             setTextColor(GRAY_MUTED)
+            includeFontPadding = false
             maxLines = 1
             fontFeatureSettings = "tnum"
         }

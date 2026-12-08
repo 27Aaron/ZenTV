@@ -1090,8 +1090,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun setCoverMessage(title: String, subtitle: String) {
-        statusTitle.text = title
-        statusSubtitle.text = subtitle
+        statusTitle.text = Typography.format(title)
+        statusSubtitle.text = Typography.format(subtitle)
         statusSubtitle.visibility = View.VISIBLE
     }
 

@@ -235,6 +235,7 @@ class ProgramOverlay(private val context: Context) {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, PROGRAM_TEXT_SP)
             setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = false
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
@@ -243,6 +244,7 @@ class ProgramOverlay(private val context: Context) {
         programTimeView = TextView(context).apply {
             setTextColor(TIME_TEXT_COLOR)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, TIME_TEXT_SP)
+            includeFontPadding = false
             maxLines = 1
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
@@ -271,6 +273,7 @@ class ProgramOverlay(private val context: Context) {
         nextProgramView = TextView(context).apply {
             setTextColor(NEXT_TITLE_COLOR)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, NEXT_TEXT_SP)
+            includeFontPadding = false
             minLines = 1
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -806,11 +809,11 @@ class ProgramOverlay(private val context: Context) {
         val now = ProgramGuide.nowSec()
         val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
 
-        channelNameView.text = channel.name
+        channelNameView.text = Typography.format(channel.name)
         renderClock()
 
         if (qualityName.isNotEmpty()) {
-            qualityBadgeView.text = qualityName
+            qualityBadgeView.text = Typography.format(qualityName)
             qualityBadgeView.visibility = View.VISIBLE
         } else {
             qualityBadgeView.visibility = View.GONE
@@ -890,7 +893,7 @@ class ProgramOverlay(private val context: Context) {
             val animateProgress = isShown && bottomBar.visibility == View.VISIBLE && progressBar.visibility == View.VISIBLE
             programRow.visibility = View.VISIBLE
             progressBar.visibility = View.VISIBLE
-            programTitleView.text = current.title
+            programTitleView.text = Typography.format(current.title)
             programTimeView.text = formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
             progressBar.setProgress(
                 computeProgress(current.startAt, current.durationSec, nowSec),
@@ -931,7 +934,7 @@ class ProgramOverlay(private val context: Context) {
     private fun buildNextLabel(clock: String, title: String): CharSequence {
         val sb = SpannableStringBuilder("下一档  ")
         sb.setSpan(ForegroundColorSpan(NEXT_TAG_COLOR), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        sb.append(clock).append(' ').append(title)
+        sb.append(clock).append(' ').append(Typography.format(title))
         return sb
     }
 
