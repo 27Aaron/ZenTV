@@ -78,6 +78,7 @@ class ProgramOverlay(private val context: Context) {
         setTextColor(Color.WHITE)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, CHANNEL_TEXT_SP)
         setTypeface(typeface, Typeface.BOLD)
+        includeFontPadding = false
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
@@ -85,18 +86,20 @@ class ProgramOverlay(private val context: Context) {
     private val qualityBadgeView: TextView = TextView(context).apply {
         setTextColor(BADGE_TEXT_COLOR)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
+        includeFontPadding = false
         maxLines = 1
         gravity = Gravity.CENTER
-        setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
+        setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
         background = qualityBadgeBackground
         visibility = View.GONE
     }
     private val statusBadgeView: TextView = TextView(context).apply {
         setTextColor(STATUS_BADGE_TEXT)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
+        includeFontPadding = false
         maxLines = 1
         gravity = Gravity.CENTER
-        setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(3))
+        setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
         background = GradientDrawable().apply {
             setColor(STATUS_BADGE_FILL)
             cornerRadius = context.dp(5).toFloat()
@@ -186,6 +189,7 @@ class ProgramOverlay(private val context: Context) {
         clockView = TextView(context).apply {
             setTextColor(CLOCK_COLOR)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, CLOCK_TEXT_SP)
+            includeFontPadding = false
             maxLines = 1
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
