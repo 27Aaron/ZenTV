@@ -96,6 +96,8 @@ class ChannelDrawer(
     private var resetSwipeGesture: () -> Unit = {}
     private val wheelViewport: FrameLayout
     private val wheelTrack: FrameLayout
+    private val wheelTopFade: View
+    private val wheelBottomFade: View
     private val groupTabs = ArrayList<GroupTab>()
     private val tabIndicator: View
     private var tabIndicatorPositioned = false
@@ -418,13 +420,13 @@ class ChannelDrawer(
             )
         }
 
-        val topFade = View(context).apply {
+        wheelTopFade = View(context).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.BLACK, Color.TRANSPARENT),
             )
         }
-        val bottomFade = View(context).apply {
+        wheelBottomFade = View(context).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
                 intArrayOf(Color.BLACK, Color.TRANSPARENT),
@@ -449,7 +451,7 @@ class ChannelDrawer(
                 ),
             )
             addView(
-                topFade,
+                wheelTopFade,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     context.dp(EDGE_FADE_DP),
@@ -457,7 +459,7 @@ class ChannelDrawer(
                 ),
             )
             addView(
-                bottomFade,
+                wheelBottomFade,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     context.dp(EDGE_FADE_DP),
@@ -1129,6 +1131,8 @@ class ChannelDrawer(
         if (isSettingsTab) {
             stopProgressTicker()
             wheelTrack.visibility = View.GONE
+            wheelTopFade.visibility = View.GONE
+            wheelBottomFade.visibility = View.GONE
             for (slot in wheelSlots) {
                 SnapshotLoader.clearTarget(slot.thumbView)
             }
@@ -1137,6 +1141,8 @@ class ChannelDrawer(
         } else {
             settingsPanel.setVisible(false)
             wheelTrack.visibility = View.VISIBLE
+            wheelTopFade.visibility = View.VISIBLE
+            wheelBottomFade.visibility = View.VISIBLE
             val groupName = groups.getOrNull(activeGroupIndex) ?: return
             activeChannels = channelsByGroup[groupName].orEmpty()
             val playingIdx = activeChannels.indexOfFirst { it.pid == playingPid }
