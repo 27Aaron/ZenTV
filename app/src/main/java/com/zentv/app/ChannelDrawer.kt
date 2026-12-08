@@ -644,11 +644,7 @@ class ChannelDrawer(
     }
 
     fun open(currentChannel: Channel?) {
-        playingPid = currentChannel?.pid
-        val groupIdx = currentChannel?.let { groups.indexOf(it.group) } ?: 0
-        activeGroupIndex = if (groupIdx >= 0) groupIdx else 0
-
-        updateLayoutForScreenWidth()
+        prepareOpen(currentChannel)
         val wasOpen = isOpen
         isOpen = true
         panel.animate().cancel()
@@ -661,9 +657,59 @@ class ChannelDrawer(
             .setDuration(OPEN_CLOSE_MS)
             .setInterpolator(slideInterpolator)
             .start()
+        if (!wasOpen) onVisibilityChanged(true)
+    }
+
+    /** 手机全屏向右滑动拉出侧边栏的起手：把面板摆到左边界外、准备好分组内容，等待跟手推进 */
+    fun beginPullOpen(currentChannel: Channel?) {
+        if (isOpen) return
+        prepareOpen(currentChannel)
+        panel.animate().cancel()
+        panel.translationX = -panelWidth.toFloat()
+        root.visibility = View.VISIBLE
+    }
+
+    /** 跟手向右拉出进度：[openFraction] 0 = 完全收起，1 = 完全展开 */
+    fun updatePullOpen(openFraction: Float) {
+        if (isOpen || root.visibility != View.VISIBLE) return
+        val clamped = openFraction.coerceIn(0f, 1f)
+        panel.translationX = -panelWidth * (1f - clamped)
+    }
+
+    /** 松手决定是否完成拉出；[commit] 为真从当前位置滑到展开，否则弹回屏幕外隐藏 */
+    fun finishPullOpen(commit: Boolean) {
+        if (isOpen || root.visibility != View.VISIBLE) return
+        panel.animate().cancel()
+        if (commit) {
+            isOpen = true
+            panel.animate()
+                .translationX(0f)
+                .setDuration(OPEN_CLOSE_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
+            onVisibilityChanged(true)
+        } else {
+            stopProgressTicker()
+            stopPlayingAnimations()
+            settingsPanel.setVisible(false)
+            panel.animate()
+                .translationX(-panelWidth.toFloat())
+                .setDuration(SNAP_BACK_MS)
+                .setInterpolator(slideInterpolator)
+                .withEndAction {
+                    if (!isOpen) root.visibility = View.GONE
+                }
+                .start()
+        }
+    }
+
+    private fun prepareOpen(currentChannel: Channel?) {
+        playingPid = currentChannel?.pid
+        val groupIdx = currentChannel?.let { groups.indexOf(it.group) } ?: 0
+        activeGroupIndex = if (groupIdx >= 0) groupIdx else 0
+        updateLayoutForScreenWidth()
         renderActiveGroup()
         ProgramGuide.refresh(context, pids)
-        if (!wasOpen) onVisibilityChanged(true)
     }
 
     /** 节目单到达后就地刷新滚轮上的节目名、时间、进度条与快照 */

@@ -26,6 +26,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -491,8 +492,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /**
      * 手机触屏手势（电视没有触屏，走不到这条路径）：
      * - 左半屏上下滑调亮度、右半屏上下滑调音量，居中显示指示条；
-     * - 轻点打开侧边栏，换台从侧边栏里选；
-     * - 横向滑动不承担操作，主方向判定为横向时整次手势忽略。
+     * - 向右横滑跟手拉出侧边栏，与侧边栏内左滑收起形成镜像闭环；
+     * - 轻点打开侧边栏，换台从侧边栏里选。
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun createTouchOverlay(): View {
@@ -504,6 +505,28 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         var startBrightness = 1f
         var startVolume = 0
         var resumedOnDown = false
+        var pullTracker: VelocityTracker? = null
+        var pullOpenFraction = 0f
+
+        fun recyclePullTracker() {
+            pullTracker?.recycle()
+            pullTracker = null
+        }
+
+        fun finishPullGesture(commit: Boolean) {
+            val drawer = channelDrawer
+            drawerDragging = false
+            if (drawer != null) {
+                drawer.finishPullOpen(commit)
+            }
+            if (!commit) {
+                programOverlay.cancelPullDock()
+                updatePreviewBounds(shrunk = false, animate = true)
+            }
+            pullOpenFraction = 0f
+            recyclePullTracker()
+        }
+
         return View(this).apply {
             isFocusable = false
             isClickable = true
@@ -518,27 +541,45 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                             downX = event.x
                             downY = event.y
                             mode = TOUCH_IDLE
+                            pullOpenFraction = 0f
                             onLeftHalf = event.x < v.width / 2f
+                            recyclePullTracker()
+                            pullTracker = VelocityTracker.obtain().apply { addMovement(event) }
                         }
                     }
 
-                    MotionEvent.ACTION_POINTER_DOWN -> mode = TOUCH_IGNORED
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (mode == TOUCH_DRAWER) finishPullGesture(commit = false)
+                        mode = TOUCH_IGNORED
+                        recyclePullTracker()
+                    }
 
                     MotionEvent.ACTION_MOVE -> {
                         if (resumedOnDown) return@setOnTouchListener true
+                        pullTracker?.addMovement(event)
                         val dx = event.x - downX
                         val dy = event.y - downY
                         if (mode == TOUCH_IDLE && (abs(dx) > slop || abs(dy) > slop)) {
-                            mode = if (abs(dy) > abs(dx) * VERTICAL_DOMINANCE) {
-                                startBrightness = currentBrightness()
-                                startVolume = currentVolume()
-                                lastBrightnessPercent = (startBrightness * 100).roundToInt()
-                                lastVolumeLevel = startVolume
-                                if (onLeftHalf) showBrightness(startBrightness) else showVolume(startVolume)
-                                TOUCH_LEVEL
-                            } else {
-                                // 横着划过屏幕时不该顺手改亮度或音量
-                                TOUCH_IGNORED
+                            mode = when {
+                                abs(dy) > abs(dx) * VERTICAL_DOMINANCE -> {
+                                    startBrightness = currentBrightness()
+                                    startVolume = currentVolume()
+                                    lastBrightnessPercent = (startBrightness * 100).roundToInt()
+                                    lastVolumeLevel = startVolume
+                                    if (onLeftHalf) showBrightness(startBrightness) else showVolume(startVolume)
+                                    TOUCH_LEVEL
+                                }
+
+                                dx > 0f && abs(dx) > abs(dy) * VERTICAL_DOMINANCE -> {
+                                    val drawer = ensureChannelDrawer()
+                                    val channel = channels.getOrNull(channelIndex)
+                                    hideCardIf(CardKind.TRANSIENT)
+                                    drawer.beginPullOpen(channel)
+                                    programOverlay.beginPullDock(drawer.panelWidth, channel)
+                                    TOUCH_DRAWER
+                                }
+
+                                else -> TOUCH_IGNORED
                             }
                         }
                         if (mode == TOUCH_LEVEL) {
@@ -559,17 +600,34 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                 }
                             }
                             levelIndicator.scheduleHide()
+                        } else if (mode == TOUCH_DRAWER) {
+                            val drawer = channelDrawer
+                            val panelW = drawer?.panelWidth?.coerceAtLeast(1) ?: 1
+                            pullOpenFraction = (dx / panelW).coerceIn(0f, 1f)
+                            drawer?.updatePullOpen(pullOpenFraction)
+                            applyDrawerDragProgress(1f - pullOpenFraction)
                         }
                     }
 
                     MotionEvent.ACTION_UP -> {
                         if (!resumedOnDown && mode == TOUCH_IDLE) v.performClick()
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
+                        if (mode == TOUCH_DRAWER) {
+                            pullTracker?.addMovement(event)
+                            pullTracker?.computeCurrentVelocity(1000)
+                            val vx = pullTracker?.xVelocity ?: 0f
+                            val commit = pullOpenFraction >= PULL_OPEN_FRACTION || vx >= PULL_OPEN_VELOCITY
+                            finishPullGesture(commit)
+                        } else {
+                            recyclePullTracker()
+                        }
                         resumedOnDown = false
                         mode = TOUCH_IDLE
                     }
 
                     MotionEvent.ACTION_CANCEL -> {
+                        if (mode == TOUCH_DRAWER) finishPullGesture(commit = false)
+                        else recyclePullTracker()
                         resumedOnDown = false
                         mode = TOUCH_IDLE
                     }
@@ -1635,6 +1693,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val TOUCH_IDLE = 0
         private const val TOUCH_LEVEL = 1
         private const val TOUCH_IGNORED = 2
+        private const val TOUCH_DRAWER = 3
+        private const val PULL_OPEN_FRACTION = 0.25f
+        private const val PULL_OPEN_VELOCITY = 700f
         private const val LEVEL_INDICATOR_OFFSET_DP = 36
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L

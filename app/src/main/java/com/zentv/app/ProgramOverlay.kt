@@ -455,8 +455,36 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 手机上左滑收起侧边栏时，浮层跟着手指一起往全屏位滑（progress 1 = 到全屏位）。
-     * 和右侧画面用的是同一个进度，松手收起就从当前位置接着走完。
+     * 手机全屏向右拉出侧边栏起手：若右侧留得下停靠浮层，先把内容准备好，
+     * 随后的 [setDockDragProgress] 会把它从全屏位连续插值到停靠位。
+     */
+    fun beginPullDock(leftInsetPx: Int, channel: Channel?) {
+        dockedLeftInset = leftInsetPx
+        if (channel == null || !hasRoomWhenDocked()) return
+        currentChannel = channel
+        loadingHint = null
+        docked = true
+        dockDragging = true
+        cancelDockAnimation()
+        setDockLayout(0, 1f)
+        render()
+        reveal()
+        scheduleAutoHide(0L)
+    }
+
+    /** 向右拉出侧边栏没过线、松手退回全屏：浮层滑回全屏位并短暂停留后淡出 */
+    fun cancelPullDock() {
+        if (!docked) return
+        docked = false
+        dockedLeftInset = 0
+        dockDragging = false
+        animateDockingLayout(targetInset = 0, targetFraction = 1f)
+        scheduleAutoHide(DOCK_MORPH_MS + HOME_LINGER_MS)
+    }
+
+    /**
+     * 手机上左滑收起或右滑拉出侧边栏时，浮层跟着手指一起在停靠位与全屏位之间插值（progress 1 = 全屏位）。
+     * 和右侧画面用的是同一个进度，松手后就从当前位置接着走完。
      */
     fun setDockDragProgress(progress: Float) {
         if (!docked || !isShown) return
