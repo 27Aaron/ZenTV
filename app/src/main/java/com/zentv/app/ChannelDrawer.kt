@@ -692,7 +692,12 @@ class ChannelDrawer(
         stopWheelFling()
         settingsPanel.setVisible(false)
         wheelTrack.animate().setUpdateListener(null).cancel()
+        wheelTrack.translationX = 0f
         wheelTrack.translationY = 0f
+        wheelTrack.alpha = 1f
+        settingsPanel.view.animate().cancel()
+        settingsPanel.view.translationX = 0f
+        settingsPanel.view.alpha = 1f
         updateWheelSlotAlpha()
         panel.animate().cancel()
         if (immediate) {
@@ -842,13 +847,15 @@ class ChannelDrawer(
 
     private fun switchGroup(delta: Int) {
         if (groupTabs.size <= 1) return
-        selectGroup((activeGroupIndex + delta + groupTabs.size) % groupTabs.size)
+        val next = (activeGroupIndex + delta + groupTabs.size) % groupTabs.size
+        selectGroup(next, direction = if (delta > 0) 1 else -1)
     }
 
     /** 切换分组：电视上落到频道分组且当前播放台不在该组时，直接实时切到该组居中的第一个频道；手机上只是翻页 */
-    private fun selectGroup(index: Int) {
+    private fun selectGroup(index: Int, direction: Int = 0) {
+        val resolvedDir = if (direction != 0) direction else (index - activeGroupIndex).coerceIn(-1, 1)
         activeGroupIndex = index
-        renderActiveGroup()
+        renderActiveGroup(transitionDirection = resolvedDir)
         if (!isSettingsTab && !selectOnTap) {
             val target = activeChannels.getOrNull(centerChannelIndex)
             if (target != null && target.pid != playingPid) {
@@ -999,7 +1006,7 @@ class ChannelDrawer(
         activePlayingIndicators.clear()
     }
 
-    private fun renderActiveGroup() {
+    private fun renderActiveGroup(transitionDirection: Int = 0) {
         groupTabs.forEachIndexed { index, tab ->
             // 选中的分组红字加粗；短底杠由共享的 tabIndicator 滑行指示
             val marked = index == activeGroupIndex
@@ -1014,8 +1021,14 @@ class ChannelDrawer(
         stopPlayingAnimations()
         stopWheelFling()
         wheelTrack.animate().cancel()
+        wheelTrack.translationX = 0f
         wheelTrack.translationY = 0f
+        wheelTrack.alpha = 1f
+        settingsPanel.view.animate().cancel()
+        settingsPanel.view.translationX = 0f
+        settingsPanel.view.alpha = 1f
 
+        val enteringView: View
         if (isSettingsTab) {
             stopProgressTicker()
             wheelTrack.visibility = View.GONE
@@ -1023,6 +1036,7 @@ class ChannelDrawer(
                 SnapshotLoader.clearTarget(slot.thumbView)
             }
             settingsPanel.setVisible(true)
+            enteringView = settingsPanel.view
         } else {
             settingsPanel.setVisible(false)
             wheelTrack.visibility = View.VISIBLE
@@ -1034,6 +1048,18 @@ class ChannelDrawer(
             positionWheelSlots()
             bindWheelSlots()
             startProgressTicker()
+            enteringView = wheelTrack
+        }
+
+        if (transitionDirection != 0) {
+            enteringView.translationX = transitionDirection * context.dp(GROUP_SWITCH_SHIFT_DP).toFloat()
+            enteringView.alpha = 0f
+            enteringView.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(GROUP_SWITCH_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
         }
     }
 
@@ -1493,6 +1519,8 @@ class ChannelDrawer(
         private const val TAB_TEXT_SP = 17f
         private const val TAB_INDICATOR_MS = 160L
         private const val TAB_INDICATOR_FADE_MS = 100L
+        private const val GROUP_SWITCH_MS = 140L
+        private const val GROUP_SWITCH_SHIFT_DP = 14
         private const val SHORT_BAR_W_DP = 14
         private const val SHORT_BAR_H_DP = 2
 
