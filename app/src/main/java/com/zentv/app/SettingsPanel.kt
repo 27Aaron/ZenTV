@@ -77,7 +77,12 @@ internal class SettingsPanel(
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.TOP
         clipChildren = false
-        setPadding(0, context.dp(CONTENT_TOP_PADDING_DP), 0, context.dp(CONTENT_BOTTOM_PADDING_DP))
+        setPadding(
+            context.dp(CONTENT_H_PADDING_DP),
+            context.dp(CONTENT_TOP_PADDING_DP),
+            context.dp(CONTENT_H_PADDING_DP),
+            context.dp(CONTENT_BOTTOM_PADDING_DP),
+        )
     }
 
     private val scrollView = ScrollView(context).apply {
@@ -413,8 +418,8 @@ internal class SettingsPanel(
         recycleCells()
         content.removeAllViews()
         var index = 0
-        for (section in sections) {
-            content.addView(createSectionHeader(section.title))
+        for ((sectionIndex, section) in sections.withIndex()) {
+            content.addView(createSectionHeader(section.title, isFirst = sectionIndex == 0))
             if (section.entries.isEmpty()) {
                 section.emptyText?.let { content.addView(createSectionTip(it)) }
                 continue
@@ -422,6 +427,10 @@ internal class SettingsPanel(
             var start = 0
             while (start < section.entries.size) {
                 val end = minOf(start + COLUMNS_PER_ROW, section.entries.size)
+                val rowHasDetail = (start until end).any { subLabelOf(section.entries[it]).isNotEmpty() }
+                val rowVerticalPad = context.dp(
+                    if (rowHasDetail) CELL_DETAIL_VERTICAL_PADDING_DP else CELL_VERTICAL_PADDING_DP,
+                )
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -438,8 +447,19 @@ internal class SettingsPanel(
                     cell.label.text = mainLabelOf(entry)
                     val detail = subLabelOf(entry)
                     cell.detail.text = detail
-                    // 没有分辨率的格也用 INVISIBLE 占住同样高度，三列主名字才对得齐
-                    cell.detail.visibility = if (detail.isEmpty()) View.INVISIBLE else View.VISIBLE
+                    // 只有同行存在副标题（如画质分辨率）时才用 INVISIBLE 占位对齐；
+                    // 整行无副标题的分组直接 GONE，避免下方多出一大截隐形空白
+                    cell.detail.visibility = when {
+                        detail.isNotEmpty() -> View.VISIBLE
+                        rowHasDetail -> View.INVISIBLE
+                        else -> View.GONE
+                    }
+                    cell.root.setPadding(
+                        context.dp(CELL_H_PADDING_DP),
+                        rowVerticalPad,
+                        context.dp(CELL_H_PADDING_DP),
+                        rowVerticalPad,
+                    )
                     cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
                     val rowIndex = index
                     cell.root.setOnClickListener { selectRow(rowIndex) }
@@ -623,15 +643,16 @@ internal class SettingsPanel(
         return OptionCell(cellRoot, label, detail, cursorBar)
     }
 
-    private fun createSectionHeader(title: String): TextView =
+    private fun createSectionHeader(title: String, isFirst: Boolean): TextView =
         TextView(context).apply {
             text = title
             setTextSize(TypedValue.COMPLEX_UNIT_SP, SECTION_TEXT_SP)
-            setTextColor(GRAY_MUTED)
+            setTextColor(SECTION_TITLE_COLOR)
+            letterSpacing = 0.04f
             maxLines = 1
             setPadding(
                 context.dp(CELL_H_PADDING_DP),
-                context.dp(SECTION_TOP_PADDING_DP),
+                context.dp(if (isFirst) FIRST_SECTION_TOP_PADDING_DP else SECTION_TOP_PADDING_DP),
                 context.dp(CELL_H_PADDING_DP),
                 context.dp(SECTION_BOTTOM_PADDING_DP),
             )
@@ -663,10 +684,10 @@ internal class SettingsPanel(
         return TextView(context).apply {
             text = "${context.getString(R.string.app_name)} $version"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, VERSION_TEXT_SP)
-            setTextColor(GRAY_MUTED)
+            setTextColor(VERSION_TEXT_COLOR)
             gravity = Gravity.CENTER
             maxLines = 1
-            setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+            setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(6))
         }
     }
 
@@ -715,19 +736,22 @@ internal class SettingsPanel(
         private const val DETAIL_TEXT_SP = 11f
         private const val SECTION_TEXT_SP = 13f
         private const val CELL_H_PADDING_DP = 4
-        private const val CELL_VERTICAL_PADDING_DP = 14
-        private const val BAR_TOP_MARGIN_DP = 3
-        private const val DETAIL_ROW_HEIGHT_DP = 16
-        private const val DETAIL_TOP_MARGIN_DP = 3
+        private const val CELL_VERTICAL_PADDING_DP = 11
+        private const val CELL_DETAIL_VERTICAL_PADDING_DP = 9
+        private const val BAR_TOP_MARGIN_DP = 4
+        private const val DETAIL_ROW_HEIGHT_DP = 15
+        private const val DETAIL_TOP_MARGIN_DP = 2
         private const val CURSOR_SLIDE_MS = 160L
         private const val CURSOR_FADE_MS = 120L
         private const val BOUNDARY_BUMP_DP = 4
         private const val BOUNDARY_OUT_MS = 55L
         private const val BOUNDARY_BACK_MS = 85L
-        private const val SECTION_TOP_PADDING_DP = 18
-        private const val SECTION_BOTTOM_PADDING_DP = 2
-        private const val CONTENT_TOP_PADDING_DP = 6
-        private const val CONTENT_BOTTOM_PADDING_DP = 18
+        private const val FIRST_SECTION_TOP_PADDING_DP = 6
+        private const val SECTION_TOP_PADDING_DP = 16
+        private const val SECTION_BOTTOM_PADDING_DP = 4
+        private const val CONTENT_H_PADDING_DP = 4
+        private const val CONTENT_TOP_PADDING_DP = 4
+        private const val CONTENT_BOTTOM_PADDING_DP = 14
         private const val ROOT_BOTTOM_PADDING_DP = 8
         private const val VERSION_TEXT_SP = 12f
 
@@ -751,5 +775,7 @@ internal class SettingsPanel(
         // 严格四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰
         private const val BRAND_RED = 0xFFFF4D4F.toInt()
         private const val GRAY_MUTED = 0xFF9A9A9A.toInt()
+        private const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
+        private const val VERSION_TEXT_COLOR = 0xFF666666.toInt()
     }
 }
