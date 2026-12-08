@@ -31,6 +31,7 @@ object Channels {
     private const val KEY_LAST_PID = "last_pid"
     private const val KEY_LAST_DEFN = "last_defn"
     private const val KEY_TOUCH_GUIDE_SHOWN = "touch_guide_shown"
+    private const val KEY_FAVORITE_PIDS = "favorite_pids"
 
     /** 清单里没写分组时归到这一组 */
     internal const val DEFAULT_GROUP = "其他"
@@ -127,6 +128,34 @@ object Channels {
             .edit()
             .putBoolean(KEY_TOUCH_GUIDE_SHOWN, true)
             .apply()
+    }
+
+    /** 已收藏频道 pid 列表（按收藏先后顺序，去重） */
+    fun favoritePids(context: Context): List<String> {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_FAVORITE_PIDS, null)
+            .orEmpty()
+        if (raw.isEmpty()) return emptyList()
+        return raw.split(',').filter { it.isNotEmpty() }.distinct()
+    }
+
+    /** 切换频道收藏状态，返回切换后是否已收藏 */
+    fun toggleFavorite(context: Context, pid: String): Boolean {
+        if (pid.isEmpty()) return false
+        val list = favoritePids(context).toMutableList()
+        val added = if (list.remove(pid)) {
+            false
+        } else {
+            list.add(pid)
+            true
+        }
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FAVORITE_PIDS, list.joinToString(","))
+            .apply()
+        return added
     }
 
     private fun loadFromAssets(context: Context): List<Channel> {

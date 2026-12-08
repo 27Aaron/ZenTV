@@ -265,6 +265,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onAspectModeSelected = { selectAspectMode(it) },
             onClockModeSelected = { selectClockMode(it) },
             onVisibilityChanged = { onDrawerVisibilityChanged(it) },
+            onFavoriteToggled = { channel, added ->
+                if (isTelevision) {
+                    val action = if (added) "已收藏" else "已取消收藏"
+                    showChannelCard("$action ${channel.name}", CardKind.TRANSIENT, FAVORITE_HINT_DURATION_MS)
+                }
+            },
             onDragProgress = { applyDrawerDragProgress(it) },
             onDragCanceled = {
                 drawerDragging = false
@@ -1868,6 +1874,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val EDGE_GESTURE_GUARD_DP = 32
         private const val DOUBLE_TAP_WINDOW_MS = 220L
         private const val ASPECT_HINT_DURATION_MS = 1600L
+        private const val FAVORITE_HINT_DURATION_MS = 1500L
         /** 落在顶部节目名下方，即使长频道名也不重叠，同时远离画面中央主体 */
         private const val LEVEL_INDICATOR_TOP_DP = 58
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
