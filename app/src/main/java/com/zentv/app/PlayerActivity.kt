@@ -1833,6 +1833,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             hideTouchGuide(immediate = true)
             hideCardIf(CardKind.TRANSIENT)
             updatePreviewBounds(shrunk = false)
+            if (isPlaying && !player.playWhenReady) {
+                player.resume()
+            }
         } else {
             hideSystemBars()
             updatePreviewBounds(shrunk = false)
@@ -1878,9 +1881,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     override fun onPause() {
         resumed = false
-        // 进入画中画小窗时 Activity 处于 PAUSED 但仍可见，不能暂停播放
-        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
-        if (!inPip) {
+        // Android 7.0+ 支持分屏和画中画：进入画中画时系统往往先回调 onPause 再把
+        // isInPictureInPictureMode 置为 true，在 onPause 里暂停会把画中画直接冻住；
+        // 按官方规范，API 24+ 统一推迟到真正不可见的 onStop 再停流。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             player.pause()
         }
         super.onPause()
