@@ -2,6 +2,7 @@ package com.zentv.app
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -26,6 +27,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -133,6 +135,7 @@ class ProgramOverlay(private val context: Context) {
      */
     private var infoAlpha: Float = 1f
     private var infoAnimator: ValueAnimator? = null
+    private var statusPulse: ObjectAnimator? = null
 
     private val slideInterpolator = DecelerateInterpolator(1.6f)
     private val barSlidePx: Float = context.dp(BAR_SLIDE_DP).toFloat()
@@ -421,6 +424,7 @@ class ProgramOverlay(private val context: Context) {
             loadingHint = null
             if (morphHome) {
                 // 慢换台的加载胶囊只属于停靠态；收起后不该跟着归位动画再挂一程
+                stopStatusPulse()
                 statusBadgeView.visibility = View.GONE
                 animateDockingLayout(targetInset = 0, targetFraction = 1f)
                 // 归位落位后再停 1 秒就淡出：侧边栏里已经看过这些信息，不用再占着画面
@@ -508,6 +512,7 @@ class ProgramOverlay(private val context: Context) {
         // immediate 是「整层收掉」，常显时钟也要停；不能被上面的 alreadyHidden 提前挡回去
         if (!immediate && !isShown && alreadyHidden) return
         isShown = false
+        stopStatusPulse()
         if (immediate) {
             // 页面退后台、停靠位放不下：整层收掉，常显时钟也一起（窗口都看不见了，不留后台计时）
             dockDragging = false
@@ -566,6 +571,7 @@ class ProgramOverlay(private val context: Context) {
         handler.removeCallbacksAndMessages(null)
         cancelDockAnimation()
         cancelInfoAnimation()
+        stopStatusPulse()
         topBar.animate().cancel()
         bottomBar.animate().cancel()
         root.animate().cancel()
@@ -810,7 +816,9 @@ class ProgramOverlay(private val context: Context) {
         if (!hint.isNullOrEmpty()) {
             statusBadgeView.text = hint
             statusBadgeView.visibility = View.VISIBLE
+            startStatusPulse()
         } else {
+            stopStatusPulse()
             statusBadgeView.visibility = View.GONE
         }
         updateChannelNameMaxWidth()
@@ -819,6 +827,25 @@ class ProgramOverlay(private val context: Context) {
         val next = ProgramGuide.next(channel.pid, now)
         if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
         renderPrograms(current, next, now, tzOffsetMs)
+    }
+
+    /** 与加载封面红杠同节拍的轻量呼吸，慢换台等待时传达“正在连接”的状态 */
+    private fun startStatusPulse() {
+        val animator = statusPulse ?: ObjectAnimator.ofFloat(statusBadgeView, View.ALPHA, 1f, 0.45f).apply {
+            duration = STATUS_PULSE_MS
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+        }.also { statusPulse = it }
+        if (!animator.isRunning) {
+            statusBadgeView.alpha = 1f
+            animator.start()
+        }
+    }
+
+    private fun stopStatusPulse() {
+        statusPulse?.cancel()
+        statusBadgeView.alpha = 1f
     }
 
     /** 只刷新右上角的时间（服务器校对过的），浮层收起后常显时钟靠它每分钟走一格 */
@@ -1032,6 +1059,7 @@ class ProgramOverlay(private val context: Context) {
 
         private const val CHANNEL_TEXT_SP = 25f
         private const val BAR_SLIDE_DP = 8
+        private const val STATUS_PULSE_MS = 1200L
         private const val CHANNEL_COMPACT_TEXT_SP = 21f
         private const val CLOCK_TEXT_SP = 23f
         private const val CLOCK_COMPACT_TEXT_SP = 19f
