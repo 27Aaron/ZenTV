@@ -537,11 +537,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
 
         fun finishPullGesture(commit: Boolean) {
-            val drawer = channelDrawer
             drawerDragging = false
-            if (drawer != null) {
-                drawer.finishPullOpen(commit)
-            }
+            channelDrawer?.finishPullOpen(commit)
             if (!commit) {
                 programOverlay.cancelPullDock()
                 updatePreviewBounds(shrunk = false, animate = true)
