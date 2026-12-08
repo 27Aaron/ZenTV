@@ -1039,6 +1039,7 @@ class ChannelDrawer(
     /**
      * 最上/最下两个槽位是给滑动过渡用的，静止时只露几像素，会被误看成一条残字。
      * 按露出比例淡入淡出：露出不到 30% 全透明，露到 55% 就全实。
+     * 电视端同时按距中央的距离叠一层景深：居中行缩略图微放大、非居中行轻降透明度，3 米外一眼锁定焦点。
      */
     private fun updateWheelSlotAlpha() {
         val viewportH = wheelViewport.height
@@ -1050,8 +1051,19 @@ class ChannelDrawer(
             val top = centerTop + (index - WHEEL_CENTER_SLOT) * rowH + offsetY
             val visible = (min(top + rowH, viewportH.toFloat()) - max(top, 0f)).coerceAtLeast(0f)
             val fraction = visible / rowH
-            slot.root.alpha = ((fraction - EDGE_SLOT_FADE_START) / (EDGE_SLOT_FADE_END - EDGE_SLOT_FADE_START))
+            val edgeAlpha = ((fraction - EDGE_SLOT_FADE_START) / (EDGE_SLOT_FADE_END - EDGE_SLOT_FADE_START))
                 .coerceIn(0f, 1f)
+            if (!selectOnTap) {
+                val distSteps = abs(top - centerTop) / rowH
+                val proximity = (1f - distSteps).coerceIn(0f, 1f)
+                val depthAlpha = TV_OUTER_ROW_ALPHA + (1f - TV_OUTER_ROW_ALPHA) * proximity
+                slot.root.alpha = edgeAlpha * depthAlpha
+                val thumbScale = 1f + (TV_CENTER_THUMB_SCALE - 1f) * proximity
+                slot.thumbContainer.scaleX = thumbScale
+                slot.thumbContainer.scaleY = thumbScale
+            } else {
+                slot.root.alpha = edgeAlpha
+            }
         }
     }
 
@@ -1260,6 +1272,7 @@ class ChannelDrawer(
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
             isClickable = true
             isFocusable = false
             setPadding(context.dp(ROW_H_PADDING_DP), 0, context.dp(ROW_H_PADDING_DP), 0)
@@ -1542,6 +1555,9 @@ class ChannelDrawer(
         private const val MIN_CIRCULAR_ITEMS = 5
         private const val EDGE_SLOT_FADE_START = 0.3f
         private const val EDGE_SLOT_FADE_END = 0.55f
+        /** 电视端景深层级：居中行缩略图微放大、非居中行轻降透明度，随滚动连续插值 */
+        private const val TV_OUTER_ROW_ALPHA = 0.72f
+        private const val TV_CENTER_THUMB_SCALE = 1.05f
 
         private const val MIN_PANEL_WIDTH_DP = 216
         private const val COMPACT_PANEL_THRESHOLD_DP = 310
