@@ -109,6 +109,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable { hideChannelCard() }
+    private val singleTapOpenDrawerRunnable = Runnable {
+        if (!isFinishing && !isDestroyed && !drawerOpen) {
+            ensureChannelDrawer().open(channels.getOrNull(channelIndex))
+        }
+    }
 
     /** 连续失败之后不立刻重连了，隔一会儿再试 */
     private val delayedRetryRunnable = Runnable {
@@ -493,14 +498,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
      * 手机触屏手势（电视没有触屏，走不到这条路径）：
      * - 左半屏上下滑调亮度、右半屏上下滑调音量，居中显示指示条；
      * - 向右横滑跟手拉出侧边栏，与侧边栏内左滑收起形成镜像闭环；
-     * - 轻点打开侧边栏，换台从侧边栏里选。
+     * - 单击打开侧边栏，双击循环切换画面比例（适应 / 裁剪 / 拉伸）。
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun createTouchOverlay(): View {
-        val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        val viewConfig = ViewConfiguration.get(this)
+        val slop = viewConfig.scaledTouchSlop.toFloat()
+        val doubleTapSlop = viewConfig.scaledDoubleTapSlop.toFloat()
         val verticalEdgeGuard = dp(EDGE_GESTURE_GUARD_DP).toFloat()
         var downX = 0f
         var downY = 0f
+        var lastTapAt = 0L
+        var lastTapX = 0f
+        var lastTapY = 0f
         var mode = TOUCH_IDLE
         var onLeftHalf = true
         var startBrightness = 1f
@@ -564,6 +574,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         val dx = event.x - downX
                         val dy = event.y - downY
                         if (mode == TOUCH_IDLE && (abs(dx) > slop || abs(dy) > slop)) {
+                            handler.removeCallbacks(singleTapOpenDrawerRunnable)
+                            lastTapAt = 0L
                             val inVerticalDeadZone = downY < verticalEdgeGuard || downY > v.height - verticalEdgeGuard
                             mode = when {
                                 abs(dy) > abs(dx) * VERTICAL_DOMINANCE -> {
@@ -634,7 +646,24 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     }
 
                     MotionEvent.ACTION_UP -> {
-                        if (!resumedOnDown && mode == TOUCH_IDLE) v.performClick()
+                        if (!resumedOnDown && mode == TOUCH_IDLE) {
+                            val now = SystemClock.elapsedRealtime()
+                            val isDoubleTap = now - lastTapAt <= DOUBLE_TAP_WINDOW_MS &&
+                                abs(event.x - lastTapX) <= doubleTapSlop &&
+                                abs(event.y - lastTapY) <= doubleTapSlop
+                            if (isDoubleTap) {
+                                handler.removeCallbacks(singleTapOpenDrawerRunnable)
+                                lastTapAt = 0L
+                                v.hapticConfirm()
+                                cycleAspectMode()
+                            } else {
+                                lastTapAt = now
+                                lastTapX = event.x
+                                lastTapY = event.y
+                                handler.removeCallbacks(singleTapOpenDrawerRunnable)
+                                handler.postDelayed(singleTapOpenDrawerRunnable, DOUBLE_TAP_WINDOW_MS)
+                            }
+                        }
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
                         if (mode == TOUCH_DRAWER) {
                             pullTracker?.addMovement(event)
@@ -908,6 +937,22 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.setClockPersistent(clockMode == ClockMode.ALWAYS)
     }
 
+    /** 手机全屏双击循环切换画面比例，并弹出轻提示胶囊 */
+    private fun cycleAspectMode() {
+        val next = when (aspectMode) {
+            AspectMode.FIT -> AspectMode.CROP
+            AspectMode.CROP -> AspectMode.STRETCH
+            AspectMode.STRETCH -> AspectMode.FIT
+        }
+        selectAspectMode(next)
+        val label = when (next) {
+            AspectMode.FIT -> "适应屏幕"
+            AspectMode.CROP -> "裁剪铺满"
+            AspectMode.STRETCH -> "拉伸铺满"
+        }
+        showChannelCard("画面比例：$label", CardKind.TRANSIENT, ASPECT_HINT_DURATION_MS)
+    }
+
     /** 画面比例即时生效，不用重新取流 */
     private fun selectAspectMode(mode: AspectMode) {
         if (mode == aspectMode) return
@@ -962,6 +1007,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun switchToIndex(targetIndex: Int) {
         val channel = channels.getOrNull(targetIndex) ?: return
         cancelPendingDrawerSwitch()
+        handler.removeCallbacks(singleTapOpenDrawerRunnable)
         cancelDelayedRetry()
         retryBackoff.reset()
         channelIndex = targetIndex
@@ -1656,6 +1702,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         super.onStop()
         watchNetwork(false)
         cancelPendingDrawerSwitch()
+        handler.removeCallbacks(singleTapOpenDrawerRunnable)
         cancelDelayedRetry()
         cancelSwitchHint()
         clearStickyCard()
@@ -1728,6 +1775,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val PULL_OPEN_VELOCITY = 700f
         /** 顶/底 32dp 留给系统状态栏与导航手势，不触发亮度/音量调节 */
         private const val EDGE_GESTURE_GUARD_DP = 32
+        private const val DOUBLE_TAP_WINDOW_MS = 220L
+        private const val ASPECT_HINT_DURATION_MS = 1600L
         private const val LEVEL_INDICATOR_OFFSET_DP = 36
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L
