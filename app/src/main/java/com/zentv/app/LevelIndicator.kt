@@ -41,7 +41,7 @@ internal class LevelIndicator(context: Context) : View(context) {
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.RIGHT
-        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13.5f, resources.displayMetrics)
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.5f, resources.displayMetrics)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         fontFeatureSettings = "tnum"
     }
@@ -215,12 +215,14 @@ internal class LevelIndicator(context: Context) : View(context) {
             alpha = 0f
             scaleX = ENTRY_SCALE
             scaleY = ENTRY_SCALE
+            translationY = -dpF(ENTRY_SHIFT_DP)
             visibility = View.VISIBLE
         }
         animate()
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
+            .translationY(0f)
             .setDuration(FADE_IN_MS)
             .setInterpolator(fadeInterpolator)
             .start()
@@ -247,6 +249,7 @@ internal class LevelIndicator(context: Context) : View(context) {
             .alpha(0f)
             .scaleX(EXIT_SCALE)
             .scaleY(EXIT_SCALE)
+            .translationY(-dpF(EXIT_SHIFT_DP))
             .setDuration(FADE_OUT_MS)
             .setInterpolator(fadeInterpolator)
             .withEndAction {
@@ -254,26 +257,29 @@ internal class LevelIndicator(context: Context) : View(context) {
                     visibility = View.GONE
                     scaleX = 1f
                     scaleY = 1f
+                    translationY = 0f
                 }
             }
             .start()
     }
 
     private companion object {
-        const val WIDTH_DP = 236
-        const val HEIGHT_DP = 44
-        const val SIDE_PADDING_DP = 16f
-        const val ICON_SIZE_DP = 18f
-        const val ICON_BAR_GAP_DP = 12f
-        const val BAR_VALUE_GAP_DP = 10f
-        const val VALUE_SLOT_WIDTH_DP = 36f
-        const val BAR_HEIGHT_DP = 5f
+        const val WIDTH_DP = 196
+        const val HEIGHT_DP = 36
+        const val SIDE_PADDING_DP = 14f
+        const val ICON_SIZE_DP = 16f
+        const val ICON_BAR_GAP_DP = 10f
+        const val BAR_VALUE_GAP_DP = 8f
+        const val VALUE_SLOT_WIDTH_DP = 28f
+        const val BAR_HEIGHT_DP = 4f
         const val BAR_SMOOTH_MS = 90L
         const val HIDE_DELAY_MS = 900L
-        const val FADE_IN_MS = 110L
+        const val FADE_IN_MS = 130L
         const val FADE_OUT_MS = 180L
-        const val ENTRY_SCALE = 0.94f
-        const val EXIT_SCALE = 0.96f
+        const val ENTRY_SCALE = 0.96f
+        const val EXIT_SCALE = 0.97f
+        const val ENTRY_SHIFT_DP = 8f
+        const val EXIT_SHIFT_DP = 6f
         const val PILL_COLOR = 0xD40A0A0A.toInt()
         const val STROKE_COLOR = 0x29FFFFFF
         const val TRACK_COLOR = 0x2EFFFFFF

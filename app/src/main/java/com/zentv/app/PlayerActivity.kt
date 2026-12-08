@@ -244,6 +244,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cutoutTop = top
         cutoutBottom = bottom
         channelDrawer?.setCutoutInsets(left, top, bottom)
+        (levelIndicator.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val targetTop = dp(LEVEL_INDICATOR_TOP_DP) + top
+            if (lp.topMargin != targetTop) {
+                lp.topMargin = targetTop
+                levelIndicator.layoutParams = lp
+            }
+        }
     }
 
     /** 侧边栏需要时才创建；缩略图绑定推迟到用户按确定键 */
@@ -438,16 +445,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         root.addView(pauseScrim, fullScreenParams())
         root.addView(cover, fullScreenParams())
         root.addView(createTouchOverlay(), fullScreenParams())
-        levelIndicator = LevelIndicator(this).apply {
-            translationY = -dp(LEVEL_INDICATOR_OFFSET_DP).toFloat()
-        }
+        levelIndicator = LevelIndicator(this)
         root.addView(
             levelIndicator,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,
-            ),
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            ).apply {
+                topMargin = dp(LEVEL_INDICATOR_TOP_DP) + cutoutTop
+            },
         )
         drawerHost = FrameLayout(this).apply {
             // 横屏时屏幕边缘的挖孔（刘海、前摄开孔）可能正压在侧边栏上，把安全区交给侧边栏避让。
@@ -1854,7 +1861,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val EDGE_GESTURE_GUARD_DP = 32
         private const val DOUBLE_TAP_WINDOW_MS = 220L
         private const val ASPECT_HINT_DURATION_MS = 1600L
-        private const val LEVEL_INDICATOR_OFFSET_DP = 68
+        private const val LEVEL_INDICATOR_TOP_DP = 20
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L
         private const val TOUCH_GUIDE_TEXT = "轻点选台 · 左半屏上下滑调亮度 · 右半屏上下滑调音量"
