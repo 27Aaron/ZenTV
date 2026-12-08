@@ -572,6 +572,7 @@ class ProgramOverlay(private val context: Context) {
         cancelDockAnimation()
         cancelInfoAnimation()
         stopStatusPulse()
+        progressBar.cancelAnimation()
         topBar.animate().cancel()
         bottomBar.animate().cancel()
         root.animate().cancel()
@@ -883,12 +884,17 @@ class ProgramOverlay(private val context: Context) {
         bottomBar.visibility = View.VISIBLE
 
         if (current != null) {
+            val animateProgress = isShown && bottomBar.visibility == View.VISIBLE && progressBar.visibility == View.VISIBLE
             programRow.visibility = View.VISIBLE
             progressBar.visibility = View.VISIBLE
             programTitleView.text = current.title
             programTimeView.text = formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
-            progressBar.setProgress(computeProgress(current.startAt, current.durationSec, nowSec))
+            progressBar.setProgress(
+                computeProgress(current.startAt, current.durationSec, nowSec),
+                animate = animateProgress,
+            )
         } else {
+            progressBar.cancelAnimation()
             programRow.visibility = View.GONE
             progressBar.visibility = View.GONE
         }
@@ -973,6 +979,9 @@ class ProgramOverlay(private val context: Context) {
     /** 极简央视红微渐变圆角细进度条（纯展示无拖动手柄，onDraw 零分配）。 */
     private class ProgramProgressBar(context: Context) : View(context) {
         private var progress: Float = 0f
+        private var targetProgress: Float = 0f
+        private var animator: ValueAnimator? = null
+        private val smoothInterpolator = DecelerateInterpolator(1.6f)
         private val rect = RectF()
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = TRACK_COLOR
@@ -989,11 +998,30 @@ class ProgramOverlay(private val context: Context) {
             invalidate()
         }
 
-        fun setProgress(value: Float) {
+        fun setProgress(value: Float, animate: Boolean = false) {
             val clamped = value.coerceIn(0f, 1f)
-            if (clamped == progress) return
-            progress = clamped
-            invalidate()
+            if (clamped == targetProgress && animator?.isRunning == true) return
+            targetProgress = clamped
+            animator?.cancel()
+            if (!animate || clamped == progress) {
+                progress = clamped
+                invalidate()
+                return
+            }
+            animator = ValueAnimator.ofFloat(progress, clamped).apply {
+                duration = PROGRESS_SMOOTH_MS
+                interpolator = smoothInterpolator
+                addUpdateListener { anim ->
+                    progress = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        fun cancelAnimation() {
+            animator?.cancel()
+            animator = null
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -1060,6 +1088,7 @@ class ProgramOverlay(private val context: Context) {
         private const val CHANNEL_TEXT_SP = 25f
         private const val BAR_SLIDE_DP = 8
         private const val STATUS_PULSE_MS = 1200L
+        private const val PROGRESS_SMOOTH_MS = 180L
         private const val CHANNEL_COMPACT_TEXT_SP = 21f
         private const val CLOCK_TEXT_SP = 23f
         private const val CLOCK_COMPACT_TEXT_SP = 19f
