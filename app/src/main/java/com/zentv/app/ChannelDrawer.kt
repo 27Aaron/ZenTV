@@ -23,6 +23,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.OverScroller
 import android.widget.TextView
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.Channel
@@ -37,6 +38,7 @@ import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 播放页左侧选台侧边栏（配色只用四色：纯黑、品牌红、纯白、中性灰）。
@@ -98,7 +100,37 @@ class ChannelDrawer(
     private val groupTabs = ArrayList<GroupTab>()
 
     private val slideInterpolator = DecelerateInterpolator(1.6f)
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val viewConfig = ViewConfiguration.get(context)
+    private val touchSlop = viewConfig.scaledTouchSlop
+    private val minFlingVelocity = viewConfig.scaledMinimumFlingVelocity
+    private val maxFlingVelocity = viewConfig.scaledMaximumFlingVelocity
+    private val wheelScroller = OverScroller(context)
+    private var wheelFlingActive = false
+    private var wheelFlingLastY = 0
+    private val wheelFlingRunnable = object : Runnable {
+        override fun run() {
+            if (!wheelFlingActive) return
+            if (!wheelScroller.computeScrollOffset()) {
+                wheelFlingActive = false
+                wheelTrack.translationY = 0f
+                updateWheelSlotAlpha()
+                return
+            }
+            val currY = wheelScroller.currY
+            val dy = (currY - wheelFlingLastY).toFloat()
+            wheelFlingLastY = currY
+            if (dy != 0f) {
+                advanceWheelBy(dy)
+            }
+            if (wheelScroller.isFinished) {
+                wheelFlingActive = false
+                wheelTrack.translationY = 0f
+                updateWheelSlotAlpha()
+            } else {
+                wheelViewport.postOnAnimation(this)
+            }
+        }
+    }
     private val handler = Handler(Looper.getMainLooper())
 
     /** 侧边栏常驻不收起，进度条自己往前爬：15 秒一格，只动进度和时间，不重建行 */
@@ -419,28 +451,96 @@ class ChannelDrawer(
         updateLayoutForScreenWidth()
     }
 
-    /** 触屏在滚轮区上下滑动可无限循环切台，轻点任意行直接选台并收起 */
+    private fun advanceWheelBy(dy: Float) {
+        val stepPx = rowHeightPx().toFloat().coerceAtLeast(1f)
+        var tx = wheelTrack.translationY + dy
+        var delta = 0
+        while (tx <= -stepPx) {
+            tx += stepPx
+            delta++
+        }
+        while (tx >= stepPx) {
+            tx -= stepPx
+            delta--
+        }
+        wheelTrack.translationY = tx
+        updateWheelSlotAlpha()
+        if (delta != 0) {
+            shiftCenterChannel(delta, animate = false, preview = !selectOnTap)
+        }
+    }
+
+    private fun stopWheelFling() {
+        if (!wheelFlingActive && wheelScroller.isFinished) return
+        wheelFlingActive = false
+        wheelViewport.removeCallbacks(wheelFlingRunnable)
+        wheelScroller.abortAnimation()
+    }
+
+    private fun startWheelFling(velocityY: Float): Boolean {
+        if (abs(velocityY) < minFlingVelocity) return false
+        val stepPx = rowHeightPx().toFloat().coerceAtLeast(1f)
+        val maxDist = (stepPx * MAX_FLING_ROWS).roundToInt()
+        wheelScroller.abortAnimation()
+        wheelScroller.fling(0, 0, 0, velocityY.roundToInt(), 0, 0, -maxDist, maxDist)
+        val rawFinalY = wheelScroller.finalY
+        // 把自然惯性终点吸附到最近的整行格位，松手后一次减速稳稳落位，不做生硬二段回弹
+        val totalOffset = wheelTrack.translationY + rawFinalY
+        val snappedTotal = (totalOffset / stepPx).roundToInt() * stepPx
+        val snappedDeltaY = (snappedTotal - wheelTrack.translationY).roundToInt()
+        if (snappedDeltaY == 0) return false
+        val duration = (abs(snappedDeltaY) * 1800f / abs(velocityY))
+            .roundToInt()
+            .coerceIn(SLIDE_MS.toInt(), MAX_FLING_MS)
+        wheelScroller.abortAnimation()
+        wheelScroller.startScroll(0, 0, 0, snappedDeltaY, duration)
+        wheelFlingLastY = 0
+        wheelFlingActive = true
+        wheelViewport.removeCallbacks(wheelFlingRunnable)
+        wheelViewport.postOnAnimation(wheelFlingRunnable)
+        return true
+    }
+
+    /** 触屏在滚轮区上下滑动可无限循环切台（带惯性滑行与磁吸对格），轻点任意行选台 */
     private fun createWheelViewport(): FrameLayout {
         var downY = 0f
         var lastY = 0f
         var dragging = false
+        var wheelTracker: VelocityTracker? = null
+
+        fun recycleWheelTracker() {
+            wheelTracker?.recycle()
+            wheelTracker = null
+        }
 
         return object : FrameLayout(context) {
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
                 if (isSettingsTab || activeChannels.size <= 1) return false
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        val wasFlinging = wheelFlingActive
+                        stopWheelFling()
                         downY = ev.y
                         lastY = ev.y
-                        dragging = false
+                        dragging = wasFlinging
+                        recycleWheelTracker()
+                        wheelTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                        if (wasFlinging) {
+                            wheelTrack.animate().cancel()
+                            return true
+                        }
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        wheelTracker?.addMovement(ev)
                         if (abs(ev.y - downY) > touchSlop) {
                             dragging = true
                             lastY = ev.y
                             wheelTrack.animate().cancel()
                             return true
                         }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!dragging) recycleWheelTracker()
                     }
                 }
                 return false
@@ -453,53 +553,54 @@ class ChannelDrawer(
                 val stepPx = rowHeightPx().toFloat().coerceAtLeast(1f)
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        stopWheelFling()
                         downY = ev.y
                         lastY = ev.y
                         dragging = false
                         wheelTrack.animate().cancel()
+                        recycleWheelTracker()
+                        wheelTracker = VelocityTracker.obtain().apply { addMovement(ev) }
                         return true
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        wheelTracker?.addMovement(ev)
                         val dy = ev.y - lastY
                         lastY = ev.y
                         if (!dragging && abs(ev.y - downY) > touchSlop) dragging = true
                         if (dragging) {
-                            var tx = wheelTrack.translationY + dy
-                            var delta = 0
-                            while (tx <= -stepPx) {
-                                tx += stepPx
-                                delta++
-                            }
-                            while (tx >= stepPx) {
-                                tx -= stepPx
-                                delta--
-                            }
-                            wheelTrack.translationY = tx
-                            updateWheelSlotAlpha()
-                            if (delta != 0) {
-                                shiftCenterChannel(delta, animate = false, preview = !selectOnTap)
-                            }
+                            advanceWheelBy(dy)
                         }
                         return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         if (dragging) {
-                            var extra = 0
-                            if (wheelTrack.translationY <= -stepPx * 0.45f) extra = 1
-                            else if (wheelTrack.translationY >= stepPx * 0.45f) extra = -1
-                            if (extra != 0) {
-                                wheelTrack.translationY += extra * stepPx
-                                shiftCenterChannel(extra, animate = false, preview = !selectOnTap)
+                            wheelTracker?.addMovement(ev)
+                            val flingStarted = if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                                wheelTracker?.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
+                                val vy = wheelTracker?.yVelocity ?: 0f
+                                startWheelFling(vy)
+                            } else {
+                                false
                             }
-                            // 不足 45% 不补切，由下面的动画回到对齐位置
-                            wheelTrack.animate()
-                                .translationY(0f)
-                                .setDuration(SLIDE_MS)
-                                .setInterpolator(slideInterpolator)
-                                .setUpdateListener { updateWheelSlotAlpha() }
-                                .withEndAction { updateWheelSlotAlpha() }
-                                .start()
+                            if (!flingStarted) {
+                                var extra = 0
+                                if (wheelTrack.translationY <= -stepPx * 0.45f) extra = 1
+                                else if (wheelTrack.translationY >= stepPx * 0.45f) extra = -1
+                                if (extra != 0) {
+                                    wheelTrack.translationY += extra * stepPx
+                                    shiftCenterChannel(extra, animate = false, preview = !selectOnTap)
+                                }
+                                // 不足 45% 不补切，由下面的动画回到对齐位置
+                                wheelTrack.animate()
+                                    .translationY(0f)
+                                    .setDuration(SLIDE_MS)
+                                    .setInterpolator(slideInterpolator)
+                                    .setUpdateListener { updateWheelSlotAlpha() }
+                                    .withEndAction { updateWheelSlotAlpha() }
+                                    .start()
+                            }
                         }
+                        recycleWheelTracker()
                         dragging = false
                         return true
                     }
@@ -555,6 +656,7 @@ class ChannelDrawer(
         resetSwipeGesture()
         stopProgressTicker()
         stopPlayingAnimations()
+        stopWheelFling()
         settingsPanel.setVisible(false)
         wheelTrack.animate().setUpdateListener(null).cancel()
         wheelTrack.translationY = 0f
@@ -580,6 +682,7 @@ class ChannelDrawer(
         resetSwipeGesture()
         handler.removeCallbacksAndMessages(null)
         stopPlayingAnimations()
+        stopWheelFling()
         wheelTrack.animate().setUpdateListener(null).cancel()
         panel.animate().cancel()
         isOpen = false
@@ -875,6 +978,7 @@ class ChannelDrawer(
         }
 
         stopPlayingAnimations()
+        stopWheelFling()
         wheelTrack.animate().cancel()
         wheelTrack.translationY = 0f
 
@@ -1252,6 +1356,9 @@ class ChannelDrawer(
         private const val OPEN_CLOSE_MS = 200L
         /** 滚轮松手对格位（纵向），跟上面那套开合编排无关，要更跟手 */
         private const val SLIDE_MS = 150L
+        /** 滚轮惯性滑行上限：最多滑 12 行、不超过 650 ms，既顺滑又不至于停不下来 */
+        private const val MAX_FLING_ROWS = 12
+        private const val MAX_FLING_MS = 650
         /** 面板左滑收起：纵向位移是横向的 1.5 倍以上就归滚轮，不拦 */
         private const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */
