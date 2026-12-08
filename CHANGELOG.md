@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.6.1] - 2026-12-08
+
 ### 变更
 - 手机端全屏交互优化：轻点屏幕改为显隐节目信息与进度控制栏（未出画/断流态轻点仍直接开选台栏）；顶栏左上角融入极简「☰ 频道名」点击展开选台栏，点击顶部画质标签与「● 回看中」标签可分别直达「设置」与「节目单」页，屏幕中部保持零悬浮遮挡。
 - 仅在当前频道与节目支持回看且已开播超 60 秒时在进度条上显示圆球并响应回看拖动，不支持回看的节目保持极简无球进度条，一眼区分。
@@ -148,7 +150,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.0...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.1
 [0.6.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.0
 [0.5.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.5.1
 [0.5.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.5.0
