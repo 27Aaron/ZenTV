@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.5.1] - 2026-12-08
+
 ### 修复
 - 手机进入画中画时画面定格停播：`onPause()` 往往先于 `isInPictureInPictureMode` 置位触发，导致播放器被提前暂停；现遵循 Android 7.0+ 多窗口规范推迟到真正不可见的 `onStop()` 才停流，并在进入画中画时确保继续播放。
 - 收藏频道少于 5 个时滚轮按非环形边界停住、不再越界绕环错位；进入画中画或退后台时取消未执行的延迟单击并补齐页面销毁期的视图动画清理。
@@ -132,7 +134,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.5.0...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.5.1
 [0.5.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.5.0
 [0.4.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.4.0
 [0.3.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.3.0
