@@ -9,9 +9,10 @@ import kotlin.math.roundToInt
 /**
  * 中英文混排排版工具：
  *
- * Android 上 Noto Sans CJK 汉字的视觉高度（约 0.86em）明显高于 Roboto 拉丁字母/数字（约 0.71em），
- * 混排时汉字容易看起来比英文高一截。对混排文本里的拉丁/数字片段做轻微字高与基线光学补偿，
- * 让中英文上下缘视觉对齐。
+ * 1. 盘古空格：在中文汉字与英文/数字之间自动插入半角空格（不拆开 CCTV5+、1080P 等整体），
+ *    读起来更透气；
+ * 2. 光学对齐：Android 上 Noto Sans CJK 汉字的视觉高度（约 0.86em）明显高于 Roboto 拉丁字母/数字
+ *    （约 0.71em），混排时对拉丁/数字片段做轻微字高与基线补偿，让中英文上下缘视觉对齐。
  */
 internal object Typography {
 
@@ -19,14 +20,53 @@ internal object Typography {
     private const val LATIN_BASELINE_LIFT_RATIO = 0.025f
 
     /**
-     * 格式化中英混排展示文案：仅在同时包含汉字与拉丁/数字时附加光学对齐 Span，
+     * 格式化中英混排展示文案：先补齐中英/中数之间的空格，再对混排文本附加光学对齐 Span。
      * 纯中文或纯英文直接原样返回，零多余分配。
      */
     fun format(text: CharSequence): CharSequence {
         val raw = text.toString()
         if (raw.isEmpty()) return raw
-        if (!hasCjkAndLatin(raw)) return raw
-        return applyLatinOpticalBalance(raw)
+        val spaced = spacing(raw)
+        if (!hasCjkAndLatin(spaced)) return spaced
+        return applyLatinOpticalBalance(spaced)
+    }
+
+    /**
+     * 在中文汉字与英文/数字之间补齐一个半角空格（不修改原始数据，仅用于展示）：
+     * - `CGTN外语纪录频道` → `CGTN 外语纪录频道`
+     * - `新闻30分` → `新闻 30 分`
+     * - `CCTV5+体育` → `CCTV5+ 体育`
+     * - `特别呈现(英)2026-293` → `特别呈现(英) 2026-293`
+     * - `CCTV1` / `1080P` / 已有空格的文本保持原样。
+     */
+    internal fun spacing(raw: String): String {
+        if (raw.length < 2) return raw
+        var sb: StringBuilder? = null
+        val n = raw.length
+        for (i in 0 until n) {
+            val ch = raw[i]
+            if (i > 0 && needsSpaceBetween(raw[i - 1], ch, if (i >= 2) raw[i - 2] else '\u0000')) {
+                if (sb == null) {
+                    sb = StringBuilder(n + 4).append(raw, 0, i)
+                }
+                sb.append(' ')
+            }
+            sb?.append(ch)
+        }
+        return sb?.toString() ?: raw
+    }
+
+    private fun needsSpaceBetween(prev: Char, curr: Char, prevPrev: Char): Boolean {
+        if (prev.isWhitespace() || curr.isWhitespace()) return false
+        // 汉字后接英文/数字
+        if (isCjk(prev) && isLatinOrDigit(curr)) return true
+        // 英文/数字后接汉字
+        if (isLatinOrDigit(prev) && isCjk(curr)) return true
+        // 英文/数字尾缀（如 CCTV5+、100%）后接汉字
+        if ((prev == '+' || prev == '%') && isLatinOrDigit(prevPrev) && isCjk(curr)) return true
+        // 右半角括号后紧跟英文/数字（如 特别呈现(英)2026-293）
+        if (prev == ')' && isLatinOrDigit(curr)) return true
+        return false
     }
 
     internal fun isCjk(ch: Char): Boolean {

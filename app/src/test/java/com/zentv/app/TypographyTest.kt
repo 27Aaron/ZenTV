@@ -1,0 +1,31 @@
+package com.zentv.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class TypographyTest {
+
+    @Test
+    fun insertsSpaceBetweenCjkAndLatinOrDigits() {
+        assertEquals("CGTN 外语纪录频道", Typography.spacing("CGTN外语纪录频道"))
+        assertEquals("新闻 30 分", Typography.spacing("新闻30分"))
+        assertEquals("2026 年春节联欢晚会", Typography.spacing("2026年春节联欢晚会"))
+        assertEquals("高清 540P", Typography.spacing("高清540P"))
+    }
+
+    @Test
+    fun preservesLatinSuffixAndParenthesisSpacing() {
+        assertEquals("CCTV5+ 体育赛事", Typography.spacing("CCTV5+体育赛事"))
+        assertEquals("特别呈现(英) 2026-293", Typography.spacing("特别呈现(英)2026-293"))
+        assertEquals("100% 流畅", Typography.spacing("100%流畅"))
+    }
+
+    @Test
+    fun leavesPureOrAlreadySpacedTextUntouched() {
+        assertEquals("CCTV1", Typography.spacing("CCTV1"))
+        assertEquals("CCTV8K", Typography.spacing("CCTV8K"))
+        assertEquals("江苏卫视", Typography.spacing("江苏卫视"))
+        assertEquals("蓝光 1080P", Typography.spacing("蓝光 1080P"))
+        assertEquals("秘境之眼-2026-307", Typography.spacing("秘境之眼-2026-307"))
+    }
+}

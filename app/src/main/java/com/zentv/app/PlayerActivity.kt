@@ -1411,7 +1411,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         updateChannelCardInset()
         handler.removeCallbacks(hideCardRunnable)
         cardKind = kind
-        channelCard.text = text
+        channelCard.text = Typography.format(text)
         if (channelCard.visibility != View.VISIBLE) {
             channelCard.alpha = 0f
             channelCard.translationY = dp(CARD_FADE_RISE_DP).toFloat()
