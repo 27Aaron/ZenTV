@@ -116,9 +116,10 @@ class ChannelDrawer(
     private val groupTabs = ArrayList<GroupTab>()
     private val tabIndicator: View
     private var tabIndicatorPositioned = false
+    private var centerKeyDownInDrawer = false
     private var centerLongPressConsumed = false
     private val centerLongPressRunnable = Runnable {
-        if (isOpen && !isSettingsTab) {
+        if (isOpen && !isSettingsTab && centerKeyDownInDrawer) {
             centerLongPressConsumed = true
             val ch = activeChannels.getOrNull(centerChannelIndex) ?: return@Runnable
             root.playTvSound(SoundEffectConstants.CLICK)
@@ -742,6 +743,9 @@ class ChannelDrawer(
 
     private fun prepareOpen(currentChannel: Channel?) {
         playingPid = currentChannel?.pid
+        centerKeyDownInDrawer = false
+        centerLongPressConsumed = false
+        handler.removeCallbacks(centerLongPressRunnable)
         syncFavoritesFromStorage(keepGroupName = null)
         val groupIdx = currentChannel?.let { groups.indexOf(it.group) } ?: 0
         activeGroupIndex = if (groupIdx >= 0) groupIdx else 0
@@ -851,6 +855,7 @@ class ChannelDrawer(
         val wasOpen = isOpen
         isOpen = false
         handler.removeCallbacks(centerLongPressRunnable)
+        centerKeyDownInDrawer = false
         centerLongPressConsumed = false
         resetSwipeGesture()
         stopProgressTicker()
@@ -963,9 +968,11 @@ class ChannelDrawer(
                 -> {
                     if (event.repeatCount == 0) {
                         if (isSettingsTab) {
+                            centerKeyDownInDrawer = false
                             root.playTvSound(SoundEffectConstants.CLICK)
                             confirmCurrentSelection()
                         } else {
+                            centerKeyDownInDrawer = true
                             centerLongPressConsumed = false
                             handler.removeCallbacks(centerLongPressRunnable)
                             handler.postDelayed(centerLongPressRunnable, LONG_PRESS_FAVORITE_MS)
@@ -981,7 +988,9 @@ class ChannelDrawer(
                 KeyEvent.KEYCODE_NUMPAD_ENTER,
                 -> {
                     handler.removeCallbacks(centerLongPressRunnable)
-                    if (!isSettingsTab && !centerLongPressConsumed) {
+                    val pressedHere = centerKeyDownInDrawer
+                    centerKeyDownInDrawer = false
+                    if (pressedHere && !isSettingsTab && !centerLongPressConsumed) {
                         root.playTvSound(SoundEffectConstants.CLICK)
                         confirmCurrentSelection()
                     }
