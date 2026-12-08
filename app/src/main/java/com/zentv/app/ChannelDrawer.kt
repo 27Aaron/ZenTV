@@ -519,16 +519,33 @@ class ChannelDrawer(
     }
 
     private fun advanceWheelBy(dy: Float) {
+        val count = activeChannels.size
+        if (count <= 1) return
+        val allowCircular = count >= MIN_CIRCULAR_ITEMS
         val stepPx = rowHeightPx().toFloat().coerceAtLeast(1f)
         var tx = wheelTrack.translationY + dy
         var delta = 0
-        while (tx <= -stepPx) {
-            tx += stepPx
-            delta++
-        }
-        while (tx >= stepPx) {
-            tx -= stepPx
-            delta--
+        if (allowCircular) {
+            while (tx <= -stepPx) {
+                tx += stepPx
+                delta++
+            }
+            while (tx >= stepPx) {
+                tx -= stepPx
+                delta--
+            }
+        } else {
+            while (tx <= -stepPx && centerChannelIndex + delta < count - 1) {
+                tx += stepPx
+                delta++
+            }
+            while (tx >= stepPx && centerChannelIndex + delta > 0) {
+                tx -= stepPx
+                delta--
+            }
+            val nextIdx = centerChannelIndex + delta
+            if (nextIdx <= 0 && tx > 0f) tx = tx.coerceAtMost(stepPx * 0.35f)
+            if (nextIdx >= count - 1 && tx < 0f) tx = tx.coerceAtLeast(-stepPx * 0.35f)
         }
         wheelTrack.translationY = tx
         updateWheelSlotAlpha()
@@ -546,7 +563,8 @@ class ChannelDrawer(
     }
 
     private fun startWheelFling(velocityY: Float): Boolean {
-        if (abs(velocityY) < minFlingVelocity) return false
+        val count = activeChannels.size
+        if (count < MIN_CIRCULAR_ITEMS || abs(velocityY) < minFlingVelocity) return false
         val stepPx = rowHeightPx().toFloat().coerceAtLeast(1f)
         val maxDist = (stepPx * MAX_FLING_ROWS).roundToInt()
         wheelScroller.abortAnimation()
@@ -651,9 +669,13 @@ class ChannelDrawer(
                                 false
                             }
                             if (!flingStarted) {
+                                val allowCircular = activeChannels.size >= MIN_CIRCULAR_ITEMS
                                 var extra = 0
-                                if (wheelTrack.translationY <= -stepPx * 0.45f) extra = 1
-                                else if (wheelTrack.translationY >= stepPx * 0.45f) extra = -1
+                                if (wheelTrack.translationY <= -stepPx * 0.45f) {
+                                    if (allowCircular || centerChannelIndex < activeChannels.size - 1) extra = 1
+                                } else if (wheelTrack.translationY >= stepPx * 0.45f) {
+                                    if (allowCircular || centerChannelIndex > 0) extra = -1
+                                }
                                 if (extra != 0) {
                                     wheelTrack.translationY += extra * stepPx
                                     shiftCenterChannel(extra, animate = false, preview = !selectOnTap)
@@ -815,7 +837,12 @@ class ChannelDrawer(
             if (hadFavorites != hasFavorites) {
                 updateGroupTabStyles(animateColor = false)
                 tabRow.post {
-                    updateTabIndicator(animate = false, cursorVisible = !isSettingsTab || settingsPanel.isCursorOnTab)
+                    if (isOpen) {
+                        updateTabIndicator(
+                            animate = false,
+                            cursorVisible = !isSettingsTab || settingsPanel.isCursorOnTab,
+                        )
+                    }
                 }
             }
             if (animateStar) {
@@ -894,7 +921,13 @@ class ChannelDrawer(
         stopPlayingAnimations()
         stopWheelFling()
         wheelTrack.animate().setUpdateListener(null).cancel()
+        settingsPanel.view.animate().cancel()
+        tabIndicator.animate().cancel()
         panel.animate().cancel()
+        for (slot in wheelSlots) {
+            slot.root.animate().cancel()
+            slot.starView.animate().cancel()
+        }
         isOpen = false
     }
 
@@ -1032,7 +1065,15 @@ class ChannelDrawer(
     ) {
         val count = activeChannels.size
         if (count == 0) return
-        centerChannelIndex = circularIndex(centerChannelIndex, delta, count)
+        val allowCircular = count >= MIN_CIRCULAR_ITEMS
+        val nextIndex = if (allowCircular) {
+            circularIndex(centerChannelIndex, delta, count)
+        } else {
+            (centerChannelIndex + delta).coerceIn(0, count - 1)
+        }
+        if (nextIndex == centerChannelIndex) return
+        val actualDelta = if (allowCircular) delta else nextIndex - centerChannelIndex
+        centerChannelIndex = nextIndex
         val target = activeChannels[centerChannelIndex]
         if (preview) {
             playingPid = target.pid
@@ -1041,7 +1082,7 @@ class ChannelDrawer(
         if (animate) {
             val stepPx = rowHeightPx().toFloat()
             wheelTrack.animate().cancel()
-            val startOffset = (wheelTrack.translationY + delta * stepPx)
+            val startOffset = (wheelTrack.translationY + actualDelta * stepPx)
                 .coerceIn(-stepPx * 2f, stepPx * 2f)
             wheelTrack.translationY = startOffset
             wheelTrack.animate()

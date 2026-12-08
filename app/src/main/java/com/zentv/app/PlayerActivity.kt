@@ -1071,6 +1071,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(targetIndex) ?: return
         cancelPendingDrawerSwitch()
         handler.removeCallbacks(singleTapOpenDrawerRunnable)
+        drawerDragging = false
         cancelDelayedRetry()
         retryBackoff.reset()
         channelIndex = targetIndex
@@ -1826,7 +1827,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
-            // 小窗只留纯净视频：收起侧边栏、浮层和所有悬浮提示
+            // 小窗只留纯净视频：取消延迟单击、清理拖动标记，并收起侧边栏、浮层和所有悬浮提示
+            handler.removeCallbacks(singleTapOpenDrawerRunnable)
+            drawerDragging = false
             channelDrawer?.close(immediate = true)
             programOverlay.hide(immediate = true)
             levelIndicator.hide(immediate = true)
@@ -1895,6 +1898,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         watchNetwork(false)
         cancelPendingDrawerSwitch()
         handler.removeCallbacks(singleTapOpenDrawerRunnable)
+        drawerDragging = false
         cancelDelayedRetry()
         cancelSwitchHint()
         setPauseScrimVisible(false, immediate = true)
@@ -1924,6 +1928,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacksAndMessages(null)
         cancelPreviewAnimation()
         stopLoadingPulse()
+        cover.animate().cancel()
+        pauseScrim.animate().cancel()
+        channelCard.animate().cancel()
+        touchGuide.animate().cancel()
         programOverlay.destroy()
         levelIndicator.destroy()
         channelDrawer?.destroy()
