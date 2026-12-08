@@ -28,7 +28,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -137,7 +136,6 @@ class ProgramOverlay(private val context: Context) {
     private var infoAnimator: ValueAnimator? = null
     private var statusPulse: ObjectAnimator? = null
 
-    private val slideInterpolator = DecelerateInterpolator(1.6f)
     private val barSlidePx: Float = context.dp(BAR_SLIDE_DP).toFloat()
 
     /** 开了常显时钟时，浮层收起后每分钟对一次表；平时由 15 秒的 [tickRunnable] 顺带刷新 */
@@ -426,9 +424,13 @@ class ProgramOverlay(private val context: Context) {
                 // 慢换台的加载胶囊只属于停靠态；收起后不该跟着归位动画再挂一程
                 stopStatusPulse()
                 statusBadgeView.visibility = View.GONE
-                animateDockingLayout(targetInset = 0, targetFraction = 1f)
+                animateDockingLayout(
+                    targetInset = 0,
+                    targetFraction = 1f,
+                    durationMs = Motion.DRAWER_CLOSE_MS,
+                )
                 // 归位落位后再停 1 秒就淡出：侧边栏里已经看过这些信息，不用再占着画面
-                scheduleAutoHide(DOCK_MORPH_MS + HOME_LINGER_MS)
+                scheduleAutoHide(Motion.DRAWER_CLOSE_MS + HOME_LINGER_MS)
             } else {
                 cancelDockAnimation()
                 applyDockingLayout()
@@ -440,12 +442,16 @@ class ProgramOverlay(private val context: Context) {
         docked = true
         dockedLeftInset = leftInsetPx
         if (wasDocked) {
-            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这 200 ms 里）就不打断；
+            // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这段时间里）就不打断；
             // 但用户正左滑跟手时更不能把浮层拽回停靠位
             if (dockAnimator?.isRunning != true && !dockDragging) applyDockingLayout()
         } else {
             // 从全宽切到停靠：和画面收缩一起滑过去，别让浮层在滑动中跳一下
-            animateDockingLayout(targetInset = leftInsetPx, targetFraction = 0f)
+            animateDockingLayout(
+                targetInset = leftInsetPx,
+                targetFraction = 0f,
+                durationMs = Motion.DRAWER_OPEN_MS,
+            )
         }
         if (channel != null && hasRoomWhenDocked()) {
             currentChannel = channel
@@ -482,27 +488,35 @@ class ProgramOverlay(private val context: Context) {
         docked = false
         dockedLeftInset = 0
         dockDragging = false
-        animateDockingLayout(targetInset = 0, targetFraction = 1f)
-        scheduleAutoHide(DOCK_MORPH_MS + HOME_LINGER_MS)
+        animateDockingLayout(
+            targetInset = 0,
+            targetFraction = 1f,
+            durationMs = Motion.DRAWER_SNAP_BACK_MS,
+        )
+        scheduleAutoHide(Motion.DRAWER_SNAP_BACK_MS + HOME_LINGER_MS)
     }
 
     /**
      * 手机上左滑收起或右滑拉出侧边栏时，浮层跟着手指一起在停靠位与全屏位之间插值（progress 1 = 全屏位）。
-     * 和右侧画面用的是同一个进度，松手后就从当前位置接着走完。
+     * 拖动期间不逐帧改字号，避免每帧触发文字重排掉帧。
      */
     fun setDockDragProgress(progress: Float) {
         if (!docked || !isShown) return
         val p = progress.coerceIn(0f, 1f)
         dockDragging = true
         cancelDockAnimation()
-        setDockLayout((dockedLeftInset * (1f - p)).roundToInt(), p)
+        setDockLayout((dockedLeftInset * (1f - p)).roundToInt(), p, updateTextSize = false)
     }
 
     /** 左滑没到收起线、松手退回：浮层跟着画面一起滑回停靠位 */
     fun cancelDockDrag() {
         dockDragging = false
         if (!docked) return
-        animateDockingLayout(targetInset = dockedLeftInset, targetFraction = 0f)
+        animateDockingLayout(
+            targetInset = dockedLeftInset,
+            targetFraction = 0f,
+            durationMs = Motion.DRAWER_SNAP_BACK_MS,
+        )
     }
 
     fun hide(immediate: Boolean = false) {
@@ -544,18 +558,18 @@ class ProgramOverlay(private val context: Context) {
             bottomBar.animate().cancel()
             topBar.animate()
                 .translationY(-barSlidePx)
-                .setDuration(FADE_OUT_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.OVERLAY_FADE_OUT_MS)
+                .setInterpolator(Motion.FLUID_IN_OUT)
                 .start()
             bottomBar.animate()
                 .translationY(barSlidePx)
-                .setDuration(FADE_OUT_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.OVERLAY_FADE_OUT_MS)
+                .setInterpolator(Motion.FLUID_IN_OUT)
                 .start()
             root.animate()
                 .alpha(0f)
-                .setDuration(FADE_OUT_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.OVERLAY_FADE_OUT_MS)
+                .setInterpolator(Motion.FLUID_IN_OUT)
                 .withEndAction {
                     if (!isShown) {
                         root.visibility = View.GONE
@@ -592,7 +606,11 @@ class ProgramOverlay(private val context: Context) {
             topBar.animate().cancel()
             topBar.translationY = 0f
             if (root.alpha < 1f) {
-                root.animate().alpha(1f).setDuration(FADE_IN_MS).start()
+                root.animate()
+                    .alpha(1f)
+                    .setDuration(Motion.OVERLAY_FADE_IN_MS)
+                    .setInterpolator(Motion.FLUID_OUT)
+                    .start()
             }
             animateInfoAlpha(1f)
         } else if (!wasShown || root.alpha < 1f) {
@@ -605,18 +623,18 @@ class ProgramOverlay(private val context: Context) {
             }
             topBar.animate()
                 .translationY(0f)
-                .setDuration(FADE_IN_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.OVERLAY_FADE_IN_MS)
+                .setInterpolator(Motion.FLUID_OUT)
                 .start()
             bottomBar.animate()
                 .translationY(0f)
-                .setDuration(FADE_IN_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.OVERLAY_FADE_IN_MS)
+                .setInterpolator(Motion.FLUID_OUT)
                 .start()
             root.animate()
                 .alpha(1f)
-                .setDuration(FADE_IN_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.OVERLAY_FADE_IN_MS)
+                .setInterpolator(Motion.FLUID_OUT)
                 .start()
         }
         handler.removeCallbacks(clockTickRunnable)
@@ -656,9 +674,10 @@ class ProgramOverlay(private val context: Context) {
             return
         }
         val from = infoAlpha
+        val entering = target > from
         val animator = ValueAnimator.ofFloat(from, target).apply {
-            duration = if (target > from) FADE_IN_MS else FADE_OUT_MS
-            interpolator = DecelerateInterpolator(1.6f)
+            duration = if (entering) Motion.OVERLAY_FADE_IN_MS else Motion.OVERLAY_FADE_OUT_MS
+            interpolator = if (entering) Motion.FLUID_OUT else Motion.FLUID_IN_OUT
             addUpdateListener { applyInfoAlpha(it.animatedValue as Float) }
         }
         animator.start()
@@ -691,10 +710,14 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 停靠和归位共用：左边距和停靠程度（字号、内边距、遮罩）一起按同一条 200 ms 曲线走，
-     * 和右侧画面在预览位和全屏之间的过渡同步，看起来就是浮层「归位」。
+     * 停靠和归位共用：左边距和停靠程度（内边距、遮罩、胶囊底色）一起按同一条丝滑曲线走，
+     * 动画途中不逐帧改字号，避免每帧触发文字重排掉帧，落位后精确对齐字号。
      */
-    private fun animateDockingLayout(targetInset: Int, targetFraction: Float) {
+    private fun animateDockingLayout(
+        targetInset: Int,
+        targetFraction: Float,
+        durationMs: Long,
+    ) {
         cancelDockAnimation()
         val lp = root.layoutParams as? FrameLayout.LayoutParams ?: return
         val startInset = lp.leftMargin
@@ -703,14 +726,19 @@ class ProgramOverlay(private val context: Context) {
             applyDockingLayout()
             return
         }
+        // 往停靠位收窄时先切到紧凑字号，防止动画途中宽字挤出右侧；归位时等落位再切回全屏字号
+        if (targetFraction < startFraction) {
+            applyTextSizes(targetFraction)
+        }
         dockAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = DOCK_MORPH_MS
-            interpolator = DecelerateInterpolator(1.6f)
+            duration = durationMs
+            interpolator = Motion.FLUID_OUT
             addUpdateListener { anim ->
                 val t = anim.animatedValue as Float
                 setDockLayout(
                     (startInset + (targetInset - startInset) * t).roundToInt(),
                     startFraction + (targetFraction - startFraction) * t,
+                    updateTextSize = false,
                 )
             }
             addListener(object : AnimatorListenerAdapter() {
@@ -731,20 +759,24 @@ class ProgramOverlay(private val context: Context) {
         animator.cancel()
     }
 
-    /** 一处同时改左边距和停靠程度：逐帧调用时不会出现位置和字号各走各的 */
-    private fun setDockLayout(leftMarginPx: Int, fraction: Float) {
+    /** 一处同时改左边距和停靠程度：逐帧调用时不会出现位置和内边距各走各的 */
+    private fun setDockLayout(
+        leftMarginPx: Int,
+        fraction: Float,
+        updateTextSize: Boolean = true,
+    ) {
         val lp = root.layoutParams as? FrameLayout.LayoutParams
         if (lp != null && lp.leftMargin != leftMarginPx) {
             lp.leftMargin = leftMarginPx
             root.layoutParams = lp
         }
-        applyLayoutDensity(fraction)
+        applyLayoutDensity(fraction, updateTextSize = updateTextSize)
     }
 
     /**
      * @param fraction 0 = 停靠（紧凑字号、贴右侧、不要遮罩），1 = 全屏铺满；中间值用于停靠和归位的过渡。
      */
-    private fun applyLayoutDensity(fraction: Float) {
+    private fun applyLayoutDensity(fraction: Float, updateTextSize: Boolean = true) {
         val f = fraction.coerceIn(0f, 1f)
         dockFraction = f
         val leftPad = lerpDp(COMPACT_LEFT_PADDING_DP, FULL_H_PADDING_DP, f)
@@ -770,17 +802,23 @@ class ProgramOverlay(private val context: Context) {
         topBar.setPadding(leftPad, topPad, rightPad, topTail)
         bottomBar.setPadding(leftPad, bottomHead, rightPad, bottomPad)
 
+        if (updateTextSize) {
+            applyTextSizes(f)
+        }
+    }
+
+    private fun applyTextSizes(fraction: Float) {
         channelNameView.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
-            lerpSp(CHANNEL_COMPACT_TEXT_SP, CHANNEL_TEXT_SP, f),
+            lerpSp(CHANNEL_COMPACT_TEXT_SP, CHANNEL_TEXT_SP, fraction),
         )
         clockView.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
-            lerpSp(CLOCK_COMPACT_TEXT_SP, CLOCK_TEXT_SP, f),
+            lerpSp(CLOCK_COMPACT_TEXT_SP, CLOCK_TEXT_SP, fraction),
         )
         programTitleView.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
-            lerpSp(PROGRAM_COMPACT_TEXT_SP, PROGRAM_TEXT_SP, f),
+            lerpSp(PROGRAM_COMPACT_TEXT_SP, PROGRAM_TEXT_SP, fraction),
         )
     }
 
@@ -981,7 +1019,6 @@ class ProgramOverlay(private val context: Context) {
         private var progress: Float = 0f
         private var targetProgress: Float = 0f
         private var animator: ValueAnimator? = null
-        private val smoothInterpolator = DecelerateInterpolator(1.6f)
         private val rect = RectF()
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = TRACK_COLOR
@@ -1009,8 +1046,8 @@ class ProgramOverlay(private val context: Context) {
                 return
             }
             animator = ValueAnimator.ofFloat(progress, clamped).apply {
-                duration = PROGRESS_SMOOTH_MS
-                interpolator = smoothInterpolator
+                duration = Motion.PROGRESS_SMOOTH_MS
+                interpolator = Motion.FLUID_OUT
                 addUpdateListener { anim ->
                     progress = anim.animatedValue as Float
                     invalidate()
@@ -1064,12 +1101,8 @@ class ProgramOverlay(private val context: Context) {
         private const val MINUTE_MS = 60_000L
         /** 对齐到下一分钟时多等一点点，免得刚好在整分前一瞬触发、显示上一分钟 */
         private const val CLOCK_TICK_SLACK_MS = 50L
-        /** 停靠/归位：和侧边栏滑入滑出、画面放大缩回同一条 200 ms，改要一起改 */
-        private const val DOCK_MORPH_MS = 200L
         /** 侧边栏收起、浮层归位落位后还显示多久再淡出 */
         private const val HOME_LINGER_MS = 1000L
-        private const val FADE_IN_MS = 160L
-        private const val FADE_OUT_MS = 220L
 
         private const val MIN_DOCKED_WIDTH_DP = 240
         private const val FULL_H_PADDING_DP = 32
@@ -1086,9 +1119,8 @@ class ProgramOverlay(private val context: Context) {
         private const val PROGRESS_HEIGHT_DP = 4
 
         private const val CHANNEL_TEXT_SP = 25f
-        private const val BAR_SLIDE_DP = 8
+        private const val BAR_SLIDE_DP = 12
         private const val STATUS_PULSE_MS = 1200L
-        private const val PROGRESS_SMOOTH_MS = 180L
         private const val CHANNEL_COMPACT_TEXT_SP = 21f
         private const val CLOCK_TEXT_SP = 23f
         private const val CLOCK_COMPACT_TEXT_SP = 19f

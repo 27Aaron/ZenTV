@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import android.widget.ImageView
+import com.zentv.app.Motion
 import java.lang.ref.WeakReference
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -29,7 +30,6 @@ object SnapshotLoader {
     private const val MAX_IMAGE_BYTES = 512 * 1024
     private const val MAX_DECODE_WIDTH = 320
     private const val MAX_DECODE_HEIGHT = 180
-    private const val FADE_IN_MS = 120L
 
     private class CachedBitmap(val bitmap: Bitmap, val fetchedAtMs: Long)
 
@@ -119,7 +119,11 @@ object SnapshotLoader {
         }
         target.alpha = 0f
         target.setImageBitmap(bitmap)
-        target.animate().alpha(1f).setDuration(FADE_IN_MS).start()
+        target.animate()
+            .alpha(1f)
+            .setDuration(Motion.THUMB_FADE_IN_MS)
+            .setInterpolator(Motion.FLUID_OUT)
+            .start()
     }
 
     private fun clearBitmap(target: ImageView) {

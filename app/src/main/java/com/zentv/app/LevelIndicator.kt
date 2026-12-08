@@ -12,7 +12,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -84,7 +83,6 @@ internal class LevelIndicator(context: Context) : View(context) {
     private var fractionAnimator: ValueAnimator? = null
 
     private val hideRunnable = Runnable { fadeOut() }
-    private val fadeInterpolator = DecelerateInterpolator(1.6f)
 
     init {
         visibility = View.GONE
@@ -199,8 +197,8 @@ internal class LevelIndicator(context: Context) : View(context) {
             displayFraction = nextFraction
         } else if (displayFraction != nextFraction) {
             fractionAnimator = ValueAnimator.ofFloat(displayFraction, nextFraction).apply {
-                duration = BAR_SMOOTH_MS
-                interpolator = fadeInterpolator
+                duration = Motion.HUD_BAR_SMOOTH_MS
+                interpolator = Motion.FLUID_OUT
                 addUpdateListener { anim ->
                     displayFraction = anim.animatedValue as Float
                     invalidate()
@@ -223,8 +221,8 @@ internal class LevelIndicator(context: Context) : View(context) {
             .scaleX(1f)
             .scaleY(1f)
             .translationY(0f)
-            .setDuration(FADE_IN_MS)
-            .setInterpolator(fadeInterpolator)
+            .setDuration(Motion.HUD_FADE_IN_MS)
+            .setInterpolator(Motion.FLUID_SPRING)
             .start()
         invalidate()
     }
@@ -265,8 +263,8 @@ internal class LevelIndicator(context: Context) : View(context) {
             .scaleX(EXIT_SCALE)
             .scaleY(EXIT_SCALE)
             .translationY(-dpF(EXIT_SHIFT_DP))
-            .setDuration(FADE_OUT_MS)
-            .setInterpolator(fadeInterpolator)
+            .setDuration(Motion.HUD_FADE_OUT_MS)
+            .setInterpolator(Motion.FLUID_IN_OUT)
             .withEndAction {
                 if (alpha == 0f) {
                     visibility = View.GONE
@@ -287,13 +285,10 @@ internal class LevelIndicator(context: Context) : View(context) {
         const val BAR_VALUE_GAP_DP = 8f
         const val VALUE_SLOT_WIDTH_DP = 28f
         const val BAR_HEIGHT_DP = 4f
-        const val BAR_SMOOTH_MS = 90L
         const val HIDE_DELAY_MS = 900L
-        const val FADE_IN_MS = 130L
-        const val FADE_OUT_MS = 180L
-        const val ENTRY_SCALE = 0.96f
-        const val EXIT_SCALE = 0.97f
-        const val ENTRY_SHIFT_DP = 8f
+        const val ENTRY_SCALE = 0.94f
+        const val EXIT_SCALE = 0.96f
+        const val ENTRY_SHIFT_DP = 10f
         const val EXIT_SHIFT_DP = 6f
         const val PILL_COLOR = 0xD40A0A0A.toInt()
         const val STROKE_COLOR = 0x29FFFFFF

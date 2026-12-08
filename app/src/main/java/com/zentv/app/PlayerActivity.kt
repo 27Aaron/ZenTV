@@ -33,7 +33,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -106,8 +105,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var previewTargetShrunk: Boolean? = null
     private var lastVideoRect: VideoRect? = null
     private var previewCornerRadiusPx = 0f
-    private val previewMorphInterpolator = DecelerateInterpolator(1.6f)
-    private val cardFadeInterpolator = DecelerateInterpolator(1.6f)
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable { hideChannelCard() }
@@ -271,7 +268,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onDragCanceled = {
                 drawerDragging = false
                 programOverlay.cancelDockDrag()
-                updatePreviewBounds(shrunk = true, animate = true)
+                updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_SNAP_BACK_MS)
             },
         )
         created.setDefinitions(lastDefinitions, lastActualFn)
@@ -548,7 +545,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             channelDrawer?.finishPullOpen(commit)
             if (!commit) {
                 programOverlay.cancelPullDock()
-                updatePreviewBounds(shrunk = false, animate = true)
+                updatePreviewBounds(shrunk = false, animate = true, durationMs = Motion.DRAWER_SNAP_BACK_MS)
             }
             pullOpenFraction = 0f
             pullCrossedThreshold = false
@@ -763,8 +760,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(CARD_FADE_MS)
-            .setInterpolator(cardFadeInterpolator)
+            .setDuration(Motion.CARD_FADE_IN_MS)
+            .setInterpolator(Motion.FLUID_SPRING)
             .start()
         handler.postDelayed(hideTouchGuideRunnable, TOUCH_GUIDE_DURATION_MS)
     }
@@ -785,7 +782,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .scaleX(CARD_ENTRY_SCALE)
             .scaleY(CARD_ENTRY_SCALE)
             .setDuration(TOUCH_GUIDE_FADE_MS)
-            .setInterpolator(cardFadeInterpolator)
+            .setInterpolator(Motion.FLUID_IN_OUT)
             .withEndAction {
                 if (touchGuide.alpha == 0f) {
                     touchGuide.visibility = View.GONE
@@ -1127,7 +1124,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cover.animate().cancel()
         cover.animate()
             .alpha(0f)
-            .setDuration(COVER_FADE_MS)
+            .setDuration(Motion.COVER_FADE_MS)
+            .setInterpolator(Motion.FLUID_IN_OUT)
             .withEndAction {
                 if (isPlaying) cover.visibility = View.GONE
             }
@@ -1185,10 +1183,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (open && channel != null) {
             levelIndicator.hide()
             hideCardIf(CardKind.TRANSIENT)
-            updatePreviewBounds(shrunk = true, animate = true)
+            updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_OPEN_MS)
             programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
         } else {
-            updatePreviewBounds(shrunk = false, animate = true)
+            updatePreviewBounds(shrunk = false, animate = true, durationMs = Motion.DRAWER_CLOSE_MS)
             programOverlay.setDocked(false, 0, null)
         }
     }
@@ -1226,10 +1224,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
      * 对象不变，ExoPlayer 不会因此重配解码器。Android 7 以前 SurfaceView 的窗口位置跟着 View 渲染
      * 异步更新，逐帧改尺寸会看到画面边缘跟不上，所以那些设备上仍然一步到位，只让侧边栏自己滑。
      */
-    private fun updatePreviewBounds(shrunk: Boolean, animate: Boolean = false) {
+    private fun updatePreviewBounds(
+        shrunk: Boolean,
+        animate: Boolean = false,
+        durationMs: Long = if (shrunk) Motion.DRAWER_OPEN_MS else Motion.DRAWER_CLOSE_MS,
+    ) {
         val rect = computePreviewRect(shrunk) ?: return
         val inFlight = previewAnimator?.isRunning == true
-        // 过渡途中同一目标又被要求一次（首帧回调常落在这 200 ms 里）：不打断，免得画面一顿
+        // 过渡途中同一目标又被要求一次（首帧回调常落在这段时间里）：不打断，免得画面一顿
         if (inFlight && previewTargetShrunk == shrunk && previewTargetRect == rect) return
         cancelPreviewAnimation()
         val from = lastVideoRect
@@ -1239,7 +1241,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             shouldMorphPreview(animate, inFlight, from, rect) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
         ) {
-            startPreviewMorph(from, rect, shrunk)
+            startPreviewMorph(from, rect, shrunk, durationMs)
             return
         }
         applyPreviewRect(rect)
@@ -1263,15 +1265,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     /** 从 [from] 过渡到 [rect]：圆角跟着矩形一起插值，遮罩样式切目标值 */
-    private fun startPreviewMorph(from: VideoRect, rect: VideoRect, shrunk: Boolean) {
+    private fun startPreviewMorph(
+        from: VideoRect,
+        rect: VideoRect,
+        shrunk: Boolean,
+        durationMs: Long,
+    ) {
         val toRadius = if (shrunk) dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f
         val fromRadius = previewCornerRadiusPx
         applyCoverStyle(shrunk)
         previewTargetRect = rect
         previewTargetShrunk = shrunk
         previewAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = PREVIEW_MORPH_MS
-            interpolator = previewMorphInterpolator
+            duration = durationMs
+            interpolator = Motion.FLUID_OUT
             addUpdateListener {
                 val fraction = it.animatedFraction
                 applyPreviewRect(lerpVideoRect(from, rect, fraction))
@@ -1414,8 +1421,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .translationY(0f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(CARD_FADE_MS)
-            .setInterpolator(cardFadeInterpolator)
+            .setDuration(Motion.CARD_FADE_IN_MS)
+            .setInterpolator(Motion.FLUID_SPRING)
             .start()
         if (durationMs > 0) handler.postDelayed(hideCardRunnable, durationMs)
     }
@@ -1449,8 +1456,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .translationY(dp(CARD_FADE_RISE_DP).toFloat())
             .scaleX(CARD_ENTRY_SCALE)
             .scaleY(CARD_ENTRY_SCALE)
-            .setDuration(CARD_FADE_MS)
-            .setInterpolator(cardFadeInterpolator)
+            .setDuration(Motion.CARD_FADE_OUT_MS)
+            .setInterpolator(Motion.FLUID_IN_OUT)
             .withEndAction {
                 if (cardKind == CardKind.NONE) {
                     channelCard.visibility = View.GONE
@@ -1579,8 +1586,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             } else {
                 pauseScrim.animate()
                     .alpha(1f)
-                    .setDuration(PAUSE_SCRIM_FADE_MS)
-                    .setInterpolator(cardFadeInterpolator)
+                    .setDuration(Motion.SCRIM_FADE_MS)
+                    .setInterpolator(Motion.FLUID_IN_OUT)
                     .start()
             }
         } else {
@@ -1591,8 +1598,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             } else {
                 pauseScrim.animate()
                     .alpha(0f)
-                    .setDuration(PAUSE_SCRIM_FADE_MS)
-                    .setInterpolator(cardFadeInterpolator)
+                    .setDuration(Motion.SCRIM_FADE_MS)
+                    .setInterpolator(Motion.FLUID_IN_OUT)
                     .withEndAction {
                         if (pauseScrim.alpha == 0f) pauseScrim.visibility = View.GONE
                     }
@@ -1842,14 +1849,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val TAG = "YspPlayer"
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
-        private const val COVER_FADE_MS = 150L
-        private const val PAUSE_SCRIM_FADE_MS = 180L
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
-        private const val CARD_FADE_MS = 120L
-        private const val CARD_FADE_RISE_DP = 6
+        private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
-        /** 画面在预览位和全屏之间过渡：和侧边栏滑入滑出、浮层停靠归位同一条 200 ms，改要一起改 */
-        private const val PREVIEW_MORPH_MS = 200L
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
         /** 主方向判定：纵向位移要是横向的 1.5 倍以上才算调亮度/音量 */
         private const val VERTICAL_DOMINANCE = 1.5f

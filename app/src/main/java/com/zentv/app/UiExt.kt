@@ -12,7 +12,6 @@ import android.view.SoundEffectConstants
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.view.animation.DecelerateInterpolator
 
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
@@ -57,8 +56,6 @@ fun View.hapticConfirm() {
     performHapticFeedback(constant)
 }
 
-private val pressScaleInterpolator = DecelerateInterpolator(1.6f)
-
 /** 手机端按压微缩放阻尼反馈；只观察触摸事件不消耗，点击和滚动照旧 */
 @SuppressLint("ClickableViewAccessibility")
 fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
@@ -70,8 +67,8 @@ fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
                 v.animate()
                     .scaleX(pressedScale)
                     .scaleY(pressedScale)
-                    .setDuration(60L)
-                    .setInterpolator(pressScaleInterpolator)
+                    .setDuration(Motion.PRESS_DOWN_MS)
+                    .setInterpolator(Motion.FLUID_OUT)
                     .start()
             }
 
@@ -80,8 +77,8 @@ fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
                 v.animate()
                     .scaleX(1f)
                     .scaleY(1f)
-                    .setDuration(110L)
-                    .setInterpolator(pressScaleInterpolator)
+                    .setDuration(Motion.PRESS_UP_MS)
+                    .setInterpolator(Motion.FLUID_SPRING)
                     .start()
             }
         }

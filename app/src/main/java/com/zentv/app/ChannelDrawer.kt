@@ -20,7 +20,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.VelocityTracker
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -101,12 +100,11 @@ class ChannelDrawer(
     private val tabIndicator: View
     private var tabIndicatorPositioned = false
 
-    private val slideInterpolator = DecelerateInterpolator(1.6f)
     private val viewConfig = ViewConfiguration.get(context)
     private val touchSlop = viewConfig.scaledTouchSlop
     private val minFlingVelocity = viewConfig.scaledMinimumFlingVelocity
     private val maxFlingVelocity = viewConfig.scaledMaximumFlingVelocity
-    private val wheelScroller = OverScroller(context)
+    private val wheelScroller = OverScroller(context, Motion.FLUID_OUT)
     private var wheelFlingActive = false
     private var wheelFlingLastY = 0
     private val wheelFlingRunnable = object : Runnable {
@@ -316,8 +314,9 @@ class ChannelDrawer(
             private fun snapBack() {
                 animate()
                     .translationX(0f)
-                    .setDuration(SNAP_BACK_MS)
-                    .setInterpolator(slideInterpolator)
+                    .setDuration(Motion.DRAWER_SNAP_BACK_MS)
+                    .setInterpolator(Motion.FLUID_OUT)
+                    .withLayer()
                     .start()
             }
 
@@ -533,9 +532,9 @@ class ChannelDrawer(
         val snappedTotal = (totalOffset / stepPx).roundToInt() * stepPx
         val snappedDeltaY = (snappedTotal - wheelTrack.translationY).roundToInt()
         if (snappedDeltaY == 0) return false
-        val duration = (abs(snappedDeltaY) * 1800f / abs(velocityY))
+        val duration = (abs(snappedDeltaY) * 2000f / abs(velocityY))
             .roundToInt()
-            .coerceIn(SLIDE_MS.toInt(), MAX_FLING_MS)
+            .coerceIn(Motion.WHEEL_STEP_MS.toInt(), MAX_FLING_MS)
         wheelScroller.abortAnimation()
         wheelScroller.startScroll(0, 0, 0, snappedDeltaY, duration)
         wheelFlingLastY = 0
@@ -637,8 +636,8 @@ class ChannelDrawer(
                                 // 不足 45% 不补切，由下面的动画回到对齐位置
                                 wheelTrack.animate()
                                     .translationY(0f)
-                                    .setDuration(SLIDE_MS)
-                                    .setInterpolator(slideInterpolator)
+                                    .setDuration(Motion.WHEEL_STEP_MS)
+                                    .setInterpolator(Motion.FLUID_OUT)
                                     .setUpdateListener { updateWheelSlotAlpha() }
                                     .withEndAction { updateWheelSlotAlpha() }
                                     .start()
@@ -665,8 +664,9 @@ class ChannelDrawer(
         }
         panel.animate()
             .translationX(0f)
-            .setDuration(OPEN_CLOSE_MS)
-            .setInterpolator(slideInterpolator)
+            .setDuration(Motion.DRAWER_OPEN_MS)
+            .setInterpolator(Motion.FLUID_OUT)
+            .withLayer()
             .start()
         if (!wasOpen) onVisibilityChanged(true)
     }
@@ -695,8 +695,9 @@ class ChannelDrawer(
             isOpen = true
             panel.animate()
                 .translationX(0f)
-                .setDuration(OPEN_CLOSE_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.DRAWER_OPEN_MS)
+                .setInterpolator(Motion.FLUID_OUT)
+                .withLayer()
                 .start()
             onVisibilityChanged(true)
         } else {
@@ -705,8 +706,9 @@ class ChannelDrawer(
             settingsPanel.setVisible(false)
             panel.animate()
                 .translationX(-panelWidth.toFloat())
-                .setDuration(SNAP_BACK_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.DRAWER_SNAP_BACK_MS)
+                .setInterpolator(Motion.FLUID_OUT)
+                .withLayer()
                 .withEndAction {
                     if (!isOpen) root.visibility = View.GONE
                 }
@@ -763,8 +765,9 @@ class ChannelDrawer(
         } else if (root.visibility == View.VISIBLE) {
             panel.animate()
                 .translationX(-panelWidth.toFloat())
-                .setDuration(OPEN_CLOSE_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.DRAWER_CLOSE_MS)
+                .setInterpolator(Motion.FLUID_OUT)
+                .withLayer()
                 .withEndAction {
                     if (!isOpen) root.visibility = View.GONE
                 }
@@ -876,7 +879,7 @@ class ChannelDrawer(
             delta = delta,
             animate = true,
             preview = true,
-            slideDurationMs = if (rapid) SLIDE_RAPID_MS else SLIDE_MS,
+            slideDurationMs = if (rapid) Motion.WHEEL_RAPID_MS else Motion.WHEEL_STEP_MS,
         )
     }
 
@@ -884,7 +887,7 @@ class ChannelDrawer(
         delta: Int,
         animate: Boolean,
         preview: Boolean,
-        slideDurationMs: Long = SLIDE_MS,
+        slideDurationMs: Long = Motion.WHEEL_STEP_MS,
     ) {
         val count = activeChannels.size
         if (count == 0) return
@@ -903,7 +906,7 @@ class ChannelDrawer(
             wheelTrack.animate()
                 .translationY(0f)
                 .setDuration(slideDurationMs)
-                .setInterpolator(slideInterpolator)
+                .setInterpolator(Motion.FLUID_OUT)
                 .setUpdateListener { updateWheelSlotAlpha() }
                 .withEndAction { updateWheelSlotAlpha() }
                 .start()
@@ -1100,10 +1103,11 @@ class ChannelDrawer(
     }
 
     private fun renderActiveGroup(transitionDirection: Int = 0) {
+        val animateTabColor = transitionDirection != 0
         groupTabs.forEachIndexed { index, tab ->
-            // 选中的分组红字加粗；短底杠由共享的 tabIndicator 滑行指示
+            // 选中的分组红字加粗；短底杠由共享的 tabIndicator 弹性滑行指示
             val marked = index == activeGroupIndex
-            tab.label.setTextColor(if (marked) BRAND_RED else Color.WHITE)
+            Motion.animateTextColor(tab.label, if (marked) BRAND_RED else Color.WHITE, animate = animateTabColor)
             tab.label.setTypeface(null, if (marked) Typeface.BOLD else Typeface.NORMAL)
         }
         updateTabIndicator(
@@ -1150,8 +1154,9 @@ class ChannelDrawer(
             enteringView.animate()
                 .translationX(0f)
                 .alpha(1f)
-                .setDuration(GROUP_SWITCH_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.GROUP_SWITCH_MS)
+                .setInterpolator(Motion.FLUID_OUT)
+                .withLayer()
                 .start()
         }
     }
@@ -1439,7 +1444,8 @@ class ChannelDrawer(
             if (animate && tabIndicator.visibility == View.VISIBLE && tabIndicator.alpha > 0f) {
                 tabIndicator.animate()
                     .alpha(0f)
-                    .setDuration(TAB_INDICATOR_FADE_MS)
+                    .setDuration(Motion.INDICATOR_FADE_MS)
+                    .setInterpolator(Motion.FLUID_IN_OUT)
                     .withEndAction {
                         if (tabIndicator.alpha == 0f) tabIndicator.visibility = View.INVISIBLE
                     }
@@ -1463,19 +1469,22 @@ class ChannelDrawer(
         if (wasHidden) {
             tabIndicator.translationX = targetX
             tabIndicator.alpha = 0f
+            tabIndicator.scaleX = 0.6f
             tabIndicator.visibility = View.VISIBLE
             tabIndicator.animate()
                 .alpha(1f)
-                .setDuration(TAB_INDICATOR_FADE_MS)
-                .setInterpolator(slideInterpolator)
+                .scaleX(1f)
+                .setDuration(Motion.INDICATOR_FADE_MS)
+                .setInterpolator(Motion.FLUID_OUT)
                 .start()
         } else {
             tabIndicator.visibility = View.VISIBLE
+            tabIndicator.scaleX = 1f
             tabIndicator.animate()
                 .translationX(targetX)
                 .alpha(1f)
-                .setDuration(TAB_INDICATOR_MS)
-                .setInterpolator(slideInterpolator)
+                .setDuration(Motion.INDICATOR_SLIDE_MS)
+                .setInterpolator(Motion.FLUID_SPRING)
                 .start()
         }
     }
@@ -1558,22 +1567,14 @@ class ChannelDrawer(
     }
 
     companion object {
-        /** 面板滑入滑出，和右侧画面（PREVIEW_MORPH_MS）、停靠浮层（DOCK_MORPH_MS）同一条 200 ms，改要一起改 */
-        private const val OPEN_CLOSE_MS = 200L
-        /** 滚轮松手对格位（纵向），跟上面那套开合编排无关，要更跟手 */
-        private const val SLIDE_MS = 150L
-        /** 遥控器长按连续翻台时缩短单步动画时长，避免动画堆积拖尾 */
-        private const val SLIDE_RAPID_MS = 75L
-        /** 滚轮惯性滑行上限：最多滑 12 行、不超过 650 ms，既顺滑又不至于停不下来 */
+        /** 滚轮惯性滑行上限：最多滑 12 行、不超过 780 ms，尾端减速更柔和 */
         private const val MAX_FLING_ROWS = 12
-        private const val MAX_FLING_MS = 650
+        private const val MAX_FLING_MS = 780
         /** 面板左滑收起：纵向位移是横向的 1.5 倍以上就归滚轮，不拦 */
         private const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */
         private const val CLOSE_DRAG_FRACTION = 0.25f
         private const val CLOSE_FLING_VELOCITY = 700f
-        /** 没到收起线松手退回：面板比画面/浮层（200 ms）稍快一点回位，手感更利落 */
-        private const val SNAP_BACK_MS = 150L
         private const val PROGRESS_TICK_MS = 15_000L
         private const val MINUTES_PER_DAY = 24 * 60L
 
@@ -1617,10 +1618,7 @@ class ChannelDrawer(
         private const val MINI_TRACK_COLOR = 0x55FFFFFF
 
         private const val TAB_TEXT_SP = 17f
-        private const val TAB_INDICATOR_MS = 160L
-        private const val TAB_INDICATOR_FADE_MS = 100L
-        private const val GROUP_SWITCH_MS = 140L
-        private const val GROUP_SWITCH_SHIFT_DP = 14
+        private const val GROUP_SWITCH_SHIFT_DP = 18
         private const val SHORT_BAR_W_DP = 14
         private const val SHORT_BAR_H_DP = 2
 
