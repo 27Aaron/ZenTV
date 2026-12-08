@@ -82,6 +82,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var clockMode = ClockMode.HIDDEN
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
+    private lateinit var pauseScrim: View
     private lateinit var statusTitle: TextView
     private lateinit var statusSubtitle: TextView
     private lateinit var statusAccent: View
@@ -425,7 +426,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             visibility = View.GONE
         }
 
+        pauseScrim = View(this).apply {
+            setBackgroundColor(PAUSE_SCRIM_COLOR)
+            isClickable = false
+            isFocusable = false
+            alpha = 0f
+            visibility = View.GONE
+        }
+
         root.addView(player.view, fullScreenParams())
+        root.addView(pauseScrim, fullScreenParams())
         root.addView(cover, fullScreenParams())
         root.addView(createTouchOverlay(), fullScreenParams())
         levelIndicator = LevelIndicator(this).apply {
@@ -1128,6 +1138,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     ) {
         cancelDelayedRetry()
         cancelSwitchHint()
+        setPauseScrimVisible(false, immediate = true)
         clearStickyCard()
         isPlaying = false
         loadingChannelPid = channel.pid
@@ -1148,6 +1159,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         Log.e(TAG, "can't play, cKey engine unavailable: $reason")
         cancelDelayedRetry()
         cancelSwitchHint()
+        setPauseScrimVisible(false, immediate = true)
         clearStickyCard()
         isPlaying = false
         loadingChannelPid = null
@@ -1534,6 +1546,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     override fun onPausedByOtherApp() {
         if (!resumed || isFinishing || isDestroyed) return
+        setPauseScrimVisible(true)
         showChannelCard(pausedText(), CardKind.PAUSED, 0)
     }
 
@@ -1544,8 +1557,44 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         // 系统没把音频焦点还回来时 playWhenReady 仍是 false（ExoPlayer 同步更新）：
         // 别把暂停卡片藏了，也别吞掉这次按键，否则用户按返回都退不出去
         if (!player.playWhenReady) return false
+        setPauseScrimVisible(false)
         hideCardIf(CardKind.PAUSED)
         return true
+    }
+
+    /** 音频焦点暂停时叠一层 30% 柔和暗幕，一眼区分“主动暂停”与“画面卡住” */
+    private fun setPauseScrimVisible(visible: Boolean, immediate: Boolean = false) {
+        pauseScrim.animate().cancel()
+        if (visible) {
+            if (pauseScrim.visibility != View.VISIBLE) {
+                pauseScrim.alpha = 0f
+                pauseScrim.visibility = View.VISIBLE
+            }
+            if (immediate) {
+                pauseScrim.alpha = 1f
+            } else {
+                pauseScrim.animate()
+                    .alpha(1f)
+                    .setDuration(PAUSE_SCRIM_FADE_MS)
+                    .setInterpolator(cardFadeInterpolator)
+                    .start()
+            }
+        } else {
+            if (pauseScrim.visibility != View.VISIBLE) return
+            if (immediate) {
+                pauseScrim.alpha = 0f
+                pauseScrim.visibility = View.GONE
+            } else {
+                pauseScrim.animate()
+                    .alpha(0f)
+                    .setDuration(PAUSE_SCRIM_FADE_MS)
+                    .setInterpolator(cardFadeInterpolator)
+                    .withEndAction {
+                        if (pauseScrim.alpha == 0f) pauseScrim.visibility = View.GONE
+                    }
+                    .start()
+            }
+        }
     }
 
     override fun onStalled() {
@@ -1559,6 +1608,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun clearStickyCard() {
+        setPauseScrimVisible(false)
         hideCardIf(CardKind.STALLED)
         hideCardIf(CardKind.PAUSED)
     }
@@ -1607,6 +1657,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun showCopyrightRestricted(channel: Channel) {
         cancelDelayedRetry()
         cancelSwitchHint()
+        setPauseScrimVisible(false, immediate = true)
         clearStickyCard()
         player.stop()
         isPlaying = false
@@ -1639,6 +1690,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun recover(channel: Channel, retryTitle: String) {
         cancelDelayedRetry()
         cancelSwitchHint()
+        setPauseScrimVisible(false, immediate = true)
         clearStickyCard()
         // 这一次起播已经结束（下面要么立刻重来，要么进入退避等待）；用户再点同一个台应该重新取流
         loadingChannelPid = null
@@ -1732,6 +1784,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(singleTapOpenDrawerRunnable)
         cancelDelayedRetry()
         cancelSwitchHint()
+        setPauseScrimVisible(false, immediate = true)
         clearStickyCard()
         hideTouchGuide(immediate = true)
         channelDrawer?.let {
@@ -1786,6 +1839,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
         private const val COVER_FADE_MS = 150L
+        private const val PAUSE_SCRIM_FADE_MS = 180L
+        private const val PAUSE_SCRIM_COLOR = 0x4D000000
         private const val CARD_FADE_MS = 120L
         private const val CARD_FADE_RISE_DP = 6
         private const val CARD_ENTRY_SCALE = 0.94f
