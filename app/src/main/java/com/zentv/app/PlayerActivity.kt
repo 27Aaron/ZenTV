@@ -498,6 +498,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     @SuppressLint("ClickableViewAccessibility")
     private fun createTouchOverlay(): View {
         val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        val verticalEdgeGuard = dp(EDGE_GESTURE_GUARD_DP).toFloat()
         var downX = 0f
         var downY = 0f
         var mode = TOUCH_IDLE
@@ -563,14 +564,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         val dx = event.x - downX
                         val dy = event.y - downY
                         if (mode == TOUCH_IDLE && (abs(dx) > slop || abs(dy) > slop)) {
+                            val inVerticalDeadZone = downY < verticalEdgeGuard || downY > v.height - verticalEdgeGuard
                             mode = when {
                                 abs(dy) > abs(dx) * VERTICAL_DOMINANCE -> {
-                                    startBrightness = currentBrightness()
-                                    startVolume = currentVolume()
-                                    lastBrightnessPercent = (startBrightness * 100).roundToInt()
-                                    lastVolumeLevel = startVolume
-                                    if (onLeftHalf) showBrightness(startBrightness) else showVolume(startVolume)
-                                    TOUCH_LEVEL
+                                    if (inVerticalDeadZone) {
+                                        // 顶/底边缘留给系统通知栏和返回桌面手势，避免顺手把亮度或音量拉歪
+                                        TOUCH_IGNORED
+                                    } else {
+                                        startBrightness = currentBrightness()
+                                        startVolume = currentVolume()
+                                        lastBrightnessPercent = (startBrightness * 100).roundToInt()
+                                        lastVolumeLevel = startVolume
+                                        if (onLeftHalf) showBrightness(startBrightness) else showVolume(startVolume)
+                                        TOUCH_LEVEL
+                                    }
                                 }
 
                                 dx > 0f && abs(dx) > abs(dy) * VERTICAL_DOMINANCE -> {
@@ -1713,6 +1720,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val TOUCH_DRAWER = 3
         private const val PULL_OPEN_FRACTION = 0.25f
         private const val PULL_OPEN_VELOCITY = 700f
+        /** 顶/底 32dp 留给系统状态栏与导航手势，不触发亮度/音量调节 */
+        private const val EDGE_GESTURE_GUARD_DP = 32
         private const val LEVEL_INDICATOR_OFFSET_DP = 36
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L
