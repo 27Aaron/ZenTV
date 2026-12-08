@@ -1009,9 +1009,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         selectAspectMode(next)
         val label = when (next) {
-            AspectMode.FIT -> "适应屏幕"
-            AspectMode.CROP -> "裁剪铺满"
-            AspectMode.STRETCH -> "拉伸铺满"
+            AspectMode.FIT -> "适应"
+            AspectMode.CROP -> "铺满"
+            AspectMode.STRETCH -> "拉伸"
         }
         showChannelCard("画面比例：$label", CardKind.TRANSIENT, ASPECT_HINT_DURATION_MS)
     }

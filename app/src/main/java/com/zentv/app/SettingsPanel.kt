@@ -787,9 +787,9 @@ internal class SettingsPanel(
         )
 
         private val ASPECT_OPTIONS = listOf(
-            AspectMode.FIT to "适应屏幕",
-            AspectMode.STRETCH to "拉伸铺满",
-            AspectMode.CROP to "裁剪铺满",
+            AspectMode.FIT to "适应",
+            AspectMode.STRETCH to "拉伸",
+            AspectMode.CROP to "铺满",
         )
 
         private val CLOCK_OPTIONS = listOf(
