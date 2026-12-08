@@ -1234,20 +1234,11 @@ class ChannelDrawer(
         selectGroup(next, direction = if (delta > 0) 1 else -1)
     }
 
-    /** 切换分组：电视上落到频道分组且当前播放台不在该组时，直接实时切到该组居中的第一个频道；手机上只是翻页 */
+    /** 切换分组：电视和手机都只翻页不顺手换台，避免从「央视」按右路过「卫视」去看「节目单」或「设置」时误切频道；切到新组后按上下键或确定键才换台 */
     private fun selectGroup(index: Int, direction: Int = 0) {
         val resolvedDir = if (direction != 0) direction else (index - activeGroupIndex).coerceIn(-1, 1)
         activeGroupIndex = index
         renderActiveGroup(transitionDirection = resolvedDir)
-        // 只在频道滚轮上预览；设置页和节目单页不是频道列表，落上去不换台
-        if (!isSettingsTab && !isCatchupTab && !selectOnTap) {
-            val target = activeChannels.getOrNull(centerChannelIndex)
-            if (target != null && target.pid != playingPid) {
-                playingPid = target.pid
-                bindWheelSlots()
-                onChannelPreview(target)
-            }
-        }
     }
 
     private fun resolveContainerWidth(availableWidthPx: Int = 0): Int =
