@@ -81,6 +81,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var clockMode = ClockMode.HIDDEN
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
+    private lateinit var coverContent: LinearLayout
     private lateinit var pauseScrim: View
     private lateinit var statusTitle: TextView
     private lateinit var statusSubtitle: TextView
@@ -380,7 +381,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             text = LOADING_SUBTITLE
         }
 
-        val coverContent = LinearLayout(this).apply {
+        coverContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(28), dp(24), dp(28), dp(24))
@@ -1261,10 +1262,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val fraction = progress.coerceIn(0f, 1f)
         applyPreviewRect(lerpVideoRect(shrunkRect, fullRect, fraction))
         setPreviewCornerRadius(dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() * (1f - fraction))
+        setCoverContentScale(COVER_SHRUNK_SCALE + (1f - COVER_SHRUNK_SCALE) * fraction)
         programOverlay.setDockDragProgress(fraction)
     }
 
-    /** 从 [from] 过渡到 [rect]：圆角跟着矩形一起插值，遮罩样式切目标值 */
+    /** 从 [from] 过渡到 [rect]：圆角和遮罩文案缩放跟着矩形一起插值，零跳变 */
     private fun startPreviewMorph(
         from: VideoRect,
         rect: VideoRect,
@@ -1273,7 +1275,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     ) {
         val toRadius = if (shrunk) dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f
         val fromRadius = previewCornerRadiusPx
-        applyCoverStyle(shrunk)
+        val fromScale = coverContent.scaleX
+        val toScale = if (shrunk) COVER_SHRUNK_SCALE else 1f
+        applyCoverBackground(shrunk)
         previewTargetRect = rect
         previewTargetShrunk = shrunk
         previewAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -1283,6 +1287,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 val fraction = it.animatedFraction
                 applyPreviewRect(lerpVideoRect(from, rect, fraction))
                 setPreviewCornerRadius(fromRadius + (toRadius - fromRadius) * fraction)
+                setCoverContentScale(fromScale + (toScale - fromScale) * fraction)
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
@@ -1322,26 +1327,24 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 圆角和遮罩样式一步到位；过渡途中只有圆角跟着矩形一起插值，字号切目标值 */
+    /** 圆角和遮罩样式一步到位；过渡途中圆角和文案缩放跟着矩形一起连续插值 */
     private fun applyPreviewStyle(shrunk: Boolean) {
         setPreviewCornerRadius(if (shrunk) dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f)
-        applyCoverStyle(shrunk)
+        applyCoverBackground(shrunk)
+        setCoverContentScale(if (shrunk) COVER_SHRUNK_SCALE else 1f)
     }
 
-    private fun applyCoverStyle(shrunk: Boolean) {
+    private fun applyCoverBackground(shrunk: Boolean) {
         if (shrunk) {
             cover.background = shrunkCoverBackground
         } else {
             cover.setBackgroundColor(Color.BLACK)
         }
-        statusTitle.setTextSize(
-            TypedValue.COMPLEX_UNIT_SP,
-            if (shrunk) COVER_TITLE_SHRUNK_SP else COVER_TITLE_FULL_SP,
-        )
-        statusSubtitle.setTextSize(
-            TypedValue.COMPLEX_UNIT_SP,
-            if (shrunk) COVER_SUB_SHRUNK_SP else COVER_SUB_FULL_SP,
-        )
+    }
+
+    private fun setCoverContentScale(scale: Float) {
+        coverContent.scaleX = scale
+        coverContent.scaleY = scale
     }
 
     private fun setPreviewCornerRadius(radiusPx: Float) {
@@ -1883,8 +1886,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val SHRUNK_COVER_COLOR = 0xFF121212.toInt()
         private const val COVER_TITLE_FULL_SP = 22f
         private const val COVER_SUB_FULL_SP = 15f
-        private const val COVER_TITLE_SHRUNK_SP = 17f
-        private const val COVER_SUB_SHRUNK_SP = 13f
+        private const val COVER_SHRUNK_SCALE = 0.80f
 
         private const val LOADING_SUBTITLE = "正在加载直播信号…"
         private const val COPYRIGHT_TITLE = "应版权方要求，暂停提供直播信号"

@@ -505,7 +505,7 @@ class ProgramOverlay(private val context: Context) {
         val p = progress.coerceIn(0f, 1f)
         dockDragging = true
         cancelDockAnimation()
-        setDockLayout((dockedLeftInset * (1f - p)).roundToInt(), p, updateTextSize = false)
+        setDockLayout((dockedLeftInset * (1f - p)).roundToInt(), p)
     }
 
     /** 左滑没到收起线、松手退回：浮层跟着画面一起滑回停靠位 */
@@ -710,8 +710,8 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 停靠和归位共用：左边距和停靠程度（内边距、遮罩、胶囊底色）一起按同一条丝滑曲线走，
-     * 动画途中不逐帧改字号，避免每帧触发文字重排掉帧，落位后精确对齐字号。
+     * 停靠和归位共用：左边距和停靠程度（内边距、遮罩、胶囊底色）一起按同一条丝滑曲线走；
+     * 停靠与全屏保持统一字号，过渡期间不改字号、零闪烁零重排。
      */
     private fun animateDockingLayout(
         targetInset: Int,
@@ -726,10 +726,6 @@ class ProgramOverlay(private val context: Context) {
             applyDockingLayout()
             return
         }
-        // 往停靠位收窄时先切到紧凑字号，防止动画途中宽字挤出右侧；归位时等落位再切回全屏字号
-        if (targetFraction < startFraction) {
-            applyTextSizes(targetFraction)
-        }
         dockAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = durationMs
             interpolator = Motion.FLUID_OUT
@@ -738,7 +734,6 @@ class ProgramOverlay(private val context: Context) {
                 setDockLayout(
                     (startInset + (targetInset - startInset) * t).roundToInt(),
                     startFraction + (targetFraction - startFraction) * t,
-                    updateTextSize = false,
                 )
             }
             addListener(object : AnimatorListenerAdapter() {
@@ -760,23 +755,19 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /** 一处同时改左边距和停靠程度：逐帧调用时不会出现位置和内边距各走各的 */
-    private fun setDockLayout(
-        leftMarginPx: Int,
-        fraction: Float,
-        updateTextSize: Boolean = true,
-    ) {
+    private fun setDockLayout(leftMarginPx: Int, fraction: Float) {
         val lp = root.layoutParams as? FrameLayout.LayoutParams
         if (lp != null && lp.leftMargin != leftMarginPx) {
             lp.leftMargin = leftMarginPx
             root.layoutParams = lp
         }
-        applyLayoutDensity(fraction, updateTextSize = updateTextSize)
+        applyLayoutDensity(fraction)
     }
 
     /**
-     * @param fraction 0 = 停靠（紧凑字号、贴右侧、不要遮罩），1 = 全屏铺满；中间值用于停靠和归位的过渡。
+     * @param fraction 0 = 停靠（贴右侧、不要遮罩），1 = 全屏铺满；中间值用于停靠和归位的过渡。
      */
-    private fun applyLayoutDensity(fraction: Float, updateTextSize: Boolean = true) {
+    private fun applyLayoutDensity(fraction: Float) {
         val f = fraction.coerceIn(0f, 1f)
         dockFraction = f
         val leftPad = lerpDp(COMPACT_LEFT_PADDING_DP, FULL_H_PADDING_DP, f)
@@ -785,48 +776,18 @@ class ProgramOverlay(private val context: Context) {
         val topTail = lerpDp(COMPACT_TOP_TAIL_DP, FULL_TOP_TAIL_DP, f)
         val bottomHead = lerpDp(COMPACT_BOTTOM_HEAD_DP, FULL_BOTTOM_HEAD_DP, f)
         val bottomPad = lerpDp(COMPACT_BOTTOM_PADDING_DP, BOTTOM_PADDING_DP, f)
-        // 停靠时不留羽化遮罩（面板就贴在右边，遮罩只会压暗视频）；归位途中按进度淡回来。
-        // 实际透明还要乘上 infoAlpha：常显时钟时浮层收起后遮罩和文字一起淡掉，只留时钟
+        // 始终保留遮罩对象只调 alpha，避免停靠/归位首尾帧反复切换 background 造成闪动
         dockScrimAlpha = (f * 255f).roundToInt()
-        if (dockScrimAlpha > 0) {
-            if (topBar.background !== topScrim) topBar.background = topScrim
-            if (bottomBar.background !== bottomScrim) bottomBar.background = bottomScrim
-        } else {
-            if (topBar.background != null) topBar.background = null
-            if (bottomBar.background != null) bottomBar.background = null
-        }
         applyInfoAlpha(infoAlpha)
         qualityBadgeBackground.setColor(lerpColor(QUALITY_BADGE_DOCKED_FILL, QUALITY_BADGE_FILL, f))
         qualityBadgeView.setTextColor(lerpColor(QUALITY_BADGE_DOCKED_TEXT, BADGE_TEXT_COLOR, f))
         progressBar.setTrackColor(lerpColor(TRACK_DOCKED_COLOR, TRACK_COLOR, f))
         topBar.setPadding(leftPad, topPad, rightPad, topTail)
         bottomBar.setPadding(leftPad, bottomHead, rightPad, bottomPad)
-
-        if (updateTextSize) {
-            applyTextSizes(f)
-        }
-    }
-
-    private fun applyTextSizes(fraction: Float) {
-        channelNameView.setTextSize(
-            TypedValue.COMPLEX_UNIT_SP,
-            lerpSp(CHANNEL_COMPACT_TEXT_SP, CHANNEL_TEXT_SP, fraction),
-        )
-        clockView.setTextSize(
-            TypedValue.COMPLEX_UNIT_SP,
-            lerpSp(CLOCK_COMPACT_TEXT_SP, CLOCK_TEXT_SP, fraction),
-        )
-        programTitleView.setTextSize(
-            TypedValue.COMPLEX_UNIT_SP,
-            lerpSp(PROGRAM_COMPACT_TEXT_SP, PROGRAM_TEXT_SP, fraction),
-        )
     }
 
     private fun lerpDp(compact: Int, full: Int, fraction: Float): Int =
         context.dp((compact + (full - compact) * fraction).roundToInt())
-
-    private fun lerpSp(compact: Float, full: Float, fraction: Float): Float =
-        compact + (full - compact) * fraction
 
     private fun lerpColor(compact: Int, full: Int, fraction: Float): Int =
         Color.argb(
@@ -1118,15 +1079,12 @@ class ProgramOverlay(private val context: Context) {
         private const val COMPACT_BOTTOM_PADDING_DP = 18
         private const val PROGRESS_HEIGHT_DP = 4
 
-        private const val CHANNEL_TEXT_SP = 25f
+        private const val CHANNEL_TEXT_SP = 21f
         private const val BAR_SLIDE_DP = 12
         private const val STATUS_PULSE_MS = 1200L
-        private const val CHANNEL_COMPACT_TEXT_SP = 21f
-        private const val CLOCK_TEXT_SP = 23f
-        private const val CLOCK_COMPACT_TEXT_SP = 19f
+        private const val CLOCK_TEXT_SP = 19f
         private const val BADGE_TEXT_SP = 11.5f
-        private const val PROGRAM_TEXT_SP = 20f
-        private const val PROGRAM_COMPACT_TEXT_SP = 18f
+        private const val PROGRAM_TEXT_SP = 18f
         private const val TIME_TEXT_SP = 15f
         private const val NEXT_TEXT_SP = 15f
 
