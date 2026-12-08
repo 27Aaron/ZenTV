@@ -46,6 +46,10 @@ object CKey {
     /** DLNA 通道的 flags，与普通网页通道不同（私有不可变，防止外部误改） */
     private val DLNA_FLAGS = intArrayOf(1, 0, 0)
 
+    /** 仅回看探针用：非空时覆盖 cKey flags（debug 包里由 PlaybackProbe 设置） */
+    @Volatile
+    internal var probeFlags: IntArray? = null
+
     /** 引擎偶尔给出一个短串（内部状态没就绪），隔一会儿重试，最多这么多次 */
     private const val GENERATE_ATTEMPTS = 12
     private const val GENERATE_RETRY_MS = 250L
@@ -225,6 +229,7 @@ object CKey {
 
     private fun call(fntick: Long, vid: String): String {
         if (!BssIdentity.apply()) Log.w(TAG, "identity fields not in place, the cKey may be rejected")
+        val flags = probeFlags ?: DLNA_FLAGS
         return try {
             CKeyFacade.getCKey(
                 staGuid,
@@ -233,8 +238,8 @@ object CKey {
                 APP_VER,
                 PLATFORM.toString(),
                 SDTFROM,
-                DLNA_FLAGS.copyOf(),
-                DLNA_FLAGS.size,
+                flags.copyOf(),
+                flags.size,
                 guard(fntick),
             )
         } catch (t: Throwable) {

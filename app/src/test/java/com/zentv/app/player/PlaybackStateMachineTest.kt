@@ -221,4 +221,37 @@ class PlaybackStateMachineTest {
             assertTrue(name.length in 1..IntentSanitizer.MAX_NAME_LENGTH)
         }
     }
+
+    @Test
+    fun seekStepsAccelerateWithKeyRepeat() {
+        // 按下 ±10 秒；按住连发 ±30，更久 ±60
+        assertEquals(10L, SeekSteps.stepSec(0))
+        assertEquals(30L, SeekSteps.stepSec(1))
+        assertEquals(30L, SeekSteps.stepSec(5))
+        assertEquals(60L, SeekSteps.stepSec(6))
+        assertEquals(60L, SeekSteps.stepSec(40))
+        // 异常输入按「按下」处理
+        assertEquals(10L, SeekSteps.stepSec(-3))
+    }
+
+    @Test
+    fun playbacktimeSanitizerAcceptsOnlyPointsInsideWindow() {
+        val now = 1_796_713_654L
+        val window = IntentSanitizer.CATCHUP_WINDOW_SEC
+        val lag = IntentSanitizer.CATCHUP_MIN_LAG_SEC
+        // 垃圾输入一律丢弃
+        for (raw in listOf(null, "", "   ", "abc", "1796706453;rm -rf", "1e6", "+86", "\n123")) {
+            assertNull("raw '$raw' 应被丢弃", IntentSanitizer.sanitizePlaybacktime(raw, now))
+        }
+        // 比直播头落后不足一档（未来 / 刚刚）：铸出来的还是「现在」，不收
+        assertNull(IntentSanitizer.sanitizePlaybacktime("${now + 3600}", now))
+        assertNull(IntentSanitizer.sanitizePlaybacktime("${now - lag + 1}", now))
+        // 恰好落后一档：收下
+        assertEquals(now - lag, IntentSanitizer.sanitizePlaybacktime("${now - lag}", now))
+        // 窗口外的老节目：最早收到 7 天整减一档
+        assertNull(IntentSanitizer.sanitizePlaybacktime("${now - window}", now))
+        assertEquals(now - window + lag, IntentSanitizer.sanitizePlaybacktime("${now - window + lag}", now))
+        // 窗口内的正常回看点：原样收下
+        assertEquals(now - 7200, IntentSanitizer.sanitizePlaybacktime(" ${now - 7200} ", now))
+    }
 }

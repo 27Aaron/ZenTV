@@ -48,6 +48,8 @@ import androidx.media3.common.util.UnstableApi
 import com.zentv.app.ckey.CKey
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.AutoStartMode
+import com.zentv.app.data.CatchupGuides
+import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.ClockMode
@@ -59,6 +61,7 @@ import com.zentv.app.data.YspClient
 import com.zentv.app.player.AudioCapability
 import com.zentv.app.player.CardKind
 import com.zentv.app.player.IntentSanitizer
+import com.zentv.app.player.SeekSteps
 import com.zentv.app.player.NativePlayer
 import com.zentv.app.player.QualityState
 import com.zentv.app.player.RetryBackoff
@@ -153,10 +156,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
      */
     private val rootReflowRunnable = Runnable { onRootSizeChanged() }
 
+    /** 遥控器左右键停手后自动生效的延迟提交（按确定键也可不等延迟立刻生效） */
+    private val seekCommitRunnable = Runnable { commitSeekMode() }
+
     /** 节目单到了刷新侧边栏和播放页浮层。存成变量，销毁时只清掉自己挂的那个 */
     private val guideListener: () -> Unit = {
         channelDrawer?.refreshPrograms()
+        channelDrawer?.refreshCatchup()
         programOverlay.refresh()
+        resolveCatchupTitle()
     }
 
     /** 网络一恢复就重连，不用干等退避计时。回调在系统线程上，转回主线程再动界面 */
@@ -186,6 +194,27 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var decoderMode: DecoderMode = DecoderMode.AUTO
     private var aspectMode: AspectMode = AspectMode.FIT
     private var cardKind: CardKind = CardKind.NONE
+
+    /**
+     * 回看会话：非空 = 正在放（或正在打开）的一路是回看，流的起点（服务器时间，秒）。
+     * 从节目片头出发；重连、退后台时把已播到的位置折进来，接着刚才的地方看，不回到片头。
+     */
+    private var catchupStreamStartAtSec: Long? = null
+
+    /** 回看那档节目的名字、开始时刻与时长：浮层的「回看」徽标和节目块用它（外部只带 playbacktime 时先空着） */
+    private var catchupTitle: String = ""
+    private var catchupProgramStartAtSec: Long = 0
+    private var catchupProgramDurationSec: Long = 0
+
+    /**
+     * 回看进度模式（电视遥控器左右键、手机拖动进度条圆球共用）：
+     * 圆球停在 [seekTargetSec]，可拖范围是浮层显示的那档节目的 [seekStartSec, seekEndSec]。
+     * 确定键/拖动松手从圆球位置起播，返回键/上/下键退出（换台顺带清回看状态）。
+     */
+    private var seekActive: Boolean = false
+    private var seekTargetSec: Long = 0
+    private var seekStartSec: Long = 0
+    private var seekEndSec: Long = 0
 
     private val retryBackoff = RetryBackoff()
     private lateinit var qualityState: QualityState
@@ -220,6 +249,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         val initialName = IntentSanitizer.sanitizeName(intent.getStringExtra(EXTRA_NAME), startChannel.name)
         val initialDefn = IntentSanitizer.sanitizeDefn(intent.getStringExtra(EXTRA_DEFN), Channels.lastDefn(this))
+        val requestedPlaybacktime = IntentSanitizer.sanitizePlaybacktime(
+            intent.getStringExtra(EXTRA_PLAYBACKTIME),
+            YspClient.serverNowSec(),
+        )
         channelIndex = Channels.indexOfPid(channels, startChannel.pid)
         qualityState = QualityState(initialDefn)
 
@@ -232,13 +265,27 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         clockMode = PlaybackSettings.clockMode(this)
         autoStartMode = PlaybackSettings.autoStartMode(this)
 
-        programOverlay = ProgramOverlay(this)
+        programOverlay = ProgramOverlay(this).apply {
+            // 手机拖动进度条松手：从圆球位置起播（seekCatchupTo 自己处理「推到直播边=回直播」）
+            onSeekCommitted = { target -> seekCatchupTo(target) }
+            // 进度模式被 60 秒看门狗或浮层收起取消：同步清掉页面按键态，免得后续按确定误跳旧位置
+            onSeekCanceled = {
+                handler.removeCallbacks(seekCommitRunnable)
+                seekActive = false
+            }
+            // 进度条上轻点（没拖动）：和全屏轻点一个待遇，开侧边栏
+            onBarTapped = { openDrawerFromTap() }
+            // 右下角「回到直播」（手机可点）
+            onLivePillTapped = { exitCatchupToLive() }
+        }
         ProgramGuide.onUpdated = guideListener
+        CatchupGuides.onUpdated = guideListener
         setContentView(buildContentView(initialName))
         applyClockMode()
         hideSystemBars()
 
         channels.getOrNull(channelIndex)?.let {
+            if (requestedPlaybacktime != null) beginCatchupState(requestedPlaybacktime)
             loadChannel(it, title = loadingTitle(initialName), subtitle = LOADING_SUBTITLE)
         }
     }
@@ -280,6 +327,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     showChannelCard("$action ${channel.name}", CardKind.TRANSIENT, FAVORITE_HINT_DURATION_MS)
                 }
             },
+            onCatchupProgramSelected = { pid, program -> selectCatchupFromDrawer(pid, program) },
+            onLiveSelected = { exitCatchupToLive() },
             onDragProgress = { applyDrawerDragProgress(it) },
             onDragCanceled = {
                 drawerDragging = false
@@ -293,6 +342,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         created.setClockMode(clockMode)
         created.setAutoStartMode(autoStartMode)
         created.setCutoutInsets(cutoutLeft, cutoutTop, cutoutBottom)
+        created.setWatchingCatchup(catchupStreamStartAtSec)
         drawerHost.addView(created.view, fullScreenParams())
         created.updateLayoutForScreenWidth(rootView.width)
         channelDrawer = created
@@ -330,12 +380,38 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 defnChanged = true
             }
         }
+        val playbacktime = IntentSanitizer.sanitizePlaybacktime(
+            intent.getStringExtra(EXTRA_PLAYBACKTIME),
+            YspClient.serverNowSec(),
+        )
         // 页面还在后台（即将走 onStart）：只记下目标，交由 onStart 统一起播，避免双发取流
         if (reloadOnStart) {
             if (target >= 0) {
                 channelIndex = target
                 retryBackoff.reset()
             }
+            if (playbacktime != null) beginCatchupState(playbacktime)
+            return
+        }
+        if (playbacktime != null) {
+            // 带了回看起点：进回看。目标台优先，没带 pid 就回看当前台
+            if (target >= 0 && target != channelIndex) channelIndex = target
+            val channel = channels.getOrNull(channelIndex) ?: return
+            if (channelDrawer?.isOpen == true) channelDrawer?.close()
+            cancelPendingDrawerSwitch()
+            handler.removeCallbacks(singleTapOpenDrawerRunnable)
+            drawerDragging = false
+            cancelDelayedRetry()
+            retryBackoff.reset()
+            beginCatchupState(playbacktime)
+            Log.d(TAG, "intent catchup -> ${channel.name} from $playbacktime")
+            if (!isPlaying) {
+                loadChannel(channel)
+                return
+            }
+            showProgramOverlay(channel)
+            beginSwitchHint("正在打开…")
+            player.switch(channel, playbacktime)
             return
         }
         if (target < 0) {
@@ -572,7 +648,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         return View(this).apply {
             isFocusable = false
             isClickable = true
-            setOnClickListener { ensureChannelDrawer().open(channels.getOrNull(channelIndex)) }
+            setOnClickListener { openDrawerFromTap() }
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -819,36 +895,80 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_CENTER,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER,
-                KeyEvent.KEYCODE_MENU,
-                -> {
-                    if (event.repeatCount == 0) {
-                        rootView.playTvSound(SoundEffectConstants.CLICK)
-                        ensureChannelDrawer().open(channels.getOrNull(channelIndex))
-                    }
-                    return true
-                }
-
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
                     rootView.playTvSound(SoundEffectConstants.NAVIGATION_UP)
+                    cancelSeekMode()
                     return consumeChannelKey(event, -1)
                 }
 
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                     rootView.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
+                    cancelSeekMode()
                     return consumeChannelKey(event, 1)
                 }
 
-                KeyEvent.KEYCODE_DPAD_LEFT,
-                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                    if (seekActive) {
+                        // 进度模式里左右键持续回退/快进，长按自动加大步长，松手停顿后自动生效
+                        moveSeek(direction, event.repeatCount)
+                        return true
+                    }
+                    // 按左直接进入回看并往回退；回看中按右直接快进（快进到直播边自动回正常直播）；
+                    // 正常直播时按右无法快进，仅弹出/收起节目浮层
+                    val canStartSeek = isPlaying && !drawerOpen &&
+                        (direction < 0 || catchupStreamStartAtSec != null)
+                    if (canStartSeek) {
+                        if (!programOverlay.isShown) {
+                            val channel = channels.getOrNull(channelIndex)
+                            if (channel != null) {
+                                showProgramOverlay(channel, ProgramOverlay.MANUAL_DURATION_MS)
+                            }
+                        }
+                        if (enterSeekMode(direction, event.repeatCount)) {
+                            return true
+                        }
+                    }
+                    if (event.repeatCount == 0) {
+                        rootView.playTvSound(
+                            if (direction < 0) SoundEffectConstants.NAVIGATION_LEFT else SoundEffectConstants.NAVIGATION_RIGHT,
+                        )
+                        toggleProgramOverlay()
+                    }
+                    return true
+                }
+
                 KeyEvent.KEYCODE_INFO,
                 KeyEvent.KEYCODE_GUIDE,
                 -> {
                     if (event.repeatCount == 0) {
                         rootView.playTvSound(SoundEffectConstants.CLICK)
                         toggleProgramOverlay()
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_MENU -> {
+                    if (event.repeatCount == 0) {
+                        cancelSeekMode()
+                        rootView.playTvSound(SoundEffectConstants.CLICK)
+                        ensureChannelDrawer().open(channels.getOrNull(channelIndex))
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                -> {
+                    // 进度模式里确定键 = 从圆球位置起播，不再顺手开侧边栏
+                    if (seekActive) {
+                        commitSeekMode()
+                        return true
+                    }
+                    if (event.repeatCount == 0) {
+                        rootView.playTvSound(SoundEffectConstants.CLICK)
+                        ensureChannelDrawer().open(channels.getOrNull(channelIndex))
                     }
                     return true
                 }
@@ -873,6 +993,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(targetIndex) ?: return
         cancelDelayedRetry()
         retryBackoff.reset()
+        clearCatchupState()
         channelIndex = targetIndex
         showProgramOverlay(channel)
         pendingDrawerSwitchChannel = channel
@@ -906,6 +1027,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (drawerOpen) {
             channelDrawer?.close()
             lastBackPressAt = -BACK_EXIT_WINDOW_MS
+            return
+        }
+        // 进度模式先退出来，这一下不算退出流程
+        if (seekActive) {
+            cancelSeekMode()
+            return
+        }
+        // 回看中按返回 = 快速回到直播；之后照旧按两次返回退出应用
+        if (catchupStreamStartAtSec != null) {
+            exitCatchupToLive()
             return
         }
         val now = SystemClock.elapsedRealtime()
@@ -943,6 +1074,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (targetIdx < 0) return
         cancelDelayedRetry()
         retryBackoff.reset()
+        clearCatchupState()
         channelIndex = targetIdx
         Log.d(TAG, "drawer preview -> ${channel.name}")
         if (drawerOpen) {
@@ -1052,6 +1184,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun commitChannelSwitch(channel: Channel) {
+        // 换台就是换直播：回看那档到头了（预览滚动也会路过这里）
+        clearCatchupState()
         if (!isPlaying) {
             // 同一个台正在起播/重连：去抖提交和恢复重试撞在一起时别再发一次取流
             if (loadingChannelPid == channel.pid) return
@@ -1070,10 +1204,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun switchToIndex(targetIndex: Int) {
         val channel = channels.getOrNull(targetIndex) ?: return
         cancelPendingDrawerSwitch()
+        handler.removeCallbacks(seekCommitRunnable)
+        seekActive = false
         handler.removeCallbacks(singleTapOpenDrawerRunnable)
         drawerDragging = false
         cancelDelayedRetry()
         retryBackoff.reset()
+        // 换台就是换直播：回看状态（浮层「回看」徽标、节目块）一起摘掉
+        clearCatchupState()
         channelIndex = targetIndex
         Log.d(TAG, "switch -> ${channel.name}")
 
@@ -1112,6 +1250,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         showProgramOverlay(channel)
         beginSwitchHint("切换画质…")
+        // 回看中换画质会把当前位置折成新的流起点，页面侧同步折算，进度条才不会往回跳
+        foldCatchupPosition()
         player.switchQuality(fn)
     }
 
@@ -1180,7 +1320,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             showEngineUnavailable(reason)
             return
         }
-        player.load(channel)
+        // 回看中的一切重载（重连、换画质、换解码方式、回前台）都接着回看，不悄悄回到直播
+        val catchupAt = catchupStreamStartAtSec
+        if (catchupAt != null) player.load(channel, catchupAt) else player.load(channel)
     }
 
     private fun showEngineUnavailable(reason: String) {
@@ -1430,6 +1572,116 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
+    /** 全屏轻点和进度条上的轻点共用：画面被别的应用暂停时这一下只用来继续播放 */
+    private fun openDrawerFromTap() {
+        if (resumeIfPaused()) return
+        ensureChannelDrawer().open(channels.getOrNull(channelIndex))
+    }
+
+    // ---------- 回看进度模式（遥控器左右键、手机拖进度条圆球） ----------
+
+    private fun enterSeekMode(direction: Int, repeatCount: Int): Boolean {
+        val prog = programOverlay.displayedProgram() ?: return false
+        val now = YspClient.serverNowSec()
+        seekStartSec = prog.startAt
+        seekEndSec = minOf(prog.startAt + prog.durationSec, now)
+        if (seekEndSec <= seekStartSec) return false
+        val step = SeekSteps.stepSec(repeatCount)
+        val initial = if (catchupStreamStartAtSec != null) {
+            val currentPos = (player.catchupStartAtSec ?: catchupStreamStartAtSec!!) + player.currentPositionSec
+            currentPos + direction * step
+        } else {
+            // 直播态按左直接落入有效回看区间（跳过距直播不足 60 秒的缓冲带），按一下就生效
+            val maxCatchupSec = now - IntentSanitizer.CATCHUP_MIN_LAG_SEC
+            if (maxCatchupSec <= seekStartSec) return false
+            maxCatchupSec - step
+        }
+        val clamped = initial.coerceIn(seekStartSec, seekEndSec)
+        seekTargetSec = if (ProgramOverlay.isNearLiveEdge(clamped, now)) seekEndSec else clamped
+        seekActive = true
+        programOverlay.beginSeek(seekTargetSec)
+        scheduleSeekAutoCommit()
+        return true
+    }
+
+    private fun moveSeek(direction: Int, repeatCount: Int) {
+        if (!seekActive) return
+        val now = YspClient.serverNowSec()
+        val prog = programOverlay.displayedProgram()
+        if (prog != null) {
+            seekEndSec = minOf(prog.startAt + prog.durationSec, now)
+        }
+        val step = SeekSteps.stepSec(repeatCount)
+        val next = if (direction < 0 && ProgramOverlay.isNearLiveEdge(seekTargetSec, now)) {
+            // 从直播边缘往回退：直接跨过 60 秒缓冲带进入回看，不必连按 6 下
+            (now - IntentSanitizer.CATCHUP_MIN_LAG_SEC - step).coerceIn(seekStartSec, seekEndSec)
+        } else {
+            (seekTargetSec + direction * step).coerceIn(seekStartSec, seekEndSec)
+        }
+        seekTargetSec = if (direction > 0 && ProgramOverlay.isNearLiveEdge(next, now)) seekEndSec else next
+        programOverlay.previewSeek(seekTargetSec)
+        scheduleSeekAutoCommit()
+    }
+
+    private fun scheduleSeekAutoCommit() {
+        handler.removeCallbacks(seekCommitRunnable)
+        handler.postDelayed(seekCommitRunnable, SEEK_AUTO_COMMIT_MS)
+    }
+
+    /** 确定键/松手自动生效：从圆球位置起播 */
+    private fun commitSeekMode() {
+        handler.removeCallbacks(seekCommitRunnable)
+        if (!seekActive) return
+        val target = seekTargetSec
+        seekActive = false
+        programOverlay.endSeek(committed = true)
+        seekCatchupTo(target)
+    }
+
+    /** 返回键/上下键/菜单键退出进度模式：圆球弹回实际位置，什么也不起播 */
+    private fun cancelSeekMode() {
+        handler.removeCallbacks(seekCommitRunnable)
+        if (!seekActive) return
+        seekActive = false
+        programOverlay.endSeek(committed = false)
+    }
+
+    /**
+     * 从任意时刻起播：直播 → 进入回看；回看 → 换回看起点（同一个换台无缝机制，上一路放到新流首帧）。
+     * 目标推到直播边（距直播不足 60 秒）时直接回到正常直播。节目名用浮层显示的那档，节目块不闪。
+     */
+    private fun seekCatchupTo(targetSec: Long) {
+        val channel = channels.getOrNull(channelIndex) ?: return
+        if (ProgramOverlay.isNearLiveEdge(targetSec, YspClient.serverNowSec())) {
+            if (catchupStreamStartAtSec != null) {
+                exitCatchupToLive()
+            } else {
+                programOverlay.dropSeekPreview()
+            }
+            return
+        }
+        val prog = programOverlay.displayedProgram()
+        if (catchupStreamStartAtSec != null) {
+            Log.d(TAG, "catchup seek -> from $catchupStreamStartAtSec to $targetSec")
+        } else {
+            Log.d(TAG, "catchup seek -> ${channel.name} from $targetSec")
+        }
+        catchupStreamStartAtSec = targetSec
+        catchupTitle = prog?.title.orEmpty()
+        catchupProgramStartAtSec = prog?.startAt ?: targetSec
+        catchupProgramDurationSec = prog?.durationSec ?: 0
+        bindCatchupOverlay()
+        channelDrawer?.setWatchingCatchup(targetSec)
+        ensureCatchupGuide()
+        if (!isPlaying) {
+            loadChannel(channel)
+            return
+        }
+        showProgramOverlay(channel)
+        beginSwitchHint("正在跳转…", delayMs = SEEK_SWITCH_HINT_MS)
+        player.switch(channel, targetSec)
+    }
+
     /** 底部居中的轻量状态提示。[durationMs] 不大于 0 就一直留着，直到下次调用或状态恢复 */
     private fun showChannelCard(text: String, kind: CardKind, durationMs: Long) {
         // 提示卡片和节目浮层都在底部：浮层淡出，别让它和卡片一帧同时消失
@@ -1497,12 +1749,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .start()
     }
 
-    private fun beginSwitchHint(label: String) {
+    private fun beginSwitchHint(label: String, delayMs: Long = SLOW_SWITCH_HINT_MS) {
         switching = true
         switchHintLabel = label
         slowSwitchShown = false
         handler.removeCallbacks(slowSwitchRunnable)
-        handler.postDelayed(slowSwitchRunnable, SLOW_SWITCH_HINT_MS)
+        handler.postDelayed(slowSwitchRunnable, delayMs)
     }
 
     private fun cancelSwitchHint() {
@@ -1556,6 +1808,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         qualityState.onPlaying(player.defn)?.let { Channels.saveLastDefn(this, it) }
 
         val wasSlowSwitch = slowSwitchShown
+        // 新流真正出画了：seek 提交后钉在提交处的圆球让位给实际进度（没提交过时空操作）
+        programOverlay.dropSeekPreview()
         isPlaying = true
         loadingChannelPid = null
         stopLoadingPulse()
@@ -1581,6 +1835,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             }
         }
         requestPrograms()
+        if (catchupStreamStartAtSec != null) ensureCatchupGuide()
         scheduleDrawerPrewarm()
         maybeShowTouchGuide()
         updatePipParams()
@@ -1673,6 +1928,141 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         failCurrent(channel, "", "信号不太好，正在重新连接 ${channel.name}")
     }
 
+    /** 回看的 VOD 播完了 = 追上了直播头：重新取流转普通直播 */
+    override fun onCatchupWindowEnded() {
+        if (isFinishing || isDestroyed) return
+        val channel = channels.getOrNull(channelIndex) ?: return
+        Log.d(TAG, "catchup caught up to live, back to ${channel.name}")
+        showChannelCard("已追上直播，正在切换", CardKind.TRANSIENT, 4000)
+        clearCatchupState()
+        loadChannel(channel)
+    }
+
+    // ---------- 回看 ----------
+
+    /**
+     * 记下回看起点（外部 intent 只带 playbacktime 时还没有节目名）：
+     * 浮层先只挂「回看」徽标，节目单到了由 [resolveCatchupTitle] 补上节目块。
+     */
+    private fun beginCatchupState(playbacktime: Long) {
+        catchupStreamStartAtSec = playbacktime
+        catchupTitle = ""
+        catchupProgramStartAtSec = playbacktime
+        catchupProgramDurationSec = 0
+        bindCatchupOverlay()
+        channelDrawer?.setWatchingCatchup(playbacktime)
+        ensureCatchupGuide()
+    }
+
+    /** 从一档节目的片头开始回看（节目单页选中、外部 intent 带回看起点） */
+    private fun startCatchup(channel: Channel, program: CatchupProgram) {
+        cancelPendingDrawerSwitch()
+        handler.removeCallbacks(seekCommitRunnable)
+        seekActive = false
+        handler.removeCallbacks(singleTapOpenDrawerRunnable)
+        drawerDragging = false
+        cancelDelayedRetry()
+        retryBackoff.reset()
+        catchupStreamStartAtSec = program.startAt
+        catchupTitle = program.title
+        catchupProgramStartAtSec = program.startAt
+        catchupProgramDurationSec = program.durationSec
+        bindCatchupOverlay()
+        channelDrawer?.setWatchingCatchup(program.startAt)
+        ensureCatchupGuide()
+        Log.d(TAG, "catchup -> ${channel.name} 「${program.title}」from ${program.startAt}")
+        if (!isPlaying) {
+            loadChannel(channel, title = "回看 ${program.title}", subtitle = LOADING_SUBTITLE)
+            return
+        }
+        showProgramOverlay(channel)
+        beginSwitchHint("正在打开…")
+        player.switch(channel, program.startAt)
+    }
+
+    /** 回到直播：清掉回看状态重新取流；本来就在直播就什么都不做 */
+    private fun exitCatchupToLive() {
+        if (catchupStreamStartAtSec == null) return
+        val channel = channels.getOrNull(channelIndex) ?: return
+        Log.d(TAG, "catchup -> back to live ${channel.name}")
+        clearCatchupState()
+        if (!isPlaying) {
+            loadChannel(channel)
+            return
+        }
+        showProgramOverlay(channel)
+        beginSwitchHint("正在打开…")
+        player.switch(channel)
+    }
+
+    /** 节目单页选中一档节目：目标台不是当前台就先挪 channelIndex，再从片头开始回看 */
+    private fun selectCatchupFromDrawer(pid: String, program: CatchupProgram) {
+        val channel = channels.firstOrNull { it.pid == pid } ?: return
+        val currentPid = player.channel?.pid ?: channels.getOrNull(channelIndex)?.pid
+        if (pid != currentPid) {
+            val targetIdx = Channels.indexOfPid(channels, pid)
+            if (targetIdx < 0) return
+            channelIndex = targetIdx
+        }
+        startCatchup(channel, program)
+    }
+
+    /** 清掉回看状态：浮层回直播的样子，侧边栏「回看中」标记也摘掉 */
+    private fun clearCatchupState() {
+        // 没在回看就什么都不做：徽标、节目块、「回看中」标记都是和起点一起挂上去的
+        if (catchupStreamStartAtSec == null) return
+        catchupStreamStartAtSec = null
+        catchupTitle = ""
+        catchupProgramStartAtSec = 0
+        catchupProgramDurationSec = 0
+        programOverlay.clearCatchupSession()
+        channelDrawer?.setWatchingCatchup(null)
+    }
+
+    /** 把回看会话绑到浮层：节目块用节目自己的时间轴，进度按播放位置推算 */
+    private fun bindCatchupOverlay() {
+        val streamStart = catchupStreamStartAtSec ?: return
+        programOverlay.setCatchupSession(
+            title = catchupTitle.ifEmpty { "回看" },
+            startAt = catchupProgramStartAtSec,
+            durationSec = catchupProgramDurationSec,
+        ) {
+            ((player.catchupStartAtSec ?: streamStart) - catchupProgramStartAtSec) + player.currentPositionSec
+        }
+    }
+
+    /** 重连、退后台之前把已播到的位置折进回看起点：接着刚才的地方看，不回到片头 */
+    private fun foldCatchupPosition() {
+        val startAt = catchupStreamStartAtSec ?: return
+        val pos = player.currentPositionSec
+        // 更短的零头不值得折，直接从上次的起点重连
+        if (pos < CATCHUP_FOLD_MIN_POS_SEC) return
+        Log.d(TAG, "catchup fold position: +${pos}s")
+        catchupStreamStartAtSec = startAt + pos
+        bindCatchupOverlay()
+        channelDrawer?.setWatchingCatchup(catchupStreamStartAtSec)
+    }
+
+    /** 回看那档的节目单到了（或还没到）：到了就把节目名补进浮层 */
+    private fun resolveCatchupTitle() {
+        val startAt = catchupStreamStartAtSec ?: return
+        if (catchupProgramDurationSec > 0) return
+        val pid = player.channel?.pid ?: channels.getOrNull(channelIndex)?.pid ?: return
+        val guide = CatchupGuides.guide(pid) ?: return
+        val program = guide.programs.lastOrNull { it.covers(startAt) } ?: return
+        if (!guide.channelPlayable || !program.playable) return
+        catchupTitle = program.title
+        catchupProgramStartAtSec = program.startAt
+        catchupProgramDurationSec = program.durationSec
+        bindCatchupOverlay()
+    }
+
+    /** 回看要用节目名（浮层、节目单页标「回看中」）：后台去取一份，取到经 guideListener 回来 */
+    private fun ensureCatchupGuide() {
+        val pid = player.channel?.pid ?: channels.getOrNull(channelIndex)?.pid ?: return
+        CatchupGuides.ensure(this, pid)
+    }
+
     private fun failCurrent(channel: Channel, reason: String, retryTitle: String) {
         // 后台初始化 cKey 引擎彻底失败时，不进入重试退避，直接提示原因
         CKey.unavailableReason()?.let {
@@ -1686,6 +2076,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             revertQuality(channel, decision)
             // 必须在 revertQuality（内部调用 cancelSwitchHint）之后弹提示，避免被慢换台卡片清理顺手抹掉
             showChannelCard("这个画质暂时看不了，已切回原来的画质", CardKind.TRANSIENT, 4000)
+            return
+        }
+        if (catchupStreamStartAtSec != null) {
+            // 回看失败：先把已播到的位置折进回看起点（重连后接着刚才的地方看，不回到片头）。
+            // 连着几轮都放不出来就不在这档节目上耗着，回到直播——不播版权文案，
+            // 回看失败更可能是这一档取不到或已过回看窗口
+            if (isPlaying) foldCatchupPosition()
+            if (retryBackoff.failureStreak >= CATCHUP_FAILURE_FALLBACK) {
+                Log.w(TAG, "catchup keeps failing (#${retryBackoff.failureStreak}), fall back to live")
+                showChannelCard("这个节目暂时看不了，已回到直播", CardKind.TRANSIENT, 4000)
+                clearCatchupState()
+            }
+            recover(channel, retryTitle)
             return
         }
         if (isCopyrightRestricted(reason)) {
@@ -1897,6 +2300,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         super.onStop()
         watchNetwork(false)
         cancelPendingDrawerSwitch()
+        handler.removeCallbacks(seekCommitRunnable)
+        seekActive = false
         handler.removeCallbacks(singleTapOpenDrawerRunnable)
         drawerDragging = false
         cancelDelayedRetry()
@@ -1915,6 +2320,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelPreviewAnimation()
         updatePreviewBounds(shrunk = false)
         programOverlay.hide(immediate = true)
+        // 回看：把已播到的位置折进回看起点，回前台接着刚才的地方看，而不是回到片头
+        foldCatchupPosition()
         reloadOnStart = true
         player.stop()
     }
@@ -1925,6 +2332,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             backInvokedCallback = null
         }
         if (ProgramGuide.onUpdated === guideListener) ProgramGuide.onUpdated = null
+        if (CatchupGuides.onUpdated === guideListener) CatchupGuides.onUpdated = null
         handler.removeCallbacksAndMessages(null)
         cancelPreviewAnimation()
         stopLoadingPulse()
@@ -1955,10 +2363,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         const val EXTRA_PID = "pid"
         const val EXTRA_NAME = "name"
         const val EXTRA_DEFN = "defn"
+        const val EXTRA_PLAYBACKTIME = "playbacktime"
 
         private const val TAG = "YspPlayer"
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val SLOW_SWITCH_HINT_MS = 1200L
+        private const val SEEK_SWITCH_HINT_MS = 450L
+        /** 遥控器左右键停手后多久自动起播（按确定键可不等延迟立刻起播） */
+        private const val SEEK_AUTO_COMMIT_MS = 700L
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
@@ -1986,6 +2398,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val TOUCH_GUIDE_TEXT = "轻点选台 · 左半屏上下滑调亮度 · 右半屏上下滑调音量"
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
+        /** 回看这档连着放不出来就回到直播，不在死节目上耗着（2 次立刻重试 + 1 轮退避之后） */
+        private const val CATCHUP_FAILURE_FALLBACK = 3
+        /** 折算回看位置的最小已播时长：更短的零头不值得折，直接从上次的起点重连 */
+        private const val CATCHUP_FOLD_MIN_POS_SEC = 5L
         private const val SHRUNK_VIDEO_LEFT_PAD_DP = 18
         private const val SHRUNK_VIDEO_RIGHT_PAD_DP = 22
         private const val SHRUNK_VIDEO_TOP_RESERVE_DP = 52

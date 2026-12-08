@@ -374,6 +374,9 @@ object ProgramGuide {
         }
     }
 
+    /** 给同仓库的回看接口复用同一台机器的 guid（生成与存取只在这里） */
+    internal fun deviceGuid(appContext: Context): String = guid(appContext)
+
     /**
      * 设备 id。不用登录，服务端只要求是个 32 位字符串。
      * 存下来保证这台机器每次用的是同一个（内存缓存，避免反复碰磁盘）。

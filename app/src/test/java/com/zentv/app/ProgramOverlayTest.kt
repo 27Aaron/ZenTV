@@ -1,9 +1,14 @@
 package com.zentv.app
 
+import com.zentv.app.data.CatchupProgram
+import com.zentv.app.data.Program
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Random
+import java.util.TimeZone
 
 /** 播放页信息浮层的纯逻辑测试：进度计算边界与时间段格式化。 */
 class ProgramOverlayTest {
@@ -60,5 +65,97 @@ class ProgramOverlayTest {
         // 溢出防御
         val rangeRegex = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9] - (?:[01][0-9]|2[0-3]):[0-5][0-9]")
         assertTrue(rangeRegex.matches(ProgramOverlay.formatTimeRange(Long.MAX_VALUE - 10L, 3600L, utcPlus8)))
+    }
+
+    @Test
+    fun resolveCatchupProgramsKeepsNextAndAdvancesAcrossBoundary() {
+        val programs = listOf(
+            CatchupProgram("1", "朝闻天下", 1000L, 600L, playable = true, imageUrl = ""),
+            CatchupProgram("2", "新闻 30 分", 1600L, 600L, playable = true, imageUrl = ""),
+            CatchupProgram("3", "今日说法", 2200L, 600L, playable = true, imageUrl = ""),
+        )
+        // 播放停在第一档内：返回第一档 + 第二档作为下一档
+        val (cur1, next1) = ProgramOverlay.resolveCatchupPrograms(
+            programs = programs,
+            fallbackTitle = "朝闻天下",
+            fallbackStartAt = 1000L,
+            fallbackDurationSec = 600L,
+            playbackSec = 1200L,
+            liveNowSec = 2500L,
+            liveNextFallback = null,
+        )
+        assertEquals("朝闻天下", cur1?.title)
+        assertEquals("新闻 30 分", next1?.title)
+
+        // 播过第一档进入第二档：自动切到第二档 + 第三档
+        val (cur2, next2) = ProgramOverlay.resolveCatchupPrograms(
+            programs = programs,
+            fallbackTitle = "朝闻天下",
+            fallbackStartAt = 1000L,
+            fallbackDurationSec = 600L,
+            playbackSec = 1700L,
+            liveNowSec = 2500L,
+            liveNextFallback = null,
+        )
+        assertEquals("新闻 30 分", cur2?.title)
+        assertEquals("今日说法", next2?.title)
+
+        // 节目单尚未返回且正在回看当前直播档：回退到会话信息并借用直播下一档
+        val liveNext = Program("晚间新闻", 2800L, 600L)
+        val (cur3, next3) = ProgramOverlay.resolveCatchupPrograms(
+            programs = emptyList(),
+            fallbackTitle = "今日说法",
+            fallbackStartAt = 2200L,
+            fallbackDurationSec = 600L,
+            playbackSec = 2300L,
+            liveNowSec = 2500L,
+            liveNextFallback = liveNext,
+        )
+        assertEquals("今日说法", cur3?.title)
+        assertEquals("晚间新闻", next3?.title)
+
+        // 无节目单且会话时长未知时返回空对
+        val (cur4, next4) = ProgramOverlay.resolveCatchupPrograms(
+            programs = emptyList(),
+            fallbackTitle = "回看",
+            fallbackStartAt = 1000L,
+            fallbackDurationSec = 0L,
+            playbackSec = 1050L,
+            liveNowSec = 2500L,
+            liveNextFallback = liveNext,
+        )
+        assertNull(cur4)
+        assertNull(next4)
+    }
+
+    @Test
+    fun catchupPanelDayGroupingDoesNotDoubleApplyTimezoneOffset() {
+        val shanghai = TimeZone.getTimeZone("Asia/Shanghai")
+        // 2026-12-08 08:00+08:00 (UTC 00:00) 与 2026-12-08 19:00+08:00 (UTC 11:00) 必须是同一天
+        val morning = 1_796_688_000L
+        val evening = morning + 11 * 3600L
+        val yesterdayEvening = evening - 24 * 3600L
+        val twoDaysAgo = evening - 48 * 3600L
+
+        assertEquals(
+            CatchupPanel.dayKeyFor(morning, shanghai),
+            CatchupPanel.dayKeyFor(evening, shanghai),
+        )
+        assertEquals("今天 · 12月8日", CatchupPanel.formatDayLabel(evening, evening, shanghai))
+        assertEquals("昨天 · 12月7日", CatchupPanel.formatDayLabel(yesterdayEvening, evening, shanghai))
+        assertEquals("12月6日 周日", CatchupPanel.formatDayLabel(twoDaysAgo, evening, shanghai))
+    }
+
+    @Test
+    fun seekLiveEdgeDetectionAndClockWithSeconds() {
+        val now = 1_796_700_000L
+        assertTrue(ProgramOverlay.isNearLiveEdge(now, now))
+        assertTrue(ProgramOverlay.isNearLiveEdge(now - 60L, now))
+        assertFalse(ProgramOverlay.isNearLiveEdge(now - 61L, now))
+        assertFalse(ProgramOverlay.isNearLiveEdge(now - 600L, now))
+
+        val utcPlus8 = 8 * 3600 * 1000
+        assertEquals("08:00:05", ProgramOverlay.formatClockWithSeconds(5L, utcPlus8))
+        assertEquals("23:59:59", ProgramOverlay.formatClockWithSeconds(16 * 3600L - 1L, utcPlus8))
     }
 }

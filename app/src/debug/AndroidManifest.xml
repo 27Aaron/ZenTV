@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只在 debug 构建里合并：回看参数实测探针的广播入口。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <receiver
+            android:name=".debug.PlaybackProbe"
+            android:exported="true"
+            android:process="com.cctv.yangshipin.app.androidp">
+            <intent-filter>
+                <action android:name="com.zentv.app.PROBE_PLAYBACK" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

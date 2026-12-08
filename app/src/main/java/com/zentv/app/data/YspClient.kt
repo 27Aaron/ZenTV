@@ -81,10 +81,18 @@ object YspClient {
     /**
      * 取流：确保 cKey 引擎就位 → 对时 → cKey → liveinfo → m3u8 地址。
      *
+     * [playbacktime] 非空时表示回看（时移）：在原直播请求上追加 `playbacktime=<unix 秒>`，
+     * 表达「从这个绝对时间点开始播」；为 null 就是普通直播。
+     *
      * [isStale] 返回 true 说明这次取流已被更新的换台顶掉，
      * 每个耗步骤之前都及时停下，不再白占网络或 JNI。
      */
-    fun resolve(channel: Channel, defn: String, isStale: () -> Boolean = { false }): PlayInfo {
+    fun resolve(
+        channel: Channel,
+        defn: String,
+        playbacktime: Long? = null,
+        isStale: () -> Boolean = { false },
+    ): PlayInfo {
         if (isStale()) throw CancellationException("superseded")
         if (!CKey.ensureReady()) {
             throw IllegalStateException(CKey.unavailableReason() ?: "cKey 引擎未就绪")
@@ -103,10 +111,17 @@ object YspClient {
         }
 
         val flowId = UUID.randomUUID().toString() + System.nanoTime() + "_" + CKey.PLATFORM
-        val url = buildUrl(channel, normalized, ts, ckey, flowId)
-        Log.d(TAG, "request ch=${channel.name} defn=$normalized cKey=${ckey.length}")
+        val url = buildUrl(channel, normalized, ts, ckey, flowId, playbacktime = playbacktime)
+        Log.d(
+            TAG,
+            "request ch=${channel.name} defn=$normalized cKey=${ckey.length}" +
+                (playbacktime?.let { " playbacktime=$it" } ?: ""),
+        )
 
         val obj = JSONObject(Http.get(url))
+        obj.optJSONObject("playback")?.let {
+            Log.d(TAG, "playback window=$it")
+        }
         val iretcode = obj.optInt("iretcode", -1)
         val errinfo = obj.optNonNullString("errinfo")
         var playurl = obj.optNonNullString("playurl").trim()
@@ -242,6 +257,7 @@ object YspClient {
         estId: String = CKey.currentEstId(),
         guid: String = CKey.guid,
         randNum: Double = Math.random(),
+        playbacktime: Long? = null,
     ): String {
         val safeEstId = estId.takeIf { ESTID_OK.matches(it) } ?: ESTID
         val safeDefn = normalizeDefn(defn)
@@ -284,6 +300,9 @@ object YspClient {
             .append("&cmd=2")
             .append("&otype=json")
             .append("&flowid=").append(flowId)
+        if (playbacktime != null) {
+            sb.append("&playbacktime=").append(playbacktime)
+        }
         return sb.toString()
     }
 }

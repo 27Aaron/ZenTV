@@ -23,18 +23,26 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.zentv.app.data.CatchupGuides
+import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Program
 import com.zentv.app.data.ProgramGuide
+import com.zentv.app.player.IntentSanitizer
 import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -60,6 +68,14 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private val qualityBadgeBackground = GradientDrawable().apply {
+        setColor(QUALITY_BADGE_FILL)
+        cornerRadius = context.dp(5).toFloat()
+    }
+    private val statusBadgeBackground = GradientDrawable().apply {
+        setColor(QUALITY_BADGE_FILL)
+        cornerRadius = context.dp(5).toFloat()
+    }
+    private val liveActionBackground = GradientDrawable().apply {
         setColor(QUALITY_BADGE_FILL)
         cornerRadius = context.dp(5).toFloat()
     }
@@ -89,22 +105,44 @@ class ProgramOverlay(private val context: Context) {
         includeFontPadding = false
         maxLines = 1
         gravity = Gravity.CENTER
-        setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
+        setPadding(context.dp(BADGE_H_PADDING_DP), 0, context.dp(BADGE_H_PADDING_DP), 0)
         background = qualityBadgeBackground
         visibility = View.GONE
     }
-    private val statusBadgeView: TextView = TextView(context).apply {
-        setTextColor(STATUS_BADGE_TEXT)
+    private val statusDotView: View = View(context).apply {
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(FILL_START_COLOR)
+        }
+        visibility = View.GONE
+    }
+    private val statusLabelView: TextView = TextView(context).apply {
+        setTextColor(BADGE_TEXT_COLOR)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
         includeFontPadding = false
         maxLines = 1
         gravity = Gravity.CENTER
-        setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
-        background = GradientDrawable().apply {
-            setColor(STATUS_BADGE_FILL)
-            cornerRadius = context.dp(5).toFloat()
-        }
+    }
+    private val statusBadgeView: LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        setPadding(context.dp(BADGE_H_PADDING_DP), 0, context.dp(BADGE_H_PADDING_DP), 0)
+        background = statusBadgeBackground
         visibility = View.GONE
+        val dotSize = context.dp(STATUS_DOT_DP)
+        addView(
+            statusDotView,
+            LinearLayout.LayoutParams(dotSize, dotSize).apply {
+                marginEnd = context.dp(5)
+            },
+        )
+        addView(
+            statusLabelView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
     }
     private val clockView: TextView
     private val programRow: LinearLayout
@@ -113,9 +151,52 @@ class ProgramOverlay(private val context: Context) {
     private val progressBar: ProgramProgressBar
     private val nextProgramView: TextView
 
+    /** 进度条下面那条「副行」：左「下一档预告 / 回看进度标签」，右「回到直播 / 按返回回直播」 */
+    private val subBarSlot: LinearLayout
+    private val seekLabelView: TextView
+    private val liveActionView: TextView
+
     private var currentChannel: Channel? = null
     private var qualityName: String = ""
     private var loadingHint: String? = null
+
+    /** 回看会话：非空时底部节目块改用这档节目（进度按播放位置走），顶部挂「回看」胶囊 */
+    private var catchup: CatchupSession? = null
+
+    private class CatchupSession(
+        val title: String,
+        val startAt: Long,
+        val durationSec: Long,
+        /** 此刻放到的节目时刻（秒），由页面按播放位置折算 */
+        val positionSec: () -> Long,
+    )
+
+    /** 进度条此刻代表的那档节目（回看时是回看档，直播时是正在播档），seek 的一致性依据它 */
+    private var displayedProgramCache: Program? = null
+
+    /** seek（回看进度）模式：圆球变成大号、副行换成目标时刻标签，浮层暂停自动淡出 */
+    private var seekActive: Boolean = false
+    private var seekStartAtSec: Long = 0
+    private var seekEndAtSec: Long = 0
+    private var seekLabelCache: CharSequence = ""
+
+    /** 手机拖进度条用 */
+    private var barTouchDownX: Float = 0f
+    private var barDragging: Boolean = false
+    private val barTouchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
+
+    /** 手机拖动松手：从圆球位置起播 */
+    var onSeekCommitted: ((Long) -> Unit)? = null
+
+    /** 进度模式被闲置看门狗或浮层收起取消：通知播放页同步清掉按键态 */
+    var onSeekCanceled: (() -> Unit)? = null
+
+    /** 进度条上轻点（没拖动）：等价全屏轻点，开侧边栏 */
+    var onBarTapped: (() -> Unit)? = null
+
+    /** 回看时右下角「回到直播」（手机可点；电视是安静的按键提示） */
+    var onLivePillTapped: (() -> Unit)? = null
+
     private var dockedLeftInset: Int = 0
     private var docked: Boolean = false
 
@@ -159,6 +240,7 @@ class ProgramOverlay(private val context: Context) {
         leftHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            val badgeHeight = context.dp(BADGE_HEIGHT_DP)
             addView(
                 channelNameView,
                 LinearLayout.LayoutParams(
@@ -170,7 +252,7 @@ class ProgramOverlay(private val context: Context) {
                 qualityBadgeView,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    badgeHeight,
                 ).apply {
                     marginStart = context.dp(10)
                 },
@@ -179,7 +261,7 @@ class ProgramOverlay(private val context: Context) {
                 statusBadgeView,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    badgeHeight,
                 ).apply {
                     marginStart = context.dp(8)
                 },
@@ -268,7 +350,44 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        progressBar = ProgramProgressBar(context)
+        progressBar = ProgramProgressBar(context).apply {
+            // 圆球/进度条要接得住拖动（点击性同时让它进触摸命中测试）
+            isClickable = true
+            isFocusable = false
+            setOnTouchListener { v, ev -> handleBarTouch(v, ev) }
+        }
+
+        seekLabelView = TextView(context).apply {
+            setTextColor(TIME_TEXT_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, NEXT_TEXT_SP)
+            includeFontPadding = false
+            maxLines = 1
+            fontFeatureSettings = "tnum"
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            visibility = View.GONE
+        }
+
+        liveActionView = TextView(context).apply {
+            val tv = context.isTv()
+            text = if (tv) LIVE_HINT_TV else LIVE_ACTION_TOUCH
+            setTextColor(if (tv) NEXT_TAG_COLOR else BADGE_TEXT_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (tv) LIVE_HINT_TV_SP else BADGE_TEXT_SP)
+            includeFontPadding = false
+            maxLines = 1
+            gravity = Gravity.CENTER
+            isFocusable = false
+            visibility = View.GONE
+            if (tv) {
+                setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            } else {
+                // 手机端采用与顶部画质/回看标签统一的深底圆角样式（无描边），任何亮暗画面都清晰可点
+                setPadding(context.dp(LIVE_TAG_H_PADDING_DP), 0, context.dp(LIVE_TAG_H_PADDING_DP), 0)
+                background = liveActionBackground
+                isClickable = true
+                attachTouchPressScale(0.94f)
+                setOnClickListener { onLivePillTapped?.invoke() }
+            }
+        }
 
         nextProgramView = TextView(context).apply {
             setTextColor(NEXT_TITLE_COLOR)
@@ -280,9 +399,73 @@ class ProgramOverlay(private val context: Context) {
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
         }
 
+        val subLeftSlot = FrameLayout(context).apply {
+            addView(
+                nextProgramView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER_VERTICAL,
+                ),
+            )
+            addView(
+                seekLabelView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER_VERTICAL,
+                ),
+            )
+        }
+
+        val subRowHeight = context.dp(SUB_ROW_MIN_HEIGHT_DP)
+        subBarSlot = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = subRowHeight
+            clipChildren = false
+            addView(
+                subLeftSlot,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            addView(
+                liveActionView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    if (context.isTv()) ViewGroup.LayoutParams.WRAP_CONTENT else subRowHeight,
+                ).apply {
+                    marginStart = context.dp(16)
+                },
+            )
+        }
+
+        // 手机上「回到直播」无边框、不占额外行高，用副行的 TouchDelegate 扩大点击热区，
+        // 与 bottomBar 上挂给进度条的 TouchDelegate 互不干扰
+        if (!context.isTv()) {
+            liveActionView.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+                if (liveActionView.visibility == View.VISIBLE && r > l) {
+                    val hPad = context.dp(12)
+                    val vPad = context.dp(10)
+                    subBarSlot.touchDelegate = TouchDelegate(Rect(l - hPad, t - vPad, r + hPad, b + vPad), liveActionView)
+                } else {
+                    subBarSlot.touchDelegate = null
+                }
+            }
+        }
+
+        // 进度条只有 4dp 高，触摸热区朝上下放宽；向下留到副行之前，避免跟「回到直播」抢点
+        progressBar.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val topPad = context.dp(BAR_TOUCH_TOP_PAD_DP)
+            val bottomPad = context.dp(BAR_TOUCH_BOTTOM_PAD_DP)
+            val hitRect = Rect(l, t - topPad, r, b + bottomPad)
+            (progressBar.parent as? View)?.touchDelegate = TouchDelegate(hitRect, progressBar)
+        }
+
         bottomBar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = bottomScrim
+            // 圆球凸出细进度条上下：别把越界的圆球裁掉
+            clipChildren = false
             addView(
                 programRow,
                 LinearLayout.LayoutParams(
@@ -300,7 +483,7 @@ class ProgramOverlay(private val context: Context) {
                 },
             )
             addView(
-                nextProgramView,
+                subBarSlot,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -398,6 +581,224 @@ class ProgramOverlay(private val context: Context) {
         show(channel, qualityLabel = qualityName, loading = hint, durationMs = 0L)
     }
 
+    /**
+     * 进入回看：底部节目块换成这档节目（进度条按播放位置走，不按服务器时间），
+     * 频道名旁常驻一个「回看」胶囊。`durationSec <= 0`（外部 intent 只带 playbacktime、
+     * 节目名还没查到）时只挂胶囊，不摆节目块。
+     */
+    fun setCatchupSession(
+        title: String,
+        startAt: Long,
+        durationSec: Long,
+        positionSec: () -> Long,
+    ) {
+        catchup = CatchupSession(title, startAt, durationSec, positionSec)
+        if (isShown) render()
+    }
+
+    /** 回看结束（追上直播 / 手动回到直播 / 换台）：浮层回到普通直播的样子 */
+    fun clearCatchupSession() {
+        if (catchup == null) return
+        catchup = null
+        // 回看会话没了，提交 seek 钉着的圆球也就没了参照，一起清
+        handler.removeCallbacks(seekPreviewExpiryRunnable)
+        progressBar.setSeekPreview(null)
+        if (isShown) render()
+    }
+
+    // ---------- 回看进度模式（遥控器左右键 / 手机拖动圆球共用一套） ----------
+
+    /** 进度条此刻代表的那档节目；seek 的范围和拖动换算都依据它。节目块没摆出来时返回 null */
+    fun displayedProgram(): Program? = displayedProgramCache
+
+    /**
+     * 进入进度模式：副行换成目标时刻标签，浮层暂停自动淡出。
+     * 可拖范围是这档节目的 [片头, min(节目尾, 现在)]；拉到直播边缘（现在 − 60 秒以内）即视为回到正常直播。
+     */
+    fun beginSeek(targetSec: Long) {
+        val prog = displayedProgramCache ?: return
+        val now = ProgramGuide.nowSec()
+        seekStartAtSec = prog.startAt
+        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
+        if (seekEndAtSec <= seekStartAtSec) return
+        seekActive = true
+        // 移动/拖动期间浮层不能自己淡掉；进度模式也不许无限期挂着，球冻在旧位置太久会被误提交
+        handler.removeCallbacks(autoHideRunnable)
+        armSeekIdleTimer()
+        applySeek(targetSec)
+        render()
+    }
+
+    /** 移动圆球（遥控器左右键或拖动途中），目标时刻夹在可拖范围里 */
+    fun previewSeek(targetSec: Long) {
+        if (!seekActive) return
+        armSeekIdleTimer()
+        applySeek(targetSec)
+    }
+
+    /**
+     * 结束进度模式：[committed] 时圆球钉在提交处，盖住旧流还没让位的进度残值，
+     * 新流首帧（[dropSeekPreview]）或超时后让位给实际进度；未提交则立刻弹回。
+     */
+    fun endSeek(committed: Boolean) {
+        if (!seekActive) return
+        seekActive = false
+        handler.removeCallbacks(seekPreviewExpiryRunnable)
+        handler.removeCallbacks(seekIdleRunnable)
+        if (committed) {
+            handler.postDelayed(seekPreviewExpiryRunnable, SEEK_PREVIEW_MAX_MS)
+        } else {
+            progressBar.setSeekPreview(null)
+        }
+        if (isShown) {
+            scheduleAutoHide(MANUAL_DURATION_MS)
+            render()
+        }
+    }
+
+    /**
+     * 新流出画了：钉在提交处的圆球让位给实际进度。
+     * 页面在首帧回调里调；没 seek 提交过时是空操作。
+     */
+    fun dropSeekPreview() {
+        handler.removeCallbacks(seekPreviewExpiryRunnable)
+        if (!progressBar.hasSeekPreview) return
+        progressBar.setSeekPreview(null)
+        if (isShown) render()
+    }
+
+    /** 圆球钉在提交处的最长时限：正常起播 0.2~1.3 秒，超时是起播一直不来的兜底 */
+    private val seekPreviewExpiryRunnable = Runnable {
+        progressBar.setSeekPreview(null)
+        if (isShown) render()
+    }
+
+    /**
+     * 进度模式闲置看门狗：进度模式挂着时浮层不自动淡出，人走开了球就冻在原地，
+     * 之后误按确定会跳到几分钟前的位置。60 秒没人动就当取消，浮层再按节奏淡出。
+     */
+    private val seekIdleRunnable = Runnable {
+        val wasSeeking = seekActive
+        endSeek(committed = false)
+        if (wasSeeking) onSeekCanceled?.invoke()
+    }
+
+    private fun armSeekIdleTimer() {
+        handler.removeCallbacks(seekIdleRunnable)
+        handler.postDelayed(seekIdleRunnable, SEEK_IDLE_TIMEOUT_MS)
+    }
+
+    private fun applySeek(targetSec: Long) {
+        val prog = displayedProgramCache ?: return
+        val now = ProgramGuide.nowSec()
+        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
+        val clamped = targetSec.coerceIn(seekStartAtSec, seekEndAtSec)
+        // 快进/拖动进入直播边缘（距直播不足 60 秒）时直接吸附到直播位置，明确提示回到正常直播
+        val effective = if (isNearLiveEdge(clamped, now)) seekEndAtSec else clamped
+        val fraction = ((effective - prog.startAt).toFloat() / prog.durationSec.coerceAtLeast(1L))
+            .coerceIn(0f, 1f)
+        progressBar.setSeekPreview(fraction)
+        seekLabelCache = buildSeekLabel(effective, now)
+        seekLabelView.text = seekLabelCache
+    }
+
+    /** 圆球位置换算回节目时刻，夹进可拖范围 */
+    private fun seekTargetForFraction(fraction: Float): Long {
+        val prog = displayedProgramCache ?: return seekStartAtSec
+        val now = ProgramGuide.nowSec()
+        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
+        val raw = (prog.startAt + (fraction * prog.durationSec).toLong())
+            .coerceIn(seekStartAtSec, seekEndAtSec)
+        return if (isNearLiveEdge(raw, now)) seekEndAtSec else raw
+    }
+
+    /** 目标时刻标签：到直播边时提示「回到直播」，回看区间显示红字时刻 + 距直播时长 */
+    private fun buildSeekLabel(targetSec: Long, nowSec: Long): CharSequence {
+        if (isNearLiveEdge(targetSec, nowSec)) {
+            val sb = SpannableStringBuilder("回到直播")
+            sb.setSpan(ForegroundColorSpan(FILL_START_COLOR), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append("  ")
+            val textStart = sb.length
+            sb.append("已到达最新进度")
+            sb.setSpan(ForegroundColorSpan(NEXT_TITLE_COLOR), textStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            return sb
+        }
+        val tz = TimeZone.getDefault().getOffset(targetSec * 1000L)
+        val sb = SpannableStringBuilder(formatClockWithSeconds(targetSec, tz))
+        sb.setSpan(ForegroundColorSpan(FILL_START_COLOR), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val lag = (nowSec - targetSec).coerceAtLeast(0L)
+        sb.append("  ")
+        val textStart = sb.length
+        sb.append(
+            when {
+                lag < 3600L -> "落后直播 ${lag / 60L} 分钟"
+                else -> {
+                    val hours = lag / 3600L
+                    val minutes = lag % 3600L / 60L
+                    if (minutes == 0L) "落后直播 $hours 小时" else "落后直播 $hours 小时 $minutes 分钟"
+                }
+            },
+        )
+        sb.setSpan(ForegroundColorSpan(NEXT_TITLE_COLOR), textStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return sb
+    }
+
+    /**
+     * 手机拖动进度条：按住进度条横向拖即预览，松手立刻从圆球位置生效；
+     * 没拖动的轻点原样上交（等价全屏轻点开侧边栏，保持浮层透明时的老手感）。
+     */
+    private fun handleBarTouch(v: View, ev: MotionEvent): Boolean {
+        // 停靠态（侧边栏展开）和常显时钟收起态都不接进度条手势，让轻点透传给侧边栏遮罩收起面板
+        if (!isShown || docked || (clockPersistent && infoAlpha < 0.5f)) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                barTouchDownX = ev.x
+                barDragging = false
+                v.parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!barDragging && abs(ev.x - barTouchDownX) > barTouchSlop) {
+                    val prog = displayedProgramCache ?: return true
+                    if (prog.durationSec <= 0L) return true
+                    val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
+                    beginSeek(seekTargetForFraction(fraction))
+                    if (!seekActive) return true
+                    barDragging = true
+                }
+                if (barDragging) {
+                    val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
+                    previewSeek(seekTargetForFraction(fraction))
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                v.parent?.requestDisallowInterceptTouchEvent(false)
+                if (barDragging) {
+                    val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
+                    val target = seekTargetForFraction(fraction)
+                    barDragging = false
+                    // 先结束 seek 态再立刻提交，进度条与圆球钉在松手位置并马上切流
+                    endSeek(committed = true)
+                    onSeekCommitted?.invoke(target)
+                } else {
+                    barDragging = false
+                    onBarTapped?.invoke()
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                v.parent?.requestDisallowInterceptTouchEvent(false)
+                if (barDragging) endSeek(committed = false)
+                barDragging = false
+                return true
+            }
+        }
+        return true
+    }
+
     /** 清除慢换台状态；若浮层正在显示，刷新并恢复自动隐藏 */
     fun clearLoading(durationMs: Long = DEFAULT_DURATION_MS) {
         if (loadingHint == null) return
@@ -428,9 +829,8 @@ class ProgramOverlay(private val context: Context) {
             dockDragging = false
             loadingHint = null
             if (morphHome) {
-                // 慢换台的加载胶囊只属于停靠态；收起后不该跟着归位动画再挂一程
-                stopStatusPulse()
-                statusBadgeView.visibility = View.GONE
+                // 慢换台的加载胶囊只属于停靠态；收起后清掉加载态，回看态则继续保留「回看中」标签
+                renderStatusBadge()
                 animateDockingLayout(
                     targetInset = 0,
                     targetFraction = 1f,
@@ -529,6 +929,14 @@ class ProgramOverlay(private val context: Context) {
     fun hide(immediate: Boolean = false) {
         handler.removeCallbacks(autoHideRunnable)
         handler.removeCallbacks(tickRunnable)
+        // seek 模式跟着浮层一起收：按键状态和界面不能各留半截；
+        // 提交后还钉着的圆球预览也一并清掉，别把旧档的球位带到下一次显示
+        val wasSeeking = seekActive
+        seekActive = false
+        handler.removeCallbacks(seekPreviewExpiryRunnable)
+        handler.removeCallbacks(seekIdleRunnable)
+        progressBar.setSeekPreview(null)
+        if (wasSeeking) onSeekCanceled?.invoke()
         val alreadyHidden = if (clockPersistent) infoAlpha == 0f else root.visibility == View.GONE
         // immediate 是「整层收掉」，常显时钟也要停；不能被上面的 alreadyHidden 提前挡回去
         if (!immediate && !isShown && alreadyHidden) return
@@ -786,9 +1194,16 @@ class ProgramOverlay(private val context: Context) {
         // 始终保留遮罩对象只调 alpha，避免停靠/归位首尾帧反复切换 background 造成闪动
         dockScrimAlpha = (f * 255f).roundToInt()
         applyInfoAlpha(infoAlpha)
-        qualityBadgeBackground.setColor(lerpColor(QUALITY_BADGE_DOCKED_FILL, QUALITY_BADGE_FILL, f))
-        qualityBadgeView.setTextColor(lerpColor(QUALITY_BADGE_DOCKED_TEXT, BADGE_TEXT_COLOR, f))
+        val badgeFill = lerpColor(QUALITY_BADGE_DOCKED_FILL, QUALITY_BADGE_FILL, f)
+        qualityBadgeBackground.setColor(badgeFill)
+        statusBadgeBackground.setColor(badgeFill)
+        liveActionBackground.setColor(badgeFill)
+        val badgeText = lerpColor(QUALITY_BADGE_DOCKED_TEXT, BADGE_TEXT_COLOR, f)
+        qualityBadgeView.setTextColor(badgeText)
+        if (!context.isTv()) liveActionView.setTextColor(badgeText)
         progressBar.setTrackColor(lerpColor(TRACK_DOCKED_COLOR, TRACK_COLOR, f))
+        // 停靠预览态进度条不可拖，收掉常驻圆球，保持右侧预览和直播态一致的极简线条
+        progressBar.setIdleThumbVisible(f >= 0.5f)
         topBar.setPadding(leftPad, topPad, rightPad, topTail)
         bottomBar.setPadding(leftPad, bottomHead, rightPad, bottomPad)
     }
@@ -819,21 +1234,58 @@ class ProgramOverlay(private val context: Context) {
             qualityBadgeView.visibility = View.GONE
         }
 
+        renderStatusBadge()
+        updateChannelNameMaxWidth()
+
+        val session = catchup
+        val current: Program?
+        val next: Program?
+        val nowForProgress: Long
+        if (session != null) {
+            // 回看：优先按当前播放时刻在回看节目单里匹配本档和下一档（跨档自动推进），
+            // 节目单还没回来时回退到会话自带档位和直播下一档，「下一档」始终保留
+            nowForProgress = session.startAt + session.positionSec()
+            val guidePrograms = CatchupGuides.guide(channel.pid)?.programs.orEmpty()
+            val liveNext = ProgramGuide.next(channel.pid, now)
+            val resolved = resolveCatchupPrograms(
+                programs = guidePrograms,
+                fallbackTitle = session.title,
+                fallbackStartAt = session.startAt,
+                fallbackDurationSec = session.durationSec,
+                playbackSec = nowForProgress,
+                liveNowSec = now,
+                liveNextFallback = liveNext,
+            )
+            current = resolved.first
+            next = resolved.second
+        } else {
+            current = ProgramGuide.current(channel.pid, now)
+            next = ProgramGuide.next(channel.pid, now)
+            if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
+            nowForProgress = now
+        }
+        renderPrograms(current, next, nowForProgress, tzOffsetMs)
+    }
+
+    private fun renderStatusBadge() {
         val hint = loadingHint
         if (!hint.isNullOrEmpty()) {
-            statusBadgeView.text = hint
+            statusDotView.visibility = View.GONE
+            statusLabelView.setTextColor(STATUS_BADGE_TEXT)
+            statusLabelView.text = hint
             statusBadgeView.visibility = View.VISIBLE
             startStatusPulse()
+        } else if (catchup != null) {
+            // 回看标签与画质标签同高、同圆角、同底色，仅靠红点区分状态，常驻不呼吸
+            stopStatusPulse()
+            statusDotView.visibility = View.VISIBLE
+            statusLabelView.setTextColor(BADGE_TEXT_COLOR)
+            statusLabelView.text = CATCHUP_BADGE_TEXT
+            statusBadgeView.visibility = View.VISIBLE
         } else {
             stopStatusPulse()
             statusBadgeView.visibility = View.GONE
         }
-        updateChannelNameMaxWidth()
-
-        val current = ProgramGuide.current(channel.pid, now)
-        val next = ProgramGuide.next(channel.pid, now)
-        if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
-        renderPrograms(current, next, now, tzOffsetMs)
     }
 
     /** 与加载封面红杠同节拍的轻量呼吸，慢换台等待时传达“正在连接”的状态 */
@@ -885,49 +1337,59 @@ class ProgramOverlay(private val context: Context) {
     private fun renderPrograms(current: Program?, next: Program?, nowSec: Long, tzOffsetMs: Int) {
         if (current == null && next == null) {
             bottomBar.visibility = View.GONE
+            displayedProgramCache = null
             return
         }
         bottomBar.visibility = View.VISIBLE
+        (subBarSlot.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            val expectedTop = if (current != null) context.dp(9) else 0
+            if (lp.topMargin != expectedTop) {
+                lp.topMargin = expectedTop
+                subBarSlot.layoutParams = lp
+            }
+        }
 
         if (current != null) {
             val animateProgress = isShown && bottomBar.visibility == View.VISIBLE && progressBar.visibility == View.VISIBLE
             programRow.visibility = View.VISIBLE
             progressBar.visibility = View.VISIBLE
+            displayedProgramCache = current
             programTitleView.text = Typography.format(current.title)
-            programTimeView.text = formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
+            // seek 模式里右侧时间位让给操作提示，别被 15 秒的定时刷新盖回去
+            programTimeView.text = if (seekActive && context.isTv()) {
+                SEEK_HINT_TV
+            } else {
+                formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
+            }
             progressBar.setProgress(
                 computeProgress(current.startAt, current.durationSec, nowSec),
-                animate = animateProgress,
+                animate = animateProgress && !seekActive,
             )
         } else {
             progressBar.cancelAnimation()
             programRow.visibility = View.GONE
             progressBar.visibility = View.GONE
+            displayedProgramCache = null
         }
 
-        if (next != null) {
-            val nextTzOffsetMs = TimeZone.getDefault().getOffset(next.startAt * 1000L)
-            val nextClock = ChannelDrawer.formatClock(next.startAt, nextTzOffsetMs)
-            nextProgramView.text = buildNextLabel(nextClock, next.title)
-            nextProgramView.visibility = View.VISIBLE
-            (nextProgramView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                val expectedTop = if (current != null) context.dp(9) else 0
-                if (lp.topMargin != expectedTop) {
-                    lp.topMargin = expectedTop
-                    nextProgramView.layoutParams = lp
-                }
-            }
-        } else {
-            // 没有下一档时占位留白而不 GONE，避免切台时节目名与进度条上下跳动。
-            // 走到这里 current 一定有值：它和 next 都为空的情况在方法开头就返回了
+        if (seekActive) {
+            // seek 中：左侧换成目标时刻，nextProgramView 保持 INVISIBLE 锁死单行高度，进度条不跳动
+            seekLabelView.text = seekLabelCache
+            seekLabelView.visibility = View.VISIBLE
             nextProgramView.visibility = View.INVISIBLE
-            (nextProgramView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                val expectedTop = context.dp(9)
-                if (lp.topMargin != expectedTop) {
-                    lp.topMargin = expectedTop
-                    nextProgramView.layoutParams = lp
-                }
+            liveActionView.visibility = View.GONE
+        } else {
+            seekLabelView.visibility = View.GONE
+            if (next != null) {
+                val nextTzOffsetMs = TimeZone.getDefault().getOffset(next.startAt * 1000L)
+                val nextClock = ChannelDrawer.formatClock(next.startAt, nextTzOffsetMs)
+                nextProgramView.text = buildNextLabel(nextClock, next.title)
+                nextProgramView.visibility = View.VISIBLE
+            } else {
+                // 没有下一档时占位留白而不 GONE，避免切台/回看切换时进度条上下跳动
+                nextProgramView.visibility = View.INVISIBLE
             }
+            liveActionView.visibility = if (catchup != null) View.VISIBLE else View.GONE
         }
     }
 
@@ -982,11 +1444,18 @@ class ProgramOverlay(private val context: Context) {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    /** 极简央视红微渐变圆角细进度条（纯展示无拖动手柄，onDraw 零分配）。 */
+    /**
+     * 极简央视红微渐变圆角细进度条 + 白圈红圆球（onDraw 零分配）。
+     * 圆球平时小号标在当前实际位置；seek（回看进度）模式里放大并挪到目标时刻。
+     */
     private class ProgramProgressBar(context: Context) : View(context) {
         private var progress: Float = 0f
         private var targetProgress: Float = 0f
         private var animator: ValueAnimator? = null
+
+        /** seek 中圆球的位置（0f..1f）；null = 跟着实际进度走 */
+        private var seekThumbFraction: Float? = null
+        private var idleThumbVisible: Boolean = true
         private val rect = RectF()
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = TRACK_COLOR
@@ -996,12 +1465,38 @@ class ProgramOverlay(private val context: Context) {
             color = FILL_START_COLOR
             style = Paint.Style.FILL
         }
+        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = FILL_START_COLOR
+            style = Paint.Style.FILL
+        }
+        private val thumbRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = THUMB_RING_COLOR
+            style = Paint.Style.STROKE
+            strokeWidth = context.dp(THUMB_RING_DP).toFloat()
+        }
+        private val thumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
 
         fun setTrackColor(color: Int) {
             if (trackPaint.color == color) return
             trackPaint.color = color
             invalidate()
         }
+
+        fun setIdleThumbVisible(visible: Boolean) {
+            if (idleThumbVisible == visible) return
+            idleThumbVisible = visible
+            invalidate()
+        }
+
+        /** 非空：seek 中，圆球挪到 [fraction] 并放大；null：圆球弹回实际位置、恢复小号 */
+        fun setSeekPreview(fraction: Float?) {
+            seekThumbFraction = fraction
+            invalidate()
+        }
+
+        /** 提交 seek 后圆球是否还钉在提交处（见 [setSeekPreview]） */
+        val hasSeekPreview: Boolean
+            get() = seekThumbFraction != null
 
         fun setProgress(value: Float, animate: Boolean = false) {
             val clamped = value.coerceIn(0f, 1f)
@@ -1053,10 +1548,18 @@ class ProgramOverlay(private val context: Context) {
             val radius = h / 2f
             rect.set(0f, 0f, w, h)
             canvas.drawRoundRect(rect, radius, radius, trackPaint)
-            if (progress > 0f) {
-                val fillWidth = (w * progress).coerceAtLeast(h).coerceAtMost(w)
+            val displayFraction = seekThumbFraction ?: progress
+            if (displayFraction > 0f) {
+                val fillWidth = (w * displayFraction).coerceAtLeast(h).coerceAtMost(w)
                 rect.set(0f, 0f, fillWidth, h)
                 canvas.drawRoundRect(rect, radius, radius, fillPaint)
+            }
+            // 圆球尺寸恒定，全屏与拖动/快进时大小不变；停靠预览态隐藏
+            if (seekThumbFraction != null || idleThumbVisible) {
+                val cy = h / 2f
+                val cx = (w * displayFraction).coerceIn(thumbRadius, w - thumbRadius)
+                canvas.drawCircle(cx, cy, thumbRadius, thumbPaint)
+                canvas.drawCircle(cx, cy, thumbRadius - thumbRingPaint.strokeWidth / 2f, thumbRingPaint)
             }
         }
     }
@@ -1064,6 +1567,13 @@ class ProgramOverlay(private val context: Context) {
     companion object {
         const val DEFAULT_DURATION_MS = 4500L
         const val MANUAL_DURATION_MS = 5000L
+
+        private const val CATCHUP_BADGE_TEXT = "回看中"
+        private const val BADGE_HEIGHT_DP = 22
+        private const val BADGE_H_PADDING_DP = 8
+        private const val STATUS_DOT_DP = 5
+        private const val SUB_ROW_MIN_HEIGHT_DP = 22
+        private const val LIVE_TAG_H_PADDING_DP = 9
 
         private const val TICK_INTERVAL_MS = 15_000L
         private const val MINUTE_MS = 60_000L
@@ -1128,7 +1638,6 @@ class ProgramOverlay(private val context: Context) {
         private const val QUALITY_BADGE_DOCKED_FILL = 0xFF262626.toInt()
         private const val QUALITY_BADGE_DOCKED_TEXT = 0xFFE6E6E6.toInt()
         private const val STATUS_BADGE_TEXT = 0xFFFF4D4F.toInt()
-        private const val STATUS_BADGE_FILL = 0xB3000000.toInt()
 
         private const val TIME_TEXT_COLOR = 0xFFD9D9D9.toInt()
         private const val NEXT_TAG_COLOR = 0xFFA6A6A6.toInt()
@@ -1138,6 +1647,83 @@ class ProgramOverlay(private val context: Context) {
         private const val TRACK_DOCKED_COLOR = 0xFF262626.toInt()
         private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
         private const val FILL_END_COLOR = 0xFFFF4D4F.toInt()
+
+        /** 进度条圆球：恒定大小不跳变；一圈暗色描边防亮色画面吃掉 */
+        private const val THUMB_RADIUS_DP = 5
+        private const val THUMB_RING_DP = 1
+        private const val THUMB_RING_COLOR = 0x59000000
+        private const val SEEK_HINT_TV = "左右调整 · 松手生效 · 返回取消"
+        private const val BAR_TOUCH_TOP_PAD_DP = 14
+        private const val BAR_TOUCH_BOTTOM_PAD_DP = 8
+
+        /** 提交 seek 后圆球钉在提交处的最长时限（毫秒）：盖住旧流残值，首帧一到就由 [dropSeekPreview] 接管 */
+        private const val SEEK_PREVIEW_MAX_MS = 5_000L
+
+        /** 进度模式闲置超时（毫秒）：没人动球就当取消，免得球冻在旧位置被误提交 */
+        private const val SEEK_IDLE_TIMEOUT_MS = 60_000L
+        private const val LIVE_HINT_TV = "返回键观看直播"
+        private const val LIVE_ACTION_TOUCH = "回到直播"
+        private const val LIVE_HINT_TV_SP = 14f
+
+        /** 目标时刻是否已经进入直播边缘（距直播不足 60 秒）：松手/确认即回到正常直播 */
+        internal fun isNearLiveEdge(targetSec: Long, nowSec: Long): Boolean =
+            targetSec >= nowSec - IntentSanitizer.CATCHUP_MIN_LAG_SEC
+
+        /** 本地时区的「时:分:秒」，seek 模式下每按一次 ±10 秒都能看清变化 */
+        internal fun formatClockWithSeconds(epochSec: Long, tzOffsetMs: Int): String {
+            val totalSec = epochSec + tzOffsetMs / 1000L
+            val secPerDay = 24 * 3600L
+            val secOfDay = (((totalSec % secPerDay) + secPerDay) % secPerDay).toInt()
+            val hour = secOfDay / 3600
+            val minute = (secOfDay % 3600) / 60
+            val second = secOfDay % 60
+            return buildString(8) {
+                if (hour < 10) append('0')
+                append(hour).append(':')
+                if (minute < 10) append('0')
+                append(minute).append(':')
+                if (second < 10) append('0')
+                append(second)
+            }
+        }
+
+        /**
+         * 回看时根据播放时刻匹配本档和下一档节目：
+         * 1. 优先从回看节目单按播放时刻匹配（播过档界自动切到下一档，「下一档」也始终跟进）；
+         * 2. 节目单尚未返回时回退到会话自带的档位信息，并在本档正是直播在播档时借用直播下一档。
+         */
+        internal fun resolveCatchupPrograms(
+            programs: List<CatchupProgram>,
+            fallbackTitle: String,
+            fallbackStartAt: Long,
+            fallbackDurationSec: Long,
+            playbackSec: Long,
+            liveNowSec: Long,
+            liveNextFallback: Program?,
+        ): Pair<Program?, Program?> {
+            val coverIdx = programs.indexOfLast { it.covers(playbackSec) }
+            if (coverIdx >= 0) {
+                val cur = programs[coverIdx]
+                val current = Program(cur.title, cur.startAt, cur.durationSec)
+                val nextFromGuide = programs.getOrNull(coverIdx + 1)
+                    ?.let { Program(it.title, it.startAt, it.durationSec) }
+                val next = nextFromGuide ?: liveNextFallback.takeIf {
+                    cur.covers(liveNowSec)
+                }
+                return current to next
+            }
+            if (fallbackDurationSec > 0L) {
+                val current = Program(fallbackTitle, fallbackStartAt, fallbackDurationSec)
+                val endAt = fallbackStartAt + fallbackDurationSec
+                val nextFromGuide = programs.firstOrNull { it.startAt >= endAt }
+                    ?.let { Program(it.title, it.startAt, it.durationSec) }
+                val next = nextFromGuide ?: liveNextFallback.takeIf {
+                    liveNowSec in fallbackStartAt..<endAt
+                }
+                return current to next
+            }
+            return null to null
+        }
 
         /** 当前节目的播出进度（0f..1f）。时长无效返回 0f，节目延时宽限期内稳定停在 1f。 */
         internal fun computeProgress(startAt: Long, durationSec: Long, nowSec: Long): Float {

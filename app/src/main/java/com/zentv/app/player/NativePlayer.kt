@@ -76,6 +76,9 @@ class NativePlayer(
         /** 缓冲太久，或者流结束了：这一路流断了。这路流怎么处置由页面决定 */
         fun onStreamLost()
 
+        /** 回看追上了直播头（改写的 VOD 播完了），页面应重新取流转普通直播 */
+        fun onCatchupWindowEnded()
+
         /** 服务端下发了该频道的画质清单 */
         fun onDefinitions(definitions: List<YspClient.Definition>, currentFn: String)
 
@@ -87,6 +90,15 @@ class NativePlayer(
     @Volatile
     var defn: String = DEFAULT_DEFN
         private set
+
+    /** 当前正在放的这路是不是回看：非空是回看起点（服务器时间，秒）。普通直播为空 */
+    @Volatile
+    var catchupStartAtSec: Long? = null
+        private set
+
+    /** 这一路里已经播到的位置（秒）。回看时页面拿它推算此刻放到的节目时刻 */
+    val currentPositionSec: Long
+        get() = player.currentPosition / 1000
 
     private val codecSelector = VendorCodecSelector()
 
@@ -188,7 +200,7 @@ class NativePlayer(
      */
     private val firstFrameRunnable = Runnable {
         if (!firstFrameTimer.armed || !isAppliedCurrent()) return@Runnable
-        if (player.playbackState == Player.STATE_READY && retryWithAnotherDecoder(videoDecoder, videoMimeType)) {
+        if (player.playbackState == Player.STATE_READY && retryWithAnotherDecoder(videoDecoder, videoMimeType, catchupStartAtSec)) {
             return@Runnable
         }
         Log.w(TAG, "no first frame within $WATCHDOG_TIMEOUT_MS ms, treat as stream failure")
@@ -233,7 +245,7 @@ class NativePlayer(
                 surfaceResetForGen = gen
                 Log.w(TAG, "resolution shrank on reused codec, recreating surface and decoder")
                 resetSurfaceAndCodec()
-                applyUrl(url, gen)
+                applyUrl(url, gen, catchupStartAtSec)
             }
         }
 
@@ -272,9 +284,15 @@ class NativePlayer(
                 }
 
                 Player.STATE_ENDED -> {
-                    Log.d(TAG, "ended (gen=${generation.appliedGeneration}), treat as stream lost")
                     cancelWatchdogs()
-                    listener.onStreamLost()
+                    if (catchupStartAtSec != null) {
+                        // 回看的改写列表播完了 = 追上了直播头，不是断流
+                        Log.d(TAG, "catchup window ended (gen=${generation.appliedGeneration}), caught up to live")
+                        listener.onCatchupWindowEnded()
+                    } else {
+                        Log.d(TAG, "ended (gen=${generation.appliedGeneration}), treat as stream lost")
+                        listener.onStreamLost()
+                    }
                 }
             }
         }
@@ -341,7 +359,7 @@ class NativePlayer(
             // 也不复用可能已过期的签名地址
             if (!renderedSinceApply) {
                 val (badName, badMime) = failedDecoder(error)
-                if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType)) return
+                if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType, catchupStartAtSec)) return
             }
             Log.e(TAG, "player error (gen=${generation.appliedGeneration})", error)
             listener.onError(error.errorCodeName)
@@ -358,6 +376,7 @@ class NativePlayer(
             .setAllowCrossProtocolRedirects(true)
         // 只拉 HLS(m3u8)，用 HlsMediaSource.Factory 省去 DefaultMediaSourceFactory 的反射探测；
         // 调小直播起播和最大缓冲，加快换台出画，也降低老盒子内存占用
+        // 数据源带回看拦截：普通直播时纯透传，回看时改写播放列表（见 CatchupDataSource）
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 LIVE_MIN_BUFFER_MS,
@@ -368,7 +387,7 @@ class NativePlayer(
             .build()
         player = ExoPlayer.Builder(appContext, renderersFactory)
             .setLooper(Looper.getMainLooper())
-            .setMediaSourceFactory(HlsMediaSource.Factory(httpFactory))
+            .setMediaSourceFactory(HlsMediaSource.Factory(CatchupDataSourceFactory(httpFactory)))
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -440,13 +459,15 @@ class NativePlayer(
     /**
      * 起播。调用方此时已用遮罩盖住画面，所以先把当前这路停掉：
      * 不能让上一路的声音在黑屏底下继续响。
+     *
+     * [catchupStartAtSec] 非空 = 回看起播：从该时刻（服务器时间，秒）开始放。
      */
-    fun load(channel: Channel) {
+    fun load(channel: Channel, catchupStartAtSec: Long? = null) {
         currentChannel = channel
         val gen = generation.beginLoad()
         cancelWatchdogs()
         player.stop()
-        resolveAsync(channel, defn, gen, resetSurface = false)
+        resolveAsync(channel, defn, gen, resetSurface = false, catchupStartAtSec)
     }
 
     /**
@@ -457,13 +478,15 @@ class NativePlayer(
         generation.stop()
         cancelWatchdogs()
         suppressedByFocus = false
+        catchupStartAtSec = null
+        CatchupSessions.clearAll()
         player.stop()
     }
 
     /** 换台：复用同一个播放器实例，当前这路一直放到新流出画面为止 */
-    fun switch(channel: Channel) {
+    fun switch(channel: Channel, catchupStartAtSec: Long? = null) {
         currentChannel = channel
-        resolveAsync(channel, defn, generation.beginSwitch(), resetSurface = false)
+        resolveAsync(channel, defn, generation.beginSwitch(), resetSurface = false, catchupStartAtSec)
     }
 
     /**
@@ -474,12 +497,18 @@ class NativePlayer(
         generation.cancelPendingSwitch()
     }
 
-    private fun resolveAsync(channel: Channel, targetDefn: String, gen: Int, resetSurface: Boolean) {
+    private fun resolveAsync(
+        channel: Channel,
+        targetDefn: String,
+        gen: Int,
+        resetSurface: Boolean,
+        catchupStartAtSec: Long?,
+    ) {
         if (released) return
         resolveExecutor.execute {
             if (released || !generation.isResolveCurrent(gen)) return@execute
             try {
-                val info = YspClient.resolve(channel, targetDefn) {
+                val info = YspClient.resolve(channel, targetDefn, catchupStartAtSec) {
                     released || !generation.isResolveCurrent(gen)
                 }
                 mainHandler.post {
@@ -488,7 +517,7 @@ class NativePlayer(
                     // 页面可能在 onDefinitions 里当场又起了一路（这一档放不出来，退回默认档），这一路就作废了
                     if (released || !generation.isResolveCurrent(gen)) return@post
                     if (resetSurface) resetSurfaceAndCodec()
-                    applyUrl(info.url, gen)
+                    applyUrl(info.url, gen, catchupStartAtSec)
                 }
             } catch (t: Throwable) {
                 if (released || !generation.isResolveCurrent(gen)) {
@@ -507,7 +536,7 @@ class NativePlayer(
         }
     }
 
-    private fun applyUrl(url: String, gen: Int) {
+    private fun applyUrl(url: String, gen: Int, catchupStartAtSec: Long?) {
         generation.onApplied(gen)
         appliedUrl = url
         renderedSinceApply = false
@@ -515,6 +544,18 @@ class NativePlayer(
         videoDecoder = null
         videoMimeType = null
         cancelWatchdogs()
+        this.catchupStartAtSec = catchupStartAtSec
+        if (catchupStartAtSec != null) {
+            CatchupSessions.activate(
+                CatchupSessions.Session(
+                    playlistUrl = url,
+                    startAtSec = catchupStartAtSec,
+                    rewriter = CatchupPlaylistRewriter(catchupStartAtSec) { YspClient.serverNowSec() },
+                ),
+            )
+        } else {
+            CatchupSessions.clearAll()
+        }
         player.setMediaItem(
             MediaItem.Builder()
                 .setUri(url)
@@ -558,6 +599,8 @@ class NativePlayer(
         released = true
         suppressedByFocus = false
         generation.stop()
+        catchupStartAtSec = null
+        CatchupSessions.clearAll()
         mainHandler.removeCallbacksAndMessages(null)
         resolveExecutor.shutdownNow()
         // 先摘掉挂在 SurfaceView 上的监听，窗口销毁时就不会再来碰已经释放的播放器
@@ -597,11 +640,19 @@ class NativePlayer(
         return null
     }
 
-    /** 换画质：重新取流；切换分辨率时重置解码器与 Surface，避免硬解缩小分辨率残留旧画面 */
+    /** 换画质：重新取流；切换分辨率时重置解码器与 Surface，避免硬解缩小分辨率残留旧画面。
+     *  回看中换档按当前播放位置折算回看时刻，接着看，不从头来。 */
     fun switchQuality(fn: String) {
         defn = fn
         val channel = currentChannel ?: return
-        resolveAsync(channel, fn, generation.beginSwitch(), resetSurface = true)
+        val catchupAt = catchupStartAtSec?.let { start ->
+            if (player.playbackState == Player.STATE_IDLE) {
+                start
+            } else {
+                start + player.currentPosition / 1000
+            }
+        }
+        resolveAsync(channel, fn, generation.beginSwitch(), resetSurface = true, catchupAt)
     }
 
     /** 播放器上挂着的那一路，是不是最新要播的 */
@@ -620,16 +671,17 @@ class NativePlayer(
      * 解码器不行就换一个，同一个地址重来。
      * 必须先 `player.stop()` 再重新挂流，否则 ExoPlayer 会留着原解码器继续复用。
      */
-    private fun retryWithAnotherDecoder(decoderName: String?, mimeType: String?): Boolean {
+    private fun retryWithAnotherDecoder(decoderName: String?, mimeType: String?, catchupStartAtSec: Long?): Boolean {
         val url = appliedUrl
         if (decoderName == null || url == null || !codecSelector.demote(decoderName, mimeType)) return false
         Log.w(TAG, "decoder $decoderName did not work out, restart this stream with another one")
         player.stop()
-        applyUrl(url, generation.appliedGeneration)
+        applyUrl(url, generation.appliedGeneration, catchupStartAtSec)
         return true
     }
 
     private fun jumpToLiveEdgeIfNeeded(pausedMs: Long) {
+        if (catchupStartAtSec != null) return // 回看接着原位放，不跳
         if (pausedMs <= LIVE_EDGE_SEEK_AFTER_MS || !isAppliedCurrent()) return
         if (player.playbackState == Player.STATE_IDLE) return
         Log.d(TAG, "paused for $pausedMs ms, jump to live edge")

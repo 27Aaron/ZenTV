@@ -264,6 +264,23 @@ internal object IntentSanitizer {
         // 若传入的是非法字符串（被 normalizeDefn 回退），不强行覆盖用户保存的画质，改回 fallback
         return if (normalized == trimmed) normalized else YspClient.normalizeDefn(fallback)
     }
+
+    /**
+     * 回看起点（服务器时间，unix 秒）：落在回看窗口（7 天）内、又至少比直播头落后
+     * [CATCHUP_MIN_LAG_SEC] 才收下，其余一律丢弃回落到直播。
+     */
+    fun sanitizePlaybacktime(raw: String?, nowSec: Long): Long? {
+        val value = raw?.trim()?.toLongOrNull() ?: return null
+        if (value > nowSec - CATCHUP_MIN_LAG_SEC) return null
+        if (value < nowSec - CATCHUP_WINDOW_SEC + CATCHUP_MIN_LAG_SEC) return null
+        return value
+    }
+
+    /** 服务端回看窗口：7 天 */
+    const val CATCHUP_WINDOW_SEC = 7 * 24 * 3600L
+
+    /** 回看起点至少要比直播头落后这么多，免得铸出「现在」 */
+    const val CATCHUP_MIN_LAG_SEC = 60L
 }
 
 /** 右下角频道卡片类型：取代 boolean + 文本比对，避免慢换台提示误伤其他卡片。 */
@@ -272,4 +289,16 @@ internal enum class CardKind {
     TRANSIENT,
     STALLED,
     PAUSED,
+}
+
+/**
+ * 回看进度模式的遥控器步长：按下 ±10 秒，按住 ±30 秒，按更久 ±60 秒。
+ * 连发事件的 repeatCount 随按住时长递增，同一次按住步长只升不降，松手回到 10 秒。
+ */
+internal object SeekSteps {
+    fun stepSec(repeatCount: Int): Long = when {
+        repeatCount >= 6 -> 60L
+        repeatCount > 0 -> 30L
+        else -> 10L
+    }
 }
