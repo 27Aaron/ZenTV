@@ -134,6 +134,9 @@ class ProgramOverlay(private val context: Context) {
     private var infoAlpha: Float = 1f
     private var infoAnimator: ValueAnimator? = null
 
+    private val slideInterpolator = DecelerateInterpolator(1.6f)
+    private val barSlidePx: Float = context.dp(BAR_SLIDE_DP).toFloat()
+
     /** 开了常显时钟时，浮层收起后每分钟对一次表；平时由 15 秒的 [tickRunnable] 顺带刷新 */
     private var clockPersistent: Boolean = false
     private val clockTickRunnable = Runnable {
@@ -483,6 +486,11 @@ class ProgramOverlay(private val context: Context) {
             cancelInfoAnimation()
             handler.removeCallbacks(clockTickRunnable)
             applyInfoAlpha(1f)
+            topBar.animate().cancel()
+            bottomBar.animate().cancel()
+            topBar.translationY = 0f
+            leftHeader.translationY = 0f
+            bottomBar.translationY = 0f
             root.animate().cancel()
             root.alpha = 0f
             root.visibility = View.GONE
@@ -491,17 +499,36 @@ class ProgramOverlay(private val context: Context) {
         if (clockPersistent) {
             // 只淡掉文字条和遮罩，右上角的时钟留着；根布局一直是可见的
             root.animate().cancel()
+            topBar.animate().cancel()
+            topBar.translationY = 0f
             root.alpha = 1f
             root.visibility = View.VISIBLE
             animateInfoAlpha(0f)
             scheduleMinuteClock()
         } else {
             root.animate().cancel()
+            topBar.animate().cancel()
+            bottomBar.animate().cancel()
+            topBar.animate()
+                .translationY(-barSlidePx)
+                .setDuration(FADE_OUT_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
+            bottomBar.animate()
+                .translationY(barSlidePx)
+                .setDuration(FADE_OUT_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
             root.animate()
                 .alpha(0f)
                 .setDuration(FADE_OUT_MS)
+                .setInterpolator(slideInterpolator)
                 .withEndAction {
-                    if (!isShown) root.visibility = View.GONE
+                    if (!isShown) {
+                        root.visibility = View.GONE
+                        topBar.translationY = 0f
+                        bottomBar.translationY = 0f
+                    }
                 }
                 .start()
         }
@@ -511,6 +538,8 @@ class ProgramOverlay(private val context: Context) {
         handler.removeCallbacksAndMessages(null)
         cancelDockAnimation()
         cancelInfoAnimation()
+        topBar.animate().cancel()
+        bottomBar.animate().cancel()
         root.animate().cancel()
         isShown = false
     }
@@ -525,14 +554,34 @@ class ProgramOverlay(private val context: Context) {
         }
         if (clockPersistent) {
             // 根布局里有时钟，不能再整层淡入；只有从「整层收掉」（退后台、停靠位放不下）回来时才补一次淡入
+            topBar.animate().cancel()
+            topBar.translationY = 0f
             if (root.alpha < 1f) {
                 root.animate().alpha(1f).setDuration(FADE_IN_MS).start()
             }
             animateInfoAlpha(1f)
         } else if (!wasShown || root.alpha < 1f) {
+            leftHeader.translationY = 0f
+            topBar.animate().cancel()
+            bottomBar.animate().cancel()
+            if (!wasShown) {
+                topBar.translationY = -barSlidePx
+                bottomBar.translationY = barSlidePx
+            }
+            topBar.animate()
+                .translationY(0f)
+                .setDuration(FADE_IN_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
+            bottomBar.animate()
+                .translationY(0f)
+                .setDuration(FADE_IN_MS)
+                .setInterpolator(slideInterpolator)
+                .start()
             root.animate()
                 .alpha(1f)
                 .setDuration(FADE_IN_MS)
+                .setInterpolator(slideInterpolator)
                 .start()
         }
         handler.removeCallbacks(clockTickRunnable)
@@ -552,6 +601,11 @@ class ProgramOverlay(private val context: Context) {
         infoAlpha = alpha
         leftHeader.alpha = alpha
         bottomBar.alpha = alpha
+        if (clockPersistent) {
+            val shift = barSlidePx * (1f - alpha)
+            leftHeader.translationY = -shift
+            bottomBar.translationY = shift
+        }
         if (topBar.background === topScrim) {
             topScrim.alpha = (dockScrimAlpha * alpha).roundToInt()
         }
@@ -949,6 +1003,7 @@ class ProgramOverlay(private val context: Context) {
         private const val PROGRESS_HEIGHT_DP = 4
 
         private const val CHANNEL_TEXT_SP = 25f
+        private const val BAR_SLIDE_DP = 8
         private const val CHANNEL_COMPACT_TEXT_SP = 21f
         private const val CLOCK_TEXT_SP = 23f
         private const val CLOCK_COMPACT_TEXT_SP = 19f
