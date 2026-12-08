@@ -59,6 +59,41 @@ class CKeyAndGuardPropertyTest {
     }
 
     @Test
+    fun guardCodecMatchesKnownAnswersFromDeviceSamples() {
+        // 两组固定向量来自同源工程的真机样本（原 App / TV App 各一组），
+        // 由独立 Python 复刻产出。上面的对拍只能证明两份 Kotlin 实现一致，
+        // 这里锁的是 guard 对外的字节格式本身；随机字节和样本一样全填 0xAA。
+        assertEquals(
+            "F64C071781E48063F936831BFF77B00F99BB0CEC1FAD31A81671BD2DAD1502D8A6CA9715646AE5C5901F1B03",
+            encodeFixed(
+                0x6ae18aa0L, "",
+                "com.cctv.yangshipin.app.androidp", "com.cctv.yangshipin.app.androidp", "1100", 0xAA,
+            ),
+        )
+        assertEquals(
+            "22090DB4F6DDAB698AE4065111CB03DD53EDA068DAEFB5DE893F9DD8B7BC5019150AD32DE0164DCF6281FB9DEEFF1C26AD8F24AD",
+            encodeFixed(
+                0x6ae18a1dL, "5ab7f49ab4ca66fe",
+                "com.ysp.tvangshipin.app.androidp", "com.ysp.tv", "1100", 0xAA,
+            ),
+        )
+    }
+
+    /** 固定随机字节的编码入口，和同源工程的 encodeFixed 同口径 */
+    private fun encodeFixed(
+        ts: Long,
+        androidId: String,
+        key1: String,
+        key2: String,
+        challenge: String,
+        fill: Int,
+    ): String {
+        val frame = GuardCodec.buildFrame(ts, androidId, key1, key2, challenge)
+        val pad = (8 - ((frame.size + 2) % 8)) % 8
+        return GuardCodec.encodeWith(frame, pad, ByteArray(pad + 3) { fill.toByte() })
+    }
+
+    @Test
     fun bssIdentityAlignedWordReadWriteNeverCorruptsNeighbouringBytes() {
         // 形式不变量：无论偏移是否 4 字节对齐（如 ARM64 上的 14401），
         // writeSlotWords 只修改 [offset, offset + value.length] 共 len+1 字节（含 NUL），
