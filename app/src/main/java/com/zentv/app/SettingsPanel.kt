@@ -243,22 +243,49 @@ internal class SettingsPanel(
             updateCellStates(animateCursor = true)
             return
         }
-        if (targetRow !in rows.indices) return
+        if (targetRow !in rows.indices) {
+            nudgeFocusedCell(dx = 0f, dy = delta * context.dp(BOUNDARY_BUMP_DP).toFloat())
+            return
+        }
         val row = rows[targetRow]
         val column = focusedIndex - rows[rowIndex].first
         setFocus(row.first + column.coerceAtMost(row.last - row.first))
     }
 
     /**
-     * 左右键：在同一行里移动光标；到行头/行尾就停住，不切分组也不循环。
+     * 左右键：在同一行里移动光标；到行头/行尾就停住并轻弹提示撞墙，不切分组也不循环。
      * 光标在标签上时不动，那时由侧边栏切标签
      */
     fun moveHorizontal(delta: Int) {
         if (cursorOnTab) return
         val row = rows.getOrNull(rowIndexOf(focusedIndex)) ?: return
         val next = focusedIndex + delta
-        if (next !in row) return
+        if (next !in row) {
+            nudgeFocusedCell(dx = delta * context.dp(BOUNDARY_BUMP_DP).toFloat(), dy = 0f)
+            return
+        }
         setFocus(next)
+    }
+
+    /** 光标走到行头/行尾或最底行再按方向键时，轻弹一下再回位，告知用户已到边界 */
+    private fun nudgeFocusedCell(dx: Float, dy: Float) {
+        val cell = cells.getOrNull(focusedIndex) ?: return
+        val target = cell.root
+        target.animate().cancel()
+        target.animate()
+            .translationX(dx)
+            .translationY(dy)
+            .setDuration(BOUNDARY_OUT_MS)
+            .setInterpolator(cursorInterpolator)
+            .withEndAction {
+                target.animate()
+                    .translationX(0f)
+                    .translationY(0f)
+                    .setDuration(BOUNDARY_BACK_MS)
+                    .setInterpolator(cursorInterpolator)
+                    .start()
+            }
+            .start()
     }
 
     /**
@@ -694,6 +721,9 @@ internal class SettingsPanel(
         private const val DETAIL_TOP_MARGIN_DP = 3
         private const val CURSOR_SLIDE_MS = 160L
         private const val CURSOR_FADE_MS = 120L
+        private const val BOUNDARY_BUMP_DP = 4
+        private const val BOUNDARY_OUT_MS = 55L
+        private const val BOUNDARY_BACK_MS = 85L
         private const val SECTION_TOP_PADDING_DP = 18
         private const val SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_TOP_PADDING_DP = 6
