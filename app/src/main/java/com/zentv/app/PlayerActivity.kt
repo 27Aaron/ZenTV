@@ -119,9 +119,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable { hideChannelCard() }
-    private val singleTapOpenDrawerRunnable = Runnable {
+    private val singleTapFullscreenRunnable = Runnable {
         if (!isFinishing && !isDestroyed && !drawerOpen) {
-            ensureChannelDrawer().open(channels.getOrNull(channelIndex))
+            onSingleTapFullscreen()
         }
     }
 
@@ -273,8 +273,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 handler.removeCallbacks(seekCommitRunnable)
                 seekActive = false
             }
-            // 进度条上轻点（没拖动）：和全屏轻点一个待遇，开侧边栏
-            onBarTapped = { openDrawerFromTap() }
+            // 进度条上轻点（没拖动）：和轻点屏幕一样，收起/显示浮层
+            onBarTapped = { onSingleTapFullscreen() }
+            // 手机端左上角「☰ 频道名」/ 画质标签 / 回看标签：直接展开对应页
+            onOpenDrawerTapped = { openDrawerFromTap(ChannelDrawer.OpenTab.CHANNEL) }
+            onOpenSettingsTapped = { openDrawerFromTap(ChannelDrawer.OpenTab.SETTINGS) }
+            onOpenCatchupTapped = { openDrawerFromTap(ChannelDrawer.OpenTab.CATCHUP) }
             // 右下角「回到直播」（手机可点）
             onLivePillTapped = { exitCatchupToLive() }
         }
@@ -399,7 +403,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             val channel = channels.getOrNull(channelIndex) ?: return
             if (channelDrawer?.isOpen == true) channelDrawer?.close()
             cancelPendingDrawerSwitch()
-            handler.removeCallbacks(singleTapOpenDrawerRunnable)
+            handler.removeCallbacks(singleTapFullscreenRunnable)
             drawerDragging = false
             cancelDelayedRetry()
             retryBackoff.reset()
@@ -648,7 +652,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         return View(this).apply {
             isFocusable = false
             isClickable = true
-            setOnClickListener { openDrawerFromTap() }
+            setOnClickListener { onSingleTapFullscreen() }
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -679,7 +683,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         val dx = event.x - downX
                         val dy = event.y - downY
                         if (mode == TOUCH_IDLE && (abs(dx) > slop || abs(dy) > slop)) {
-                            handler.removeCallbacks(singleTapOpenDrawerRunnable)
+                            handler.removeCallbacks(singleTapFullscreenRunnable)
                             lastTapAt = 0L
                             val inVerticalDeadZone = downY < verticalEdgeGuard || downY > v.height - verticalEdgeGuard
                             mode = when {
@@ -758,7 +762,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                 abs(event.x - lastTapX) <= doubleTapSlop &&
                                 abs(event.y - lastTapY) <= doubleTapSlop
                             if (isDoubleTap) {
-                                handler.removeCallbacks(singleTapOpenDrawerRunnable)
+                                handler.removeCallbacks(singleTapFullscreenRunnable)
                                 lastTapAt = 0L
                                 v.hapticConfirm()
                                 cycleAspectMode()
@@ -766,8 +770,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                 lastTapAt = now
                                 lastTapX = event.x
                                 lastTapY = event.y
-                                handler.removeCallbacks(singleTapOpenDrawerRunnable)
-                                handler.postDelayed(singleTapOpenDrawerRunnable, DOUBLE_TAP_WINDOW_MS)
+                                handler.removeCallbacks(singleTapFullscreenRunnable)
+                                handler.postDelayed(singleTapFullscreenRunnable, DOUBLE_TAP_WINDOW_MS)
                             }
                         }
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
@@ -1206,7 +1210,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelPendingDrawerSwitch()
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
-        handler.removeCallbacks(singleTapOpenDrawerRunnable)
+        handler.removeCallbacks(singleTapFullscreenRunnable)
         drawerDragging = false
         cancelDelayedRetry()
         retryBackoff.reset()
@@ -1572,10 +1576,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 全屏轻点和进度条上的轻点共用：画面被别的应用暂停时这一下只用来继续播放 */
-    private fun openDrawerFromTap() {
+    /**
+     * 手机全屏轻点：暂停态先恢复播放；正常播放时显隐信息与进度浮层（附左侧「选台」拉手）；
+     * 未出画/断流遮罩态直接开选台侧边栏方便换台。
+     */
+    private fun onSingleTapFullscreen() {
         if (resumeIfPaused()) return
-        ensureChannelDrawer().open(channels.getOrNull(channelIndex))
+        if (!isPlaying) {
+            ensureChannelDrawer().open(channels.getOrNull(channelIndex))
+            return
+        }
+        toggleProgramOverlay()
+    }
+
+    /** 顶栏「☰ 频道名」/ 画质 / 回看标签等显式打开侧边栏入口 */
+    private fun openDrawerFromTap(tab: ChannelDrawer.OpenTab = ChannelDrawer.OpenTab.CHANNEL) {
+        if (resumeIfPaused()) return
+        ensureChannelDrawer().open(channels.getOrNull(channelIndex), initialTab = tab)
     }
 
     // ---------- 回看进度模式（遥控器左右键、手机拖进度条圆球） ----------
@@ -1961,7 +1978,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelPendingDrawerSwitch()
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
-        handler.removeCallbacks(singleTapOpenDrawerRunnable)
+        handler.removeCallbacks(singleTapFullscreenRunnable)
         drawerDragging = false
         cancelDelayedRetry()
         retryBackoff.reset()
@@ -2233,7 +2250,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
             // 小窗只留纯净视频：取消延迟单击、清理拖动标记，并收起侧边栏、浮层和所有悬浮提示
-            handler.removeCallbacks(singleTapOpenDrawerRunnable)
+            handler.removeCallbacks(singleTapFullscreenRunnable)
             drawerDragging = false
             channelDrawer?.close(immediate = true)
             programOverlay.hide(immediate = true)
@@ -2304,7 +2321,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelPendingDrawerSwitch()
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
-        handler.removeCallbacks(singleTapOpenDrawerRunnable)
+        handler.removeCallbacks(singleTapFullscreenRunnable)
         drawerDragging = false
         cancelDelayedRetry()
         cancelSwitchHint()
@@ -2397,7 +2414,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val LEVEL_INDICATOR_TOP_DP = 58
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L
-        private const val TOUCH_GUIDE_TEXT = "轻点选台 · 左半屏上下滑调亮度 · 右半屏上下滑调音量"
+        private const val TOUCH_GUIDE_TEXT = "轻点显隐控制栏 · 右滑或点左上角选台 · 左右上下滑调亮度/音量"
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
         /** 回看这档连着放不出来就回到直播，不在死节目上耗着（2 次立刻重试 + 1 轮退避之后） */

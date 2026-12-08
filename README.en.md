@@ -30,13 +30,13 @@ A lightweight, minimalist live TV player for Android TV and Android phones. No s
 
 | Action | Android TV Remote | Phone Touch (Landscape) |
 | --- | --- | --- |
-| Open / Close Drawer | `OK` / `Menu` (`Back` also closes) | Tap screen or swipe right to open / Tap right video, swipe left, or `Back` |
+| Open / Close Drawer | `OK` / `Menu` (`Back` also closes) | Swipe right or tap top-left `☰ Channel` (tap quality/replay badge to jump to Settings/Schedule) / Tap right video, swipe left, or `Back` |
 | Switch Channel | `Up` / `Down`, `CH +/-` (hold for rapid zapping) | Scroll the wheel with inertia, tap a channel to switch |
 | Switch Group | `Left` / `Right` inside drawer | Tap group tabs at the top |
 | Favorite / Unfavorite | **Long-press** `OK` in channel list | Tap the star icon on the right of a channel row |
 | Replay & Seeking | `Left` to rewind, `Right` to fast-forward (auto-commits on pause and returns to live at the live edge); pick any show in the **Schedule** tab | Drag the progress bar in fullscreen (applies on release); pick any show in the **Schedule** tab |
 | Return to Live | Press `Back` during replay (or top row in **Schedule**) | Tap **Back to Live** in the bottom-right or **Schedule** header, or press `Back` |
-| Program Overlay | `Right` (when live) / `Info` in fullscreen | Shown automatically on channel switch or drawer close |
+| Program Overlay | `Right` (when live) / `Info` in fullscreen | **Tap** fullscreen to toggle overlay and progress bar |
 | Brightness / Volume | — | Swipe up/down on left half (brightness) or right half (volume) |
 | Cycle Aspect Ratio | Select in Settings | **Double-tap** fullscreen, or select in Settings |
 | Picture-in-Picture | — | Automatically enters PiP when leaving the app during playback (Android 8.0+) |

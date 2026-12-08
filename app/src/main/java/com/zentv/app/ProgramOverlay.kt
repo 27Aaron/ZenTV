@@ -88,6 +88,10 @@ class ProgramOverlay(private val context: Context) {
     private val leftHeader: LinearLayout
     private val topBar: LinearLayout
     private val bottomBar: LinearLayout
+    /** 手机端全屏顶栏左上角「☰ 频道名」点击区；电视端仅包裹频道名、不可点 */
+    private val channelTrigger: LinearLayout
+    /** 手机端全屏顶栏左上角「☰」图标（紧贴频道名左侧，点击「☰ 频道名」展开选台栏）；停靠态和电视端不显示 */
+    private val menuIconView: View?
     private val topScrim = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
     private val bottomScrim = FeatheredScrimDrawable(BOTTOM_SCRIM_COLORS, SCRIM_STOPS, topToBottom = false)
     private val channelNameView: TextView = TextView(context).apply {
@@ -195,8 +199,17 @@ class ProgramOverlay(private val context: Context) {
     /** 进度模式被闲置看门狗或浮层收起取消：通知播放页同步清掉按键态 */
     var onSeekCanceled: (() -> Unit)? = null
 
-    /** 进度条上轻点（没拖动）：等价全屏轻点，开侧边栏 */
+    /** 进度条上轻点（没拖动）：交由页面按轻点全屏处理 */
     var onBarTapped: (() -> Unit)? = null
+
+    /** 手机端左上角「☰ 频道名」被点击：打开选台侧边栏 */
+    var onOpenDrawerTapped: (() -> Unit)? = null
+
+    /** 手机端顶部画质标签被点击：直接打开侧边栏「设置」页 */
+    var onOpenSettingsTapped: (() -> Unit)? = null
+
+    /** 手机端顶部「● 回看中」标签被点击：直接打开侧边栏「节目单」页 */
+    var onOpenCatchupTapped: (() -> Unit)? = null
 
     /** 回看时右下角「回到直播」（手机可点；电视是安静的按键提示） */
     var onLivePillTapped: (() -> Unit)? = null
@@ -240,13 +253,59 @@ class ProgramOverlay(private val context: Context) {
         get() = root
 
     init {
-        // ---- 顶部柔和羽化遮罩：左上「频道名 + 画质标签」，右上「时钟」 ----
+        // ---- 顶部柔和羽化遮罩：左上「[☰] 频道名 + 画质标签 + 状态标签」，右上「时钟」 ----
+        val tv = context.isTv()
+        val menuIcon = if (tv) null else MenuIconView(context)
+        menuIconView = menuIcon
+        channelTrigger = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = false
+            if (menuIcon != null) {
+                isClickable = true
+                attachTouchPressScale(0.95f)
+                setOnClickListener {
+                    if (!canHandleTopTap()) return@setOnClickListener
+                    onOpenDrawerTapped?.invoke()
+                }
+                addView(
+                    menuIcon,
+                    LinearLayout.LayoutParams(
+                        context.dp(MENU_ICON_W_DP),
+                        context.dp(MENU_ICON_H_DP),
+                    ).apply {
+                        marginEnd = context.dp(MENU_ICON_GAP_DP)
+                    },
+                )
+            }
+            addView(
+                channelNameView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        if (!tv) {
+            qualityBadgeView.isClickable = true
+            qualityBadgeView.attachTouchPressScale(0.94f)
+            qualityBadgeView.setOnClickListener {
+                if (!canHandleTopTap()) return@setOnClickListener
+                onOpenSettingsTapped?.invoke()
+            }
+            statusBadgeView.isClickable = true
+            statusBadgeView.attachTouchPressScale(0.94f)
+            statusBadgeView.setOnClickListener {
+                if (!canHandleTopTap() || catchup == null) return@setOnClickListener
+                onOpenCatchupTapped?.invoke()
+            }
+        }
         leftHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             val badgeHeight = context.dp(BADGE_HEIGHT_DP)
             addView(
-                channelNameView,
+                channelTrigger,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -516,6 +575,20 @@ class ProgramOverlay(private val context: Context) {
         )
         applyLayoutDensity(1f)
     }
+
+    /** 隐藏态或停靠态关闭顶栏/底栏按钮的 clickable，避免常显时钟下透明控件吞掉点击手势 */
+    private fun updateTouchInteractivity() {
+        if (context.isTv()) return
+        val topInteractive = infoAlpha >= 0.5f && dockFraction >= 0.5f
+        channelTrigger.isClickable = topInteractive
+        qualityBadgeView.isClickable = topInteractive
+        statusBadgeView.isClickable = topInteractive
+        liveActionView.isClickable = infoAlpha >= 0.5f
+    }
+
+    /** 手机全屏浮层顶栏控件是否可响应点击（收起态与停靠预览态不抢点） */
+    private fun canHandleTopTap(): Boolean =
+        isShown && !docked && (!clockPersistent || infoAlpha >= 0.5f)
 
     /**
      * 展示浮层。
@@ -1075,6 +1148,7 @@ class ProgramOverlay(private val context: Context) {
         infoAlpha = alpha
         leftHeader.alpha = alpha
         bottomBar.alpha = alpha
+        updateTouchInteractivity()
         if (clockPersistent) {
             val shift = barSlidePx * (1f - alpha)
             leftHeader.translationY = -shift
@@ -1208,7 +1282,11 @@ class ProgramOverlay(private val context: Context) {
         qualityBadgeView.setTextColor(badgeText)
         if (!context.isTv()) liveActionView.setTextColor(badgeText)
         progressBar.setTrackColor(lerpColor(TRACK_DOCKED_COLOR, TRACK_COLOR, f))
-        // 停靠预览态进度条不可拖，收掉常驻圆球，保持右侧预览和直播态一致的极简线条
+        // 停靠预览态收起顶部「☰」图标（侧边栏已展开）与进度条常驻圆球，保持右侧预览简洁
+        menuIconView?.let { icon ->
+            icon.visibility = if (f >= 0.5f) View.VISIBLE else View.GONE
+            icon.alpha = ((f - 0.5f) * 2f).coerceIn(0f, 1f)
+        }
         progressBar.setIdleThumbVisible(f >= 0.5f)
         topBar.setPadding(leftPad, topPad, rightPad, topTail)
         bottomBar.setPadding(leftPad, bottomHead, rightPad, bottomPad)
@@ -1330,6 +1408,9 @@ class ProgramOverlay(private val context: Context) {
         val barWidth = topBar.width
         if (barWidth <= 0) return 0
         var reserved = topBar.paddingLeft + topBar.paddingRight + clockView.width + context.dp(16)
+        if (menuIconView?.visibility == View.VISIBLE) {
+            reserved += context.dp(MENU_ICON_W_DP + MENU_ICON_GAP_DP)
+        }
         if (qualityBadgeView.visibility == View.VISIBLE) {
             reserved += qualityBadgeView.width + context.dp(10)
         }
@@ -1454,6 +1535,42 @@ class ProgramOverlay(private val context: Context) {
         // getOpacity 从 API 29 起废弃，但仍是抽象方法，不实现编不过；没有替代写法，replaceWith 留空
         @Deprecated("Deprecated in Java", replaceWith = ReplaceWith(""))
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /** 手机全屏顶栏左上角极简三横线菜单图标（☰）：带淡淡暗影，亮暗画面下均锐利清晰 */
+    private class MenuIconView(context: Context) : View(context) {
+        private val density = resources.displayMetrics.density
+        private val lineStroke = (1.8f * density).coerceAtLeast(2.2f)
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = MENU_ICON_SHADOW_COLOR
+            style = Paint.Style.STROKE
+            strokeWidth = lineStroke + 2f * density
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = lineStroke
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val pad = shadowPaint.strokeWidth / 2f
+            val x1 = (w - pad).coerceAtLeast(pad)
+            val yMid = h / 2f
+            val yBot = (h - pad).coerceAtLeast(pad)
+            // 底部一条略短（78%），视觉更精致轻盈
+            val x1Short = pad + (x1 - pad) * 0.78f
+            canvas.drawLine(pad, pad, x1, pad, shadowPaint)
+            canvas.drawLine(pad, yMid, x1, yMid, shadowPaint)
+            canvas.drawLine(pad, yBot, x1Short, yBot, shadowPaint)
+            canvas.drawLine(pad, pad, x1, pad, linePaint)
+            canvas.drawLine(pad, yMid, x1, yMid, linePaint)
+            canvas.drawLine(pad, yBot, x1Short, yBot, linePaint)
+        }
     }
 
     /**
@@ -1602,6 +1719,10 @@ class ProgramOverlay(private val context: Context) {
         private const val STATUS_DOT_DP = 5
         private const val SUB_ROW_MIN_HEIGHT_DP = 22
         private const val LIVE_TAG_H_PADDING_DP = 9
+        private const val MENU_ICON_W_DP = 19
+        private const val MENU_ICON_H_DP = 15
+        private const val MENU_ICON_GAP_DP = 10
+        private const val MENU_ICON_SHADOW_COLOR = 0x59000000
 
         private const val TICK_INTERVAL_MS = 15_000L
         private const val MINUTE_MS = 60_000L

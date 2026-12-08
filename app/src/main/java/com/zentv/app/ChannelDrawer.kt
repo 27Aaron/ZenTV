@@ -734,8 +734,14 @@ class ChannelDrawer(
         }
     }
 
-    fun open(currentChannel: Channel?) {
-        prepareOpen(currentChannel)
+    enum class OpenTab {
+        CHANNEL,
+        CATCHUP,
+        SETTINGS,
+    }
+
+    fun open(currentChannel: Channel?, initialTab: OpenTab = OpenTab.CHANNEL) {
+        prepareOpen(currentChannel, initialTab)
         val wasOpen = isOpen
         isOpen = true
         panel.animate().cancel()
@@ -798,14 +804,17 @@ class ChannelDrawer(
         }
     }
 
-    private fun prepareOpen(currentChannel: Channel?) {
+    private fun prepareOpen(currentChannel: Channel?, initialTab: OpenTab = OpenTab.CHANNEL) {
         playingPid = currentChannel?.pid
         centerKeyDownInDrawer = false
         centerLongPressConsumed = false
         handler.removeCallbacks(centerLongPressRunnable)
         syncFavoritesFromStorage(keepGroupName = null)
-        val groupIdx = currentChannel?.let { groups.indexOf(it.group) } ?: 0
-        activeGroupIndex = if (groupIdx >= 0) groupIdx else 0
+        activeGroupIndex = when (initialTab) {
+            OpenTab.CATCHUP -> catchupIndex
+            OpenTab.SETTINGS -> settingsIndex
+            OpenTab.CHANNEL -> currentChannel?.let { groups.indexOf(it.group) }?.takeIf { it >= 0 } ?: 0
+        }
         updateLayoutForScreenWidth()
         renderActiveGroup()
         ProgramGuide.refresh(context, pids)
