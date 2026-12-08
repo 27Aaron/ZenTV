@@ -173,11 +173,13 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
         }
         val type = readHeadType()
         if (type != TYPE_LIST) throw mismatch(type)
-        val size = checkSize(readInt(0, true))
-        // 报文里的长度只用来循环，不拿来定容量：坏报文报个几百万，照着分配就把内存吃光了
-        val result = ArrayList<T>(minOf(size, CAPACITY_HINT))
-        repeat(size) { result.add(element.read(this)) }
-        return result
+        return withDepth {
+            val size = checkSize(readInt(0, true))
+            // 报文里的长度只用来循环，不拿来定容量：坏报文报个几百万，照着分配就把内存吃光了
+            val result = ArrayList<T>(minOf(size, CAPACITY_HINT))
+            repeat(size) { result.add(element.read(this)) }
+            result
+        }
     }
 
     /** 读一个字典，键在 tag 0、值在 tag 1。 */
@@ -193,14 +195,16 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
         }
         val type = readHeadType()
         if (type != TYPE_MAP) throw mismatch(type)
-        val size = checkPairSize(readInt(0, true))
-        val result = LinkedHashMap<K, V>(minOf(size, CAPACITY_HINT))
-        repeat(size) {
-            val k = key.read(this)
-            val v = value.read(this)
-            result[k] = v
+        return withDepth {
+            val size = checkPairSize(readInt(0, true))
+            val result = LinkedHashMap<K, V>(minOf(size, CAPACITY_HINT))
+            repeat(size) {
+                val k = key.read(this)
+                val v = value.read(this)
+                result[k] = v
+            }
+            result
         }
-        return result
     }
 
     // ---- 内部 ----

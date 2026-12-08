@@ -67,7 +67,7 @@ object ProgramGuide {
     private val dailyExecutor by lazy {
         ThreadPoolExecutor(
             1,
-            2,
+            1,
             15L,
             TimeUnit.SECONDS,
             LinkedBlockingQueue(),

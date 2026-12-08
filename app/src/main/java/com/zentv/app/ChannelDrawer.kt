@@ -92,6 +92,7 @@ class ChannelDrawer(
 
     private val root: FrameLayout
     private val panel: LinearLayout
+    private var resetSwipeGesture: () -> Unit = {}
     private val wheelViewport: FrameLayout
     private val wheelTrack: FrameLayout
     private val groupTabs = ArrayList<GroupTab>()
@@ -179,6 +180,10 @@ class ChannelDrawer(
             private var decided = false
             private var swiping = false
             private var tracker: VelocityTracker? = null
+
+            init {
+                resetSwipeGesture = { endGesture() }
+            }
 
             /**
              * 面板上横向左滑收起。主方向判定为纵向时一律不拦，滚轮的上下拖动照旧；
@@ -547,6 +552,7 @@ class ChannelDrawer(
     fun close(immediate: Boolean = false) {
         val wasOpen = isOpen
         isOpen = false
+        resetSwipeGesture()
         stopProgressTicker()
         stopPlayingAnimations()
         settingsPanel.setVisible(false)
@@ -571,6 +577,7 @@ class ChannelDrawer(
     }
 
     fun destroy() {
+        resetSwipeGesture()
         handler.removeCallbacksAndMessages(null)
         stopPlayingAnimations()
         wheelTrack.animate().setUpdateListener(null).cancel()

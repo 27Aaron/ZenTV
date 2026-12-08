@@ -275,6 +275,19 @@ class VendorCodecSelectorTest {
     }
 
     @Test
+    fun crossModeDemoteDoesNotInterfere() {
+        videoDecoders = listOf(qcom, soft)
+        // 先在 AUTO 模式下查过（缓存里同时有 AUTO 的 [qcom, soft]），再切到严格 HARDWARE 模式
+        assertEquals(listOf(qcom.name, soft.name), videoOrder())
+        selector.setMode(DecoderMode.HARDWARE)
+        assertEquals(listOf(qcom.name), videoOrder())
+
+        // HARDWARE 模式下只有 qcom 一个硬解：降级必须返回 false，不能被历史 AUTO 查询干扰
+        assertFalse(selector.demote(qcom.name, MimeTypes.VIDEO_H264))
+        assertEquals(listOf(qcom.name), videoOrder())
+    }
+
+    @Test
     fun propertyPermutationPartitionAndGuaranteedTermination() {
         // 性质：对任意随机解码器集合与降级序列：
         // 1. 输出永远是输入的严格排列（不丢不重）；

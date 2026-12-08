@@ -80,10 +80,9 @@ class VendorCodecSelector(
         val failed = listOf(codecName) + before.failed.filterNot { it == codecName }
         ranked = Ranked(failed)
         if (alreadyFailed) return false
-        val queries = if (mimeType != null) {
-            before.lists.keys.filter { it.mimeType == mimeType }
-        } else {
-            before.lists.keys
+        val currentMode = mode
+        val queries = before.lists.keys.filter {
+            it.mode == currentMode && (mimeType == null || it.mimeType == mimeType)
         }
         return queries.any { query ->
             val was = before.lists.getValue(query).map { it.name }

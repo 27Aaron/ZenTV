@@ -845,11 +845,15 @@ class ProgramOverlay(private val context: Context) {
         }
 
         override fun setAlpha(alpha: Int) {
+            if (paint.alpha == alpha) return
             paint.alpha = alpha
+            invalidateSelf()
         }
 
         override fun setColorFilter(colorFilter: ColorFilter?) {
+            if (paint.colorFilter == colorFilter) return
             paint.colorFilter = colorFilter
+            invalidateSelf()
         }
 
         // getOpacity 从 API 29 起废弃，但仍是抽象方法，不实现编不过；没有替代写法，replaceWith 留空

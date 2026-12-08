@@ -119,7 +119,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 换台/换画质超时未出画：频道名旁挂加载胶囊，且不自动收起，免得以为按键没反应 */
     private val slowSwitchRunnable = Runnable {
-        if (switchingTo == null) return@Runnable
+        if (!switching) return@Runnable
         slowSwitchShown = true
         // 用实际在打开的那个台：滚轮可能已经预览到下一个，channelIndex 不再是这一路
         val channel = player.channel ?: channels.getOrNull(channelIndex) ?: return@Runnable
@@ -163,7 +163,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var loadingChannelPid: String? = null
     /** 侧边栏正在跟手左滑：这期间的首帧回调别把画面和浮层拽回停靠位 */
     private var drawerDragging = false
-    private var switchingTo: String? = null
+    private var switching = false
     private var switchHintLabel: String = ""
     private var slowSwitchShown = false
     private var showedInitialOverlay = false
@@ -437,13 +437,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             // 画面本身仍然铺满整屏，不避让。
             setOnApplyWindowInsetsListener { _, insets ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    insets.displayCutout?.let {
-                        updateCutoutInsets(
-                            it.safeInsetLeft,
-                            it.safeInsetTop,
-                            it.safeInsetBottom,
-                        )
-                    }
+                    val cutout = insets.displayCutout
+                    updateCutoutInsets(
+                        cutout?.safeInsetLeft ?: 0,
+                        cutout?.safeInsetTop ?: 0,
+                        cutout?.safeInsetBottom ?: 0,
+                    )
                 }
                 insets
             }
@@ -846,7 +845,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             loadChannel(channel)
             return
         }
-        beginSwitchHint(channel.name, "正在打开…")
+        beginSwitchHint("正在打开…")
         player.switch(channel)
     }
 
@@ -868,7 +867,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         showProgramOverlay(channel)
-        beginSwitchHint(channel.name, "正在打开…")
+        beginSwitchHint("正在打开…")
         player.switch(channel)
     }
 
@@ -897,7 +896,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         showProgramOverlay(channel)
-        beginSwitchHint(channel.name, "切换画质…")
+        beginSwitchHint("切换画质…")
         player.switchQuality(fn)
     }
 
@@ -1014,6 +1013,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 根布局尺寸变化（分屏、投屏分辨率切换、折叠屏展开）：重排侧边栏、右侧预览和停靠浮层 */
     private fun onRootSizeChanged() {
         channelDrawer?.updateLayoutForScreenWidth(rootView.width)
+        updateChannelCardInset()
         if (drawerOpen) {
             updatePreviewBounds(shrunk = true)
             programOverlay.setDocked(true, channelDrawer!!.panelWidth, channels.getOrNull(channelIndex))
@@ -1255,8 +1255,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .start()
     }
 
-    private fun beginSwitchHint(name: String, label: String) {
-        switchingTo = name
+    private fun beginSwitchHint(label: String) {
+        switching = true
         switchHintLabel = label
         slowSwitchShown = false
         handler.removeCallbacks(slowSwitchRunnable)
@@ -1264,7 +1264,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun cancelSwitchHint() {
-        switchingTo = null
+        switching = false
         slowSwitchShown = false
         handler.removeCallbacks(slowSwitchRunnable)
         programOverlay.clearLoading()
@@ -1299,6 +1299,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     override fun onVideoAspectChanged(aspectRatio: Float) {
+        if (isFinishing || isDestroyed || drawerDragging) return
         if (rootView.width <= 0 || rootView.height <= 0) return
         updatePreviewBounds(shrunk = drawerOpen)
     }
@@ -1358,7 +1359,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     override fun onStalled() {
-        if (isFinishing || isDestroyed || !isPlaying || switchingTo != null) return
+        if (isFinishing || isDestroyed || !isPlaying || switching) return
         showChannelCard(STALLED_TEXT, CardKind.STALLED, 0)
     }
 

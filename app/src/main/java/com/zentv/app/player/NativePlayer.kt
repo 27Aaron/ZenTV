@@ -92,6 +92,13 @@ class NativePlayer(
 
     private val videoContainer = FrameLayout(context)
 
+    private var cornerRadiusPx = 0f
+    private val surfaceOutlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
+        }
+    }
+
     private var surfaceView = createSurfaceView(context)
 
     val view: View get() = videoContainer
@@ -110,7 +117,6 @@ class NativePlayer(
     /** 像素宽高比（非方形像素的 SD 流，如 720×576 + 16:15，实际显示是 4:3） */
     private var lastPixelRatio = 1f
     private var surfaceResetForGen = -1
-    private var cornerRadiusPx = 0f
 
     /** 当前给渲染器的缩放方式。默认拉满 Surface；「适应屏幕」时 Surface 本身已经是视频比例 */
     private var videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
@@ -169,7 +175,7 @@ class NativePlayer(
      */
     private val stallCheckRunnable = Runnable {
         if (!isAppliedCurrent()) return@Runnable
-        if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return@Runnable
+        if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady || suppressedByFocus) return@Runnable
         Log.w(TAG, "still buffering after $WATCHDOG_TIMEOUT_MS ms, treat as stream lost")
         cancelWatchdogs()
         listener.onStreamLost()
@@ -248,11 +254,12 @@ class NativePlayer(
                 Player.STATE_BUFFERING -> {
                     Log.d(TAG, "buffering (gen=${generation.appliedGeneration})")
                     val justJumped = SystemClock.uptimeMillis() - liveEdgeJumpAt < BUFFERING_AFTER_JUMP_MS
-                    if (renderedSinceApply && player.playWhenReady && !justJumped) {
+                    val active = player.playWhenReady && !suppressedByFocus
+                    if (renderedSinceApply && active && !justJumped) {
                         stallReported = true
                         listener.onStalled()
                     }
-                    if (player.playWhenReady) scheduleStallCheck()
+                    if (active) scheduleStallCheck()
                 }
 
                 Player.STATE_READY -> {
@@ -286,6 +293,8 @@ class NativePlayer(
                 }
                 return
             }
+            // 瞬态焦点还压着时先不恢复，等 onPlaybackSuppressionReasonChanged 放行
+            if (suppressedByFocus) return
             firstFrameTimer.resume(now)?.let { remainingMs ->
                 mainHandler.removeCallbacks(firstFrameRunnable)
                 mainHandler.postDelayed(firstFrameRunnable, remainingMs)
@@ -314,6 +323,8 @@ class NativePlayer(
             }
             // 焦点回来了；如果页面同时也把播放器暂停了，交给 onPlayWhenReadyChanged 那条路径
             if (!player.playWhenReady) return
+            // 瞬态焦点还压着时先不恢复，等 onPlaybackSuppressionReasonChanged 放行
+            if (suppressedByFocus) return
             firstFrameTimer.resume(now)?.let { remainingMs ->
                 mainHandler.removeCallbacks(firstFrameRunnable)
                 mainHandler.postDelayed(firstFrameRunnable, remainingMs)
@@ -396,12 +407,11 @@ class NativePlayer(
     private fun applySurfaceCornerRadius(target: SurfaceView, radiusPx: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (radiusPx > 0f) {
-            target.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
-                }
+            if (target.outlineProvider !== surfaceOutlineProvider) {
+                target.outlineProvider = surfaceOutlineProvider
             }
             target.clipToOutline = true
+            target.invalidateOutline()
         } else {
             target.clipToOutline = false
             target.outlineProvider = ViewOutlineProvider.BACKGROUND
