@@ -688,11 +688,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun showBrightness(value: Float) {
-        levelIndicator.show("亮度", "${(value * 100).roundToInt()}%", value)
+        levelIndicator.show(
+            LevelIndicator.Kind.BRIGHTNESS,
+            "亮度",
+            "${(value * 100).roundToInt()}%",
+            value,
+        )
     }
 
     private fun showVolume(level: Int) {
         levelIndicator.show(
+            if (level == 0) LevelIndicator.Kind.MUTED else LevelIndicator.Kind.VOLUME,
             "音量",
             if (level == 0) "静音" else level.toString(),
             level.toFloat() / volumeMax(),

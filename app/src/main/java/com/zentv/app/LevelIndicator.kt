@@ -1,9 +1,11 @@
 package com.zentv.app
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
@@ -11,7 +13,10 @@ import android.os.Looper
 import android.util.TypedValue
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * 亮度/音量的居中指示：左边名字、右边数值，底边一条红色进度。
@@ -20,6 +25,12 @@ import kotlin.math.roundToInt
  * 手机上每次滑动的每一帧都要更新数值，视图越少越稳。
  */
 internal class LevelIndicator(context: Context) : View(context) {
+
+    enum class Kind {
+        BRIGHTNESS,
+        VOLUME,
+        MUTED,
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val density = resources.displayMetrics.density
@@ -44,14 +55,30 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TRACK_COLOR }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FILL_COLOR }
+    private val iconFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
+    private val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = dp(1).toFloat().coerceAtLeast(1.4f)
+    }
 
     private val pill = RectF()
     private val barTrack = RectF()
     private val barFill = RectF()
+    private val waveArc = RectF()
+    private val speakerPath = Path()
 
+    private var kind = Kind.BRIGHTNESS
     private var label = ""
     private var value = ""
-    private var fraction = 0f
+    private var targetFraction = 0f
+    private var displayFraction = 0f
+    private var fractionAnimator: ValueAnimator? = null
 
     private val hideRunnable = Runnable { fadeOut() }
     private val fadeInterpolator = DecelerateInterpolator(1.6f)
@@ -78,23 +105,93 @@ internal class LevelIndicator(context: Context) : View(context) {
         val barRadius = dp(BAR_HEIGHT_DP).toFloat() / 2f
         barTrack.set(barLeft, barTop, barRight, barBottom)
         canvas.drawRoundRect(barTrack, barRadius, barRadius, trackPaint)
-        if (fraction > 0f) {
-            barFill.set(barLeft, barTop, barLeft + (barRight - barLeft) * fraction, barBottom)
+        if (displayFraction > 0f) {
+            barFill.set(barLeft, barTop, barLeft + (barRight - barLeft) * displayFraction, barBottom)
             canvas.drawRoundRect(barFill, barRadius, barRadius, fillPaint)
         }
 
-        // 文字在进度条上方那一条里垂直居中
+        // 图标与文字在进度条上方那一条里垂直居中
         val textCenter = (barTop - dp(TEXT_BAR_GAP_DP)) / 2f
+        val iconSize = dp(ICON_SIZE_DP).toFloat()
+        drawIcon(canvas, barLeft + iconSize / 2f, textCenter, iconSize / 2f)
+        val labelX = barLeft + iconSize + dp(ICON_LABEL_GAP_DP)
         val baseline = textCenter - (labelPaint.fontMetrics.ascent + labelPaint.fontMetrics.descent) / 2f
-        canvas.drawText(label, barLeft, baseline, labelPaint)
+        canvas.drawText(label, labelX, baseline, labelPaint)
         canvas.drawText(value, barRight, baseline, valuePaint)
     }
 
-    /** [label] 是「亮度」/「音量」；[fraction] 只影响底边的进度长度 */
-    fun show(label: String, value: String, fraction: Float) {
+    private fun drawIcon(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        when (kind) {
+            Kind.BRIGHTNESS -> {
+                canvas.drawCircle(cx, cy, r * 0.42f, iconFillPaint)
+                val inner = r * 0.66f
+                val outer = r * 0.96f
+                for (i in 0 until 8) {
+                    val angle = i * (PI / 4.0)
+                    val dx = cos(angle).toFloat()
+                    val dy = sin(angle).toFloat()
+                    canvas.drawLine(cx + dx * inner, cy + dy * inner, cx + dx * outer, cy + dy * outer, iconStrokePaint)
+                }
+            }
+
+            Kind.VOLUME, Kind.MUTED -> {
+                speakerPath.reset()
+                val bodyLeft = cx - r * 0.85f
+                val bodyRight = cx - r * 0.42f
+                val coneRight = cx + r * 0.05f
+                speakerPath.moveTo(bodyLeft, cy - r * 0.30f)
+                speakerPath.lineTo(bodyRight, cy - r * 0.30f)
+                speakerPath.lineTo(coneRight, cy - r * 0.72f)
+                speakerPath.lineTo(coneRight, cy + r * 0.72f)
+                speakerPath.lineTo(bodyRight, cy + r * 0.30f)
+                speakerPath.lineTo(bodyLeft, cy + r * 0.30f)
+                speakerPath.close()
+                canvas.drawPath(speakerPath, iconFillPaint)
+
+                if (kind == Kind.MUTED) {
+                    val xLeft = cx + r * 0.32f
+                    val xRight = cx + r * 0.88f
+                    val xHalf = r * 0.28f
+                    canvas.drawLine(xLeft, cy - xHalf, xRight, cy + xHalf, iconStrokePaint)
+                    canvas.drawLine(xRight, cy - xHalf, xLeft, cy + xHalf, iconStrokePaint)
+                } else {
+                    val wave1 = r * 0.46f
+                    waveArc.set(coneRight - wave1 * 0.5f, cy - wave1, coneRight + wave1 * 1.1f, cy + wave1)
+                    canvas.drawArc(waveArc, -45f, 90f, false, iconStrokePaint)
+                    if (targetFraction > 0.5f) {
+                        val wave2 = r * 0.80f
+                        waveArc.set(coneRight - wave2 * 0.45f, cy - wave2, coneRight + wave2 * 1.05f, cy + wave2)
+                        canvas.drawArc(waveArc, -45f, 90f, false, iconStrokePaint)
+                    }
+                }
+            }
+        }
+    }
+
+    /** [label] 是「亮度」/「音量」；[fraction] 控制底边红色进度，已可见时平滑追随目标值 */
+    fun show(kind: Kind, label: String, value: String, fraction: Float) {
+        val wasVisible = visibility == View.VISIBLE && alpha > 0.05f
+        val nextFraction = fraction.coerceIn(0f, 1f)
+        this.kind = kind
         this.label = label
         this.value = value
-        this.fraction = fraction.coerceIn(0f, 1f)
+        this.targetFraction = nextFraction
+
+        fractionAnimator?.cancel()
+        if (!wasVisible) {
+            displayFraction = nextFraction
+        } else if (displayFraction != nextFraction) {
+            fractionAnimator = ValueAnimator.ofFloat(displayFraction, nextFraction).apply {
+                duration = BAR_SMOOTH_MS
+                interpolator = fadeInterpolator
+                addUpdateListener { anim ->
+                    displayFraction = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
         handler.removeCallbacks(hideRunnable)
         animate().cancel()
         if (visibility != View.VISIBLE) {
@@ -121,6 +218,8 @@ internal class LevelIndicator(context: Context) : View(context) {
 
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
+        fractionAnimator?.cancel()
+        fractionAnimator = null
         animate().cancel()
     }
 
@@ -144,12 +243,15 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
 
     private companion object {
-        const val WIDTH_DP = 196
+        const val WIDTH_DP = 206
         const val HEIGHT_DP = 46
         const val BAR_SIDE_PADDING_DP = 18
         const val BAR_BOTTOM_PADDING_DP = 13
         const val BAR_HEIGHT_DP = 3
         const val TEXT_BAR_GAP_DP = 4
+        const val ICON_SIZE_DP = 14
+        const val ICON_LABEL_GAP_DP = 7
+        const val BAR_SMOOTH_MS = 90L
         const val HIDE_DELAY_MS = 900L
         const val FADE_IN_MS = 110L
         const val FADE_OUT_MS = 180L
