@@ -186,7 +186,8 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 - **首帧看门狗**：地址交给播放器 15 秒还没出画面，当这路流有问题。暂停期间不计时。
 
 `VendorCodecSelector` 给 ExoPlayer 的解码器清单排序：**没出过事的硬解 → 软解 → 这次运行里出过事的 → 已知有问题的硬解**。
-厂商解码器按已知稳定性排名（`KNOWN_CODEC_RANKS`）；落到 `omx.google.h264.decoder` 这类软解会明显卡，所以能用的硬解排在前面。
+厂商解码器按已知稳定性排名（`KNOWN_CODEC_RANKS`）；`omx.pv` / `omx.avcodec` / `omx.k3.ffmpeg` 这类名字按前缀归到软解，
+`omx.ittiam` 的变体直接垫底，`omx.mtk` 当可信硬解。落到 `omx.google.h264.decoder` 这类软解会明显卡，所以能用的硬解排在前面。
 
 设置页的「解码方式」是给用户和排查用的：`AUTO`（默认，完整排序和换人）、`HARDWARE`、`SOFTWARE`。
 严格档位只在该类解码器里选，设备上一个这类都没有时才退回全部候选；不会在硬解全挂后偷偷切到软解，

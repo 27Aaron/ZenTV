@@ -164,9 +164,10 @@ class VendorCodecSelector(
 
     /**
      * Android 5~9（API 21~28）没有 MediaCodecInfo.isSoftwareOnly()，
-     * Media3 只靠前缀认得出 google/android/sec.sw，
-     * 厂商自带软解（ffmpeg / sprd.soft / marvell 等）的 softwareOnly 是 false，
-     * 按排名表和名字一并归到软解，防止被误判成 knownBad 垫到出过事的硬解后面。
+     * Media3 只靠前缀认得出 google / ffmpeg / sec.sw / c2.android 这几种；
+     * 厂商自带软解（omx.pv / omx.avcodec / k3.ffmpeg / sprd.soft / marvell 等）
+     * 的 softwareOnly 是 false，按排名表和名字一并归到软解，
+     * 防止被误判成 knownBad 垫到出过事的硬解后面。
      */
     private fun isSoftware(info: MediaCodecInfo): Boolean =
         info.softwareOnly || rankFor(info.name) == RANK_SOFTWARE
@@ -248,9 +249,26 @@ class VendorCodecSelector(
             "c2.qti.hevc.decoder" to RANK_TESTED,
         )
 
+        /**
+         * 已知表之后按厂商前缀兜底，规则和 ijkplayer 的 `IjkMediaCodecInfo` 一致。
+         * 这些名字的软解在 API 21~28 上 Media3 认不出来（softwareOnly == false），
+         * 只靠精确表又会漏掉它们的其他变体，所以按前缀归类。
+         */
         fun rankFor(codecName: String): Int {
             val lower = codecName.lowercase(Locale.US)
             KNOWN_CODEC_RANKS[lower]?.let { return it }
+            when {
+                lower.startsWith("omx.pv") ||
+                    lower.startsWith("omx.google.") ||
+                    lower.startsWith("omx.ffmpeg.") ||
+                    lower.startsWith("omx.k3.ffmpeg.") ||
+                    lower.startsWith("omx.avcodec.") ||
+                    (lower.startsWith("omx.qti.video.decoder") && lower.contains("sw")) ->
+                    return RANK_SOFTWARE
+                lower.startsWith("omx.ittiam.") -> return RANK_NO_SENSE
+                // minSdk 21，参考实现里 API < 18 才降级的分支在这里恒不成立
+                lower.startsWith("omx.mtk.") -> return RANK_TESTED
+            }
             if (lower.contains("soft") || lower.contains(".sw.")) return RANK_SOFTWARE
             return RANK_ACCEPTABLE
         }

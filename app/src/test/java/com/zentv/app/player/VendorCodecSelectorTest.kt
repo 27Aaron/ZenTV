@@ -248,6 +248,61 @@ class VendorCodecSelectorTest {
     }
 
     @Test
+    fun vendorSoftwarePrefixesAreClassifiedAsSoftware() {
+        // omx.pv / omx.avcodec / k3.ffmpeg 这些名字的变体在 API 21~28 上 Media3 认不出来，
+        // 之前会被当成未知硬解；按前缀补上之后，严格硬解模式不会再选中它们。
+        val pv = TestCodecInfo.video("omx.pv.h264.decoder", hardware = true)
+        val avcodec = TestCodecInfo.video("omx.avcodec.h264.decoder", hardware = true)
+        val k3 = TestCodecInfo.video("omx.k3.ffmpeg.video.decoder", hardware = true)
+        val googleHevc = TestCodecInfo.video("omx.google.hevc.decoder", hardware = true)
+        val qtiSw = TestCodecInfo.video("omx.qti.video.decoder.avc.sw", hardware = true)
+        val vendorSw = listOf(pv, avcodec, k3, googleHevc, qtiSw)
+        videoDecoders = buildList {
+            add(qcom)
+            addAll(vendorSw)
+            add(soft)
+        }
+        val softwareNames = buildList {
+            addAll(vendorSw.map { it.name })
+            add(soft.name)
+        }
+        val expectedAuto = buildList {
+            add(qcom.name)
+            addAll(softwareNames)
+        }
+
+        // 自动：硬解在前，这些全部归到软解桶
+        assertEquals(expectedAuto, videoOrder())
+
+        selector.setMode(DecoderMode.SOFTWARE)
+        assertEquals(softwareNames, videoOrder())
+
+        selector.setMode(DecoderMode.HARDWARE)
+        assertEquals(listOf(qcom.name), videoOrder())
+    }
+
+    @Test
+    fun ittiamVariantsAreKnownBadEvenWithoutAnExactTableEntry() {
+        // 表里只有 omx.ittiam.video.decoder.avc，.secure / hevc 这些变体也得垫底
+        val secure = TestCodecInfo.video("omx.ittiam.video.decoder.avc.secure", hardware = true)
+        val hevc = TestCodecInfo.video("omx.ittiam.video.decoder.hevc", hardware = true)
+        videoDecoders = listOf(qcom, secure, hevc)
+
+        assertEquals(listOf(qcom.name, secure.name, hevc.name), videoOrder())
+
+        selector.setMode(DecoderMode.HARDWARE)
+        assertEquals(listOf(qcom.name, secure.name, hevc.name), videoOrder())
+    }
+
+    @Test
+    fun mediatekHardwareRanksAboveUnknownHardware() {
+        val mtk = TestCodecInfo.video("omx.mtk.video.decoder.avc", hardware = true)
+        videoDecoders = listOf(vendor, mtk)
+
+        assertEquals(listOf(mtk.name, vendor.name), videoOrder())
+    }
+
+    @Test
     fun codec2HardwareRanksAboveUnknownAndCodec2AndroidIsSoftware() {
         val c2Qti = TestCodecInfo.video("c2.qti.avc.decoder", hardware = true)
         val c2Android = TestCodecInfo.video("c2.android.avc.decoder", hardware = false)
