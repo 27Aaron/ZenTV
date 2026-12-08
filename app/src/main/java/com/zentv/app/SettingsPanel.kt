@@ -280,6 +280,7 @@ internal class SettingsPanel(
             return
         }
         markActive(entry)
+        root.hapticConfirm()
         updateCellStates()
         onSelected(entry)
     }

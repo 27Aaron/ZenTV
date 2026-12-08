@@ -507,6 +507,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         var resumedOnDown = false
         var pullTracker: VelocityTracker? = null
         var pullOpenFraction = 0f
+        var pullCrossedThreshold = false
 
         fun recyclePullTracker() {
             pullTracker?.recycle()
@@ -524,6 +525,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 updatePreviewBounds(shrunk = false, animate = true)
             }
             pullOpenFraction = 0f
+            pullCrossedThreshold = false
             recyclePullTracker()
         }
 
@@ -542,6 +544,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                             downY = event.y
                             mode = TOUCH_IDLE
                             pullOpenFraction = 0f
+                            pullCrossedThreshold = false
                             onLeftHalf = event.x < v.width / 2f
                             recyclePullTracker()
                             pullTracker = VelocityTracker.obtain().apply { addMovement(event) }
@@ -587,16 +590,25 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                 val value = LevelGesture.brightness(startBrightness, dy, v.height)
                                 val percent = (value * 100).roundToInt()
                                 if (percent != lastBrightnessPercent) {
+                                    val prev = lastBrightnessPercent
                                     lastBrightnessPercent = percent
                                     applyBrightness(value)
                                     showBrightness(value)
+                                    if ((percent <= 5 && prev > 5) || (percent >= 100 && prev < 100)) {
+                                        v.hapticTick()
+                                    }
                                 }
                             } else {
-                                val level = LevelGesture.volume(startVolume, dy, v.height, volumeMax())
+                                val maxVol = volumeMax()
+                                val level = LevelGesture.volume(startVolume, dy, v.height, maxVol)
                                 if (level != lastVolumeLevel) {
+                                    val prev = lastVolumeLevel
                                     lastVolumeLevel = level
                                     applyVolume(level)
                                     showVolume(level)
+                                    if ((level == 0 && prev > 0) || (level == maxVol && prev < maxVol)) {
+                                        v.hapticTick()
+                                    }
                                 }
                             }
                             levelIndicator.scheduleHide()
@@ -604,6 +616,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                             val drawer = channelDrawer
                             val panelW = drawer?.panelWidth?.coerceAtLeast(1) ?: 1
                             pullOpenFraction = (dx / panelW).coerceIn(0f, 1f)
+                            val crossed = pullOpenFraction >= PULL_OPEN_FRACTION
+                            if (crossed != pullCrossedThreshold) {
+                                pullCrossedThreshold = crossed
+                                if (crossed) v.hapticTick()
+                            }
                             drawer?.updatePullOpen(pullOpenFraction)
                             applyDrawerDragProgress(1f - pullOpenFraction)
                         }

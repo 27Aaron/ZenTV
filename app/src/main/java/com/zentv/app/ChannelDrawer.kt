@@ -212,6 +212,7 @@ class ChannelDrawer(
             private var startTranslation = 0f
             private var decided = false
             private var swiping = false
+            private var crossedCloseThreshold = false
             private var tracker: VelocityTracker? = null
 
             init {
@@ -231,6 +232,7 @@ class ChannelDrawer(
                         startTranslation = translationX
                         decided = false
                         swiping = false
+                        crossedCloseThreshold = false
                         animate().cancel()
                         recycleTracker()
                         tracker = VelocityTracker.obtain()
@@ -301,7 +303,13 @@ class ChannelDrawer(
             private fun reportDrag() {
                 val w = width
                 if (w <= 0) return
-                onDragProgress((-translationX / w).coerceIn(0f, 1f))
+                val progress = (-translationX / w).coerceIn(0f, 1f)
+                val crossed = progress >= CLOSE_DRAG_FRACTION
+                if (crossed != crossedCloseThreshold) {
+                    crossedCloseThreshold = crossed
+                    if (crossed) hapticTick()
+                }
+                onDragProgress(progress)
             }
 
             private fun snapBack() {
@@ -315,6 +323,7 @@ class ChannelDrawer(
             private fun endGesture() {
                 swiping = false
                 decided = false
+                crossedCloseThreshold = false
                 recycleTracker()
             }
 
@@ -499,6 +508,7 @@ class ChannelDrawer(
         wheelTrack.translationY = tx
         updateWheelSlotAlpha()
         if (delta != 0) {
+            wheelViewport.hapticTick()
             shiftCenterChannel(delta, animate = false, preview = !selectOnTap)
         }
     }
