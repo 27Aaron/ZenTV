@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.6.5] - 2026-12-09
+
 ### 变更
 - **DRM 与暂停信号频道的回看入口关闭**：CCTV11/12/14/15/16/17、CCTV4K、CCTV16(4K) 的回看流由 CCTV 的 ChinaDRM 加密，CCTV13 与 CGTN 系列由服务端暂停信号；这些频道的「节目单」页直接提示「该频道暂不支持回看」，进度条不再显示回看圆球，左右键和拖动都不会进入回看，外部带 `playbacktime` 的 Intent 也按直播处理。其余 38 个明文频道回看不受影响。运行中若发现 `encrypt=2` 或 `iretcode=12`，也会自动把该频道加入禁用名单。
 - **全应用提示文案统一与双端对齐**：不可回看提示统一为「该频道暂不支持回看」；加载、卡顿、暂停与播放器异常提示去技术化、更贴近日常用语；电视端进度与回看提示明确按键说法（「左右键调整 · 松手生效 · 返回取消」「按返回键回到直播」），手机端版本更新改为「点击更新 / 点击重试」。
@@ -178,7 +180,9 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.3...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.5...HEAD
+[0.6.5]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.5
+[0.6.4]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.4
 [0.6.3]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.3
 [0.6.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.2
 [0.6.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.1
