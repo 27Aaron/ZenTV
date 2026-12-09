@@ -1805,7 +1805,7 @@ class ProgramOverlay(private val context: Context) {
         private const val THUMB_RING_DP = 2
         private const val THUMB_RING_COLOR = 0xFFFFFFFF.toInt()
         private const val THUMB_SHADOW_COLOR = 0x4D000000
-        private const val SEEK_HINT_TV = "左右调整 · 松手生效 · 返回取消"
+        private const val SEEK_HINT_TV = "左右键调整 · 松手生效 · 返回取消"
         private const val BAR_TOUCH_TOP_PAD_DP = 14
         private const val BAR_TOUCH_BOTTOM_PAD_DP = 8
 
@@ -1814,7 +1814,7 @@ class ProgramOverlay(private val context: Context) {
 
         /** 进度模式闲置超时（毫秒）：没人动球就当取消，免得球冻在旧位置被误提交 */
         private const val SEEK_IDLE_TIMEOUT_MS = 60_000L
-        private const val LIVE_HINT_TV = "返回键观看直播"
+        private const val LIVE_HINT_TV = "按返回键回到直播"
         private const val LIVE_ACTION_TOUCH = "回到直播"
         private const val LIVE_HINT_TV_SP = 14f
 

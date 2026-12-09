@@ -53,8 +53,7 @@ object CatchupPolicy {
 
     /** 回看入口被关掉时给用户的一句话；频道名由调用方拼在前面 */
     fun blockedMessage(pid: String): String = when (status(pid)) {
-        Status.DRM -> "这个频道的回看暂时看不了"
-        Status.UNAVAILABLE -> "这个频道暂停播出，暂时看不了回看"
+        Status.DRM, Status.UNAVAILABLE -> "该频道暂不支持回看"
         Status.CLEAR -> ""
     }
 

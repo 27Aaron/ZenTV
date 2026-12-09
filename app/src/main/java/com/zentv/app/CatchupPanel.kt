@@ -188,7 +188,7 @@ internal class CatchupPanel(
         focusedIndex = -1
         recycleRows()
         content.addView(
-            tipView(message ?: if (unsupported) "这个频道不支持回看" else "节目单暂时取不到，稍后再试"),
+            tipView(message ?: if (unsupported) "该频道暂不支持回看" else "节目单暂时取不到，稍后再试"),
         )
     }
 

@@ -1392,7 +1392,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         currentQualityName = ""
         programOverlay.updateQuality("")
         player.stop()
-        setCoverMessage("播放组件未能加载", "请关闭应用后重新打开试试")
+        setCoverMessage("播放器没准备好", "请退出应用后重新打开")
         stopLoadingPulse()
         showCover()
         syncPreviewLayout(channels.getOrNull(channelIndex))
@@ -1835,15 +1835,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 更新只改设置页里那格的状态文字，画面上不弹任何提示 */
     private fun onUpdateState(state: UpdateManager.State) {
         val installed = installedVersionName()
+        val actionVerb = if (isTv()) "按确定" else "点击"
         updateDetail = when (state) {
             UpdateManager.State.Idle -> "当前 v$installed"
             UpdateManager.State.Checking -> "正在检查更新…"
             UpdateManager.State.UpToDate -> "已是最新版本 (v$installed)"
-            is UpdateManager.State.Available -> "发现 v${state.version}，按确定更新"
+            is UpdateManager.State.Available -> "发现 v${state.version}，${actionVerb}更新"
             is UpdateManager.State.Downloading -> "正在下载 ${state.percent}%…"
             is UpdateManager.State.ReadyToInstall -> "正在打开安装程序…"
             UpdateManager.State.PermissionRequired -> "请先允许安装应用"
-            is UpdateManager.State.Failed -> "${state.message}，按确定重试"
+            is UpdateManager.State.Failed -> "${state.message}，${actionVerb}重试"
         }
         updateHighlight = state is UpdateManager.State.Available ||
             state is UpdateManager.State.Downloading ||
@@ -2086,7 +2087,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelDrawer?.refreshCatchup()
         val liveAlready = isPlaying && player.channel?.pid == channel.pid && player.catchupStartAtSec == null
         clearCatchupState()
-        showChannelCard("这个节目暂时看不了回看，已回到直播", CardKind.TRANSIENT, 4000)
+        showChannelCard("这个节目暂时看不了，已回到直播", CardKind.TRANSIENT, 4000)
         if (!liveAlready) loadChannel(channel)
     }
 
@@ -2587,13 +2588,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val COVER_SUB_FULL_SP = 15f
         private const val COVER_SHRUNK_SCALE = 0.80f
 
-        private const val LOADING_SUBTITLE = "正在加载直播信号…"
+        private const val LOADING_SUBTITLE = "正在打开…"
         private const val COPYRIGHT_TITLE = "应版权方要求，暂停提供直播信号"
         private const val COPYRIGHT_SUBTITLE = "请点击观看其他精彩节目"
         private const val GIVE_UP_TITLE = "直播信号暂时中断"
-        private const val STALLED_TEXT = "网络较慢，正在缓冲…"
-        private const val PAUSED_TEXT_TV = "画面暂停了，按任意键继续"
-        private const val PAUSED_TEXT_TOUCH = "画面暂停了，点一下屏幕继续"
+        private const val STALLED_TEXT = "网络有点慢，正在加载…"
+        private const val PAUSED_TEXT_TV = "画面已暂停，按任意键继续"
+        private const val PAUSED_TEXT_TOUCH = "画面已暂停，轻点屏幕继续"
 
         /** 判断取流错误是否属于服务端因版权/停播拒绝下发直播信号（网络本身正常） */
         internal fun isCopyrightRestricted(reason: String): Boolean {
