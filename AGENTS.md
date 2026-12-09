@@ -120,6 +120,8 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 - `player/VendorCodecSelector.kt`：解码器清单的排序，以及「出过事就换人」的记录。详见下面「看门狗和解码器」。
 - `player/AudioCapability.kt`：判断某一档的音轨放不放得出来。
 - `ckey/`：cKey 生成与身份处理（`CKey.kt` / `BssIdentity.kt` / `IdentityContext.kt` / `IdentityPm.kt`）。详见下面「身份」。
+- `update/`：应用内更新（`UpdateManager.kt` 状态机、`UpdateRelease.kt` 版本与资产选择、`SemVer.kt`、
+  `InstalledVariant.kt` 按安装包认 ABI、`ApkVerifier.kt` 下载后校验、`UpdateInstallReceiver.kt` 安装结果）。详见下面「应用内更新」。
 - `com/qq/taf/jce/`：JCE 报文的编解码（`JceInputStream` / `JceOutputStream` / `JceStruct`）；
   `com/tencent/videolite/android/datamodel/cctvjce/`：节目单和回看节目单用到的报文结构
   （`TVTimeShiftProgramRequest` / `TVTimeShiftProgramResponse` 是回看的）。
@@ -273,7 +275,7 @@ minSdk 21 时 AGP 默认就是这么打的，`build.gradle.kts` 里写明了，�
 
 ## 设置页
 
-选台侧边栏最后一页是「设置」，按「画质 / 解码方式 / 画面比例 / 时间显示」分组，底部固定显示 `ZenTV <版本号>`。
+选台侧边栏最后一页是「设置」，按「画质 / 解码方式 / 画面比例 / 时间显示 / 开机自启（仅电视）/ 版本更新」分组，底部固定显示 `ZenTV <版本号>`。
 
 - **上下左右键在选项格里移动**：上下换行时尽量保持列号，左右只在同一行里走，到行头/行尾就停住，
   不循环、也不切分组；离开设置页走返回、菜单或第二下确定。分组标题不在选项格里，上下键自然跳过。
@@ -306,6 +308,40 @@ minSdk 21 时 AGP 默认就是这么打的，`build.gradle.kts` 里写明了，�
   （`ProgramOverlay.clockView`，字号、阴影、停靠时缩小挪位都走原来的规则），
   不要另画一个常驻时钟：两只钟会挤在同一个角上，浮层收放时还会跳一下。
   退后台、停靠位放不下（`hide(immediate = true)`）时整层收掉，时钟也一起，不留后台计时。
+
+## 应用内更新
+
+- 首帧出来 8 秒后查一次 GitHub 的 `/releases/latest`（`BuildConfig.UPDATE_LATEST_URL`，本地联调可用
+  `-PzentvUpdateLatestUrl=…` 改掉）；回前台按 6 小时节流再查，设置页「检查更新」不受节流。
+  查询失败不动已有状态，设置页显示「检查更新失败，按确定重试」。
+- **更新入口只在设置页，画面上不弹任何提示**：后台检查是静默的，发现新版本只把「版本更新」那格标红，
+  状态写「发现 vX，按确定更新」；用户按确定后开始下载，状态变成百分比，下载完由系统安装器接管。
+  用户不看设置页就不会被打扰。
+- 设置页最后一组「版本更新」是一条命令：按三列网格摆，名字「检查更新」占第一列居中（字号比选项小一档），
+  状态文字占后两列居中（当前版本 / 正在检查 / 发现新版本 / 下载进度 / 失败原因），两段文字同一行、垂直居中对齐。
+  有活可干时整行标红；光标停在上面时，
+  红色短底杠在名字下面（和其他选项同一条）。它是命令项，按确定执行，**不套**其他选项
+  「第二下收起侧边栏」的规则。安装被系统取消后下载好的包还在缓存里，状态显示「已取消更新，按确定重试」，
+  再按确定直接重装，不重新下载。
+- **按安装包变体挑资产**：`InstalledVariant` 读已安装 APK 的 `lib/<abi>/` 目录，两个架构都在就是通用包，
+  只有一个就是对应的拆分包。资产名按 `ZenTV-<tag>-<变体>.apk` 找，找不到变体包退回
+  `ZenTV-<tag>-universal.apk`。不要按 `Build.SUPPORTED_ABIS` 猜：64 位设备上也可能装的是通用包。
+- 下载到 `cacheDir/update`，先对 `SHA256SUMS.txt`（有就校验），再交给 `ApkVerifier` 核包名、versionCode、
+  versionName 和签名证书（必须和当前应用有共同的签名证书）。任何一项不通过都不进安装器。
+- 安装用 `PackageInstaller` 全量会话；Android 12 起 `commit()` 的状态回调 PendingIntent **必须是 mutable**
+  （`FLAG_MUTABLE`），否则直接报 `should come from a mutable PendingIntent`。
+  没有「安装未知应用」权限时打开系统设置页，回前台自动接着装。
+- 安装结果广播接收器 `UpdateInstallReceiver` 在清单里指定和播放页同一个 `android:process`：
+  换个进程就拿不到 `UpdateManager` 里「已经下载好了」的状态。
+- 系统安装确认框由系统自己弹，应用没有静默安装能力；手机上可能再叠一层 Google Play Protect 扫描页，
+  用户可以选「不扫描直接安装」。
+- 单元测试：`UpdateReleaseTest`（版本比较、资产选择、校验清单、变体识别）。
+- **本地联调**：mock 服务端放 `releases/latest` 的 JSON、三份 APK 和 `SHA256SUMS.txt`，
+  用 `-PzentvUpdateLatestUrl=http://<宿主机地址>:8765/releases/latest` 指过去；debug 的网络配置放开了全部明文，
+  正式包只认 https（`Http.download(requireHttps = !BuildConfig.DEBUG)`）。
+  模拟器上 `10.0.2.2` 这个宿主机别名对应用 UID 不生效（shell 能连、应用超时），联调改用宿主机的局域网 IP。
+  另外测试机上要把 Play Protect 的包校验关掉（`package_verifier_enable=0`、`verifier_verify_adb_installs=0`），
+  否则 debug 签名的包会被判 `INSTALL_FAILED_VERIFICATION_FAILURE`。
 
 ## 画质
 
@@ -522,6 +558,10 @@ python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 J
   另外要看滚动停下 60 ms 内预取来得及完成的比例（logcat 里的 `prefetch hit` / `not ready in time`）。
 - 依赖没升：media3 还在 1.3.1，lint 会提醒有新版本。升级要重新确认挂着 `UnstableApi` 的那几处接口
   （解码器清单、分析监听、音频焦点），以及「换节目时解码器被留着」的行为还在不在，得单独做一轮验证。
+- 应用内更新的真机验证：模拟器上跑通了查询、下载、SHA/签名校验和系统安装确认，但两个模拟器都是
+  `arm64-v8a`，32 位拆分包只按单元测试（资产选择、变体识别）验过，没在真机上装过。
+  老盒子上的 GitHub 连通性也没 soak：国内网络可能连不上 `api.github.com`，现在只会提示「检查更新失败」，
+  用户仍然可以从 GitHub 手动下载，后续可以考虑加镜像地址或代理开关。
 - 协议失效的降级方案：这套做法依赖央视频的私有接口和 cKey 算法，对方改协议就会失效。
   降级方案（直接提示不可用；网页通道已经删掉，见「播放链路」）还没设计。
   做这个决定前，先确认符合上面的设备约束，并把结论补进这个文件。

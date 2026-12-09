@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  debug 包专用：本地联调应用内更新时，假服务端常常跑在宿主机（模拟器里的 10.0.2.2、
+  或者宿主机的局域网地址）上，按域名列白名单容易漏。debug 里直接放开明文；
+  release 仍然用 main 里那份，只放行央视频的取流域名。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

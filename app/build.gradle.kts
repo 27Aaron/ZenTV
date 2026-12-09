@@ -26,9 +26,19 @@ val hasReleaseSigning = releaseStoreFile != null &&
     releaseKeyAlias != null &&
     releaseKeyPassword != null
 
+// 应用内更新的检查地址。正式包用 GitHub 的 latest release 接口；
+// 本地联调可以用 -PzentvUpdateLatestUrl=http://<宿主机地址>:8765/releases/latest 指到假服务端。
+val updateLatestUrl: String = providers.gradleProperty("zentvUpdateLatestUrl")
+    .getOrElse("https://api.github.com/repos/27Aaron/ZenTV/releases/latest")
+
 android {
     namespace = "com.zentv.app"
     compileSdk = 37
+
+    buildFeatures {
+        // 更新检查地址按构建类型写进 BuildConfig，页面里不用自己拼仓库名
+        buildConfig = true
+    }
 
     defaultConfig {
         applicationId = "com.zentv.app"
@@ -36,6 +46,12 @@ android {
         targetSdk = 37
         versionCode = 12
         versionName = "0.6.3"
+
+        buildConfigField(
+            "String",
+            "UPDATE_LATEST_URL",
+            "\"${updateLatestUrl.replace("\"", "\\\"")}\"",
+        )
 
         // 只打包这两个 ABI：cKey 相关的 .so 只有 arm64-v8a 和 armeabi-v7a 两份。
         // 这两个名字是 AOSP 里的平台 ABI 名（arm64-v8a 是 64 位 ARM，armeabi-v7a 是 32 位 ARM），
@@ -109,4 +125,6 @@ dependencies {
 
     // 只给电脑上跑的单元测试用（JCE 编解码），不进安装包
     testImplementation("junit:junit:4.13.2")
+    // 电脑上的单元测试没有手机里的 org.json，更新信息解析的测试要靠它
+    testImplementation("org.json:json:20240303")
 }

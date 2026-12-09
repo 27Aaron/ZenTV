@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 电视端「开机自启」开关（默认关闭，用户开启后生效） -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 应用内更新：下载完新版本后交给系统安装器（系统仍会弹确认框） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -55,6 +57,15 @@
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+
+        <!--
+            应用内更新的安装结果回调。和播放页放同一个进程，
+            这样 UpdateManager 里「下载好了、等安装」的状态还能接上。
+        -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false"
+            android:process="com.cctv.yangshipin.app.androidp" />
 
     </application>
 </manifest>

@@ -1,6 +1,8 @@
 package com.zentv.app.data
 
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -23,8 +25,17 @@ internal object Http {
     /** checktime 是可选步骤，超时单独设短，它慢了不该拖住换台 */
     const val QUICK_TIMEOUT_MS = 5000
 
+    /** 下载应用更新包用：安装包 1~2 MB，慢网络上比取流多给一点时间 */
+    const val DOWNLOAD_TIMEOUT_MS = 30000
+
     /** 这几个接口正常只回几 KB，超过这个数当成坏应答 */
     private const val MAX_RESPONSE_BYTES = 1 shl 20
+
+    /** 更新包最大只收这么大；正常通用包 1.8 MB，给足余量，也不让坏地址把磁盘写满 */
+    private const val MAX_DOWNLOAD_BYTES = 20L shl 20
+
+    /** 下载进度每前进这么多报一次，别让主线程被进度回调淹了 */
+    private const val PROGRESS_STEP_BYTES = 64L * 1024
 
     /** 非 2xx 时最多只读这么点错误体：够定位问题，又不在超大错误页上白占内存或丢掉摘要 */
     private const val MAX_ERROR_BYTES = 1024
@@ -35,15 +46,19 @@ internal object Http {
 
     class HttpException(message: String) : IOException(message)
 
-    fun get(url: String, timeoutMs: Int = TIMEOUT_MS): String =
-        getBytes(url, timeoutMs).toString(Charsets.UTF_8)
+    fun get(
+        url: String,
+        timeoutMs: Int = TIMEOUT_MS,
+        headers: Map<String, String> = emptyMap(),
+    ): String = getBytes(url, timeoutMs, headers = headers).toString(Charsets.UTF_8)
 
     fun getBytes(
         url: String,
         timeoutMs: Int = QUICK_TIMEOUT_MS,
         maxBytes: Int = MAX_RESPONSE_BYTES,
+        headers: Map<String, String> = emptyMap(),
     ): ByteArray {
-        val conn = open(url, timeoutMs)
+        val conn = open(url, timeoutMs, headers)
         try {
             checkResponse(conn)
             val contentLength = conn.contentLength
@@ -53,6 +68,56 @@ internal object Http {
             return conn.inputStream.use {
                 readLimited(it, maxBytes, contentLength).toByteArray()
             }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * 把响应体流式写到 [dest]，边写边报进度。
+     *
+     * [onProgress] 返回 false 表示调用方不要了（用户取消），这里抛 [HttpException]("cancelled")，
+     * 已经写了一半的文件由调用方清理。[requireHttps] 用在跳转之后：GitHub 的资产地址会 302 到另一个域名，
+     * 正式包里不允许中途掉到明文。
+     */
+    fun download(
+        url: String,
+        dest: File,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Int = DOWNLOAD_TIMEOUT_MS,
+        maxBytes: Long = MAX_DOWNLOAD_BYTES,
+        requireHttps: Boolean = false,
+        onProgress: (done: Long, total: Long) -> Boolean = { _, _ -> true },
+    ): Long {
+        val conn = open(url, timeoutMs, headers)
+        try {
+            checkResponse(conn)
+            if (requireHttps && !conn.url.protocol.equals("https", ignoreCase = true)) {
+                throw HttpException("insecure redirect: ${conn.url}")
+            }
+            val total = conn.contentLength.toLong().coerceAtLeast(0)
+            if (total > maxBytes) throw IOException("download too large: $total")
+            var done = 0L
+            var lastReport = 0L
+            FileOutputStream(dest).use { out ->
+                conn.inputStream.use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        done += read
+                        if (done > maxBytes) throw IOException("download too large")
+                        out.write(buffer, 0, read)
+                        if (done - lastReport >= PROGRESS_STEP_BYTES) {
+                            lastReport = done
+                            if (!onProgress(done, total)) throw HttpException("cancelled")
+                        }
+                    }
+                }
+            }
+            if (!onProgress(done, total)) throw HttpException("cancelled")
+            if (total > 0 && done != total) throw IOException("truncated: $done/$total")
+            return done
         } finally {
             conn.disconnect()
         }
@@ -88,11 +153,18 @@ internal object Http {
         }
     }
 
-    private fun open(url: String, timeoutMs: Int): HttpURLConnection =
+    private fun open(
+        url: String,
+        timeoutMs: Int,
+        headers: Map<String, String> = emptyMap(),
+    ): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("User-Agent", UA)
+            for ((name, value) in headers) {
+                setRequestProperty(name, value)
+            }
         }
 
     private fun checkResponse(conn: HttpURLConnection) {

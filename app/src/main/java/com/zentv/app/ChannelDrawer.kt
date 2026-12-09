@@ -70,6 +70,8 @@ class ChannelDrawer(
     private val onAspectModeSelected: (AspectMode) -> Unit,
     private val onClockModeSelected: (ClockMode) -> Unit,
     private val onAutoStartModeSelected: (AutoStartMode) -> Unit = {},
+    /** 设置页「检查更新」：查新版本、下载并安装 */
+    private val onUpdateSelected: () -> Unit = {},
     private val onVisibilityChanged: (Boolean) -> Unit = {},
     /** 收藏状态变化（channel, added）：电视端用来弹出轻提示 */
     private val onFavoriteToggled: (Channel, Boolean) -> Unit = { _, _ -> },
@@ -107,6 +109,7 @@ class ChannelDrawer(
                 is SettingsEntry.Aspect -> onAspectModeSelected(entry.mode)
                 is SettingsEntry.Clock -> onClockModeSelected(entry.mode)
                 is SettingsEntry.AutoStart -> onAutoStartModeSelected(entry.mode)
+                is SettingsEntry.Update -> onUpdateSelected()
             }
         },
         onClose = { close() },
@@ -1067,6 +1070,11 @@ class ChannelDrawer(
 
     fun setAutoStartMode(mode: AutoStartMode) {
         settingsPanel.setAutoStartMode(mode)
+    }
+
+    /** 设置页「版本更新」下面的状态行（当前版本 / 新版本 / 下载进度） */
+    fun setUpdateState(detail: String, highlight: Boolean) {
+        settingsPanel.setUpdateState(detail, highlight)
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {

@@ -40,6 +40,11 @@ internal sealed interface SettingsEntry {
     data class AutoStart(val mode: AutoStartMode, val label: String) : SettingsEntry {
         override val key: String get() = "autostart:${mode.name}"
     }
+
+    /** 命令项：按确定执行，不参与「生效中」的红字和两次确定关闭的规则 */
+    data object Update : SettingsEntry {
+        override val key: String get() = "update"
+    }
 }
 
 /**
@@ -48,6 +53,7 @@ internal sealed interface SettingsEntry {
  * 上下键在行之间移动，左右键在同一行里移动；到行头/行尾就停住，不循环也不切分组。
  * 确定键分两下：第一下让光标停着的选项生效并保存，页面留着；
  * 再按一次同一个选项才收起侧边栏、回到全屏播放。
+ * 最后一组「版本更新」是一条命令项：名字占第一列、状态占后两列，两段文字同一行同高，字号比选项小一档。
  * 画质不在光标上即时生效：从画质往下走到「解码方式」会经过其他画质档位，
  * 半路改掉画质长辈很难察觉。画质的主名字和分辨率分两行，三列并排；
  * 字号按面板宽度统一选一档，不逐项变化。
@@ -75,6 +81,8 @@ internal class SettingsPanel(
         val label: TextView,
         val detail: TextView,
         val cursorBar: View,
+        /** 「检查更新」这种整行命令项：横向布局，不复用选项格的池子 */
+        val action: Boolean = false,
     )
 
     private val content = LinearLayout(context).apply {
@@ -137,6 +145,10 @@ internal class SettingsPanel(
     private var focusedIndex = 0
     private var lastRenderedFocusedIndex = -1
 
+    /** 「版本更新」那格下面的一行状态：当前版本 / 正在检查 / 有新版本 / 下载进度 */
+    private var updateDetail = ""
+    private var updateHighlight = false
+
     /** 光标这会儿停在顶上的「设置」标签上，还没进选项格 */
     private var cursorOnTab = false
     private var isVisible = false
@@ -174,7 +186,15 @@ internal class SettingsPanel(
             }
             if (nextSp != mainTextSp) {
                 mainTextSp = nextSp
-                for (cell in cells) cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
+                for (cell in cells) {
+                    cell.label.setTextSize(
+                        TypedValue.COMPLEX_UNIT_SP,
+                        if (cell.action) actionLabelSp() else mainTextSp,
+                    )
+                    if (cell.action) {
+                        cell.detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
+                    }
+                }
             }
         }
     }
@@ -220,10 +240,32 @@ internal class SettingsPanel(
         if (isVisible) updateCellStates()
     }
 
+    /** 「版本更新」下面的状态行；有新版本或正在下载时整格标红 */
+    fun setUpdateState(detail: String, highlight: Boolean) {
+        if (updateDetail == detail && updateHighlight == highlight) return
+        updateDetail = detail
+        updateHighlight = highlight
+        activeKeys = computeActiveKeys()
+        if (!isVisible) return
+        applyUpdateDetailToCell()
+        updateCellStates()
+    }
+
+    /** 状态行在面板不可见时也会变（预建之后、打开之前查到新版本），打开时要补上 */
+    private fun applyUpdateDetailToCell() {
+        val index = entries.indexOfFirst { it.key == SettingsEntry.Update.key }
+        val cell = cells.getOrNull(index) ?: return
+        cell.detail.text = updateDetail
+        cell.detail.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
+    }
+
     fun setVisible(visible: Boolean) {
         if (isVisible == visible) {
             if (visible) {
-                if (dirty) render() else {
+                if (dirty) {
+                    render()
+                } else {
+                    applyUpdateDetailToCell()
                     updateCellStates()
                     postScrollToFocused()
                 }
@@ -235,7 +277,12 @@ internal class SettingsPanel(
         if (visible) {
             // 刚进设置页：光标先停在顶上的「设置」标签上，按往下才进选项格
             cursorOnTab = true
-            if (dirty) render() else updateCellStates()
+            if (dirty) {
+                render()
+            } else {
+                applyUpdateDetailToCell()
+                updateCellStates()
+            }
             onTabCursor(true)
         }
     }
@@ -320,6 +367,13 @@ internal class SettingsPanel(
 
     private fun activate(entry: SettingsEntry) {
         focusedKey = entry.key
+        // 「检查更新」是命令，不是选项：按一下执行，页面留着；再按一下还是执行，不收起侧边栏
+        if (entry is SettingsEntry.Update) {
+            root.hapticConfirm()
+            updateCellStates()
+            onSelected(entry)
+            return
+        }
         if (entry.key in activeKeys) {
             onClose()
             return
@@ -347,6 +401,17 @@ internal class SettingsPanel(
 
     private fun rowIndexOf(index: Int): Int = rows.indexOfFirst { index in it }
 
+    /** 「版本更新」只有一格，整行铺满：状态文字放得下，也比挤在三列里好认 */
+    private fun columnsOf(section: Section): Int =
+        if (section.entries.all { it is SettingsEntry.Update }) 1 else COLUMNS_PER_ROW
+
+    /** 「检查更新」行比其他选项收一档字号：它是命令和状态，不该像选项标题那么抢眼 */
+    private fun actionLabelSp(): Float =
+        if (mainTextSp <= COMPACT_OPTION_TEXT_SP) UPDATE_COMPACT_TEXT_SP else UPDATE_OPTION_TEXT_SP
+
+    private fun actionDetailSp(): Float =
+        if (mainTextSp <= COMPACT_OPTION_TEXT_SP) UPDATE_COMPACT_DETAIL_TEXT_SP else UPDATE_DETAIL_TEXT_SP
+
     private fun rebuild() {
         val qualityEntries = qualities.map { SettingsEntry.Quality(it) }
         val decoderEntries = DECODER_OPTIONS.map { (mode, label) -> SettingsEntry.Decoder(mode, label) }
@@ -367,15 +432,17 @@ internal class SettingsPanel(
             if (showAutoStart) {
                 add(Section("开机自启", autoStartEntries))
             }
+            add(Section("版本更新", listOf(SettingsEntry.Update)))
         }
         entries = sections.flatMap { it.entries }
         rows = buildList {
             var base = 0
             for (section in sections) {
                 val count = section.entries.size
+                val columns = columnsOf(section)
                 var start = 0
                 while (start < count) {
-                    val end = minOf(start + COLUMNS_PER_ROW, count)
+                    val end = minOf(start + columns, count)
                     add((base + start) until (base + end))
                     start = end
                 }
@@ -411,6 +478,7 @@ internal class SettingsPanel(
             is SettingsEntry.Aspect -> Unit
             is SettingsEntry.Clock -> Unit
             is SettingsEntry.AutoStart -> Unit
+            is SettingsEntry.Update -> Unit
         }
         activeKeys = computeActiveKeys()
     }
@@ -432,6 +500,7 @@ internal class SettingsPanel(
         add(aspectActiveKey())
         add(clockActiveKey())
         if (showAutoStart) add(autoStartActiveKey())
+        if (updateHighlight) add(SettingsEntry.Update.key)
     }
 
     private fun render() {
@@ -446,8 +515,9 @@ internal class SettingsPanel(
                 continue
             }
             var start = 0
+            val columns = columnsOf(section)
             while (start < section.entries.size) {
-                val end = minOf(start + COLUMNS_PER_ROW, section.entries.size)
+                val end = minOf(start + columns, section.entries.size)
                 val rowHasDetail = (start until end).any { subLabelOf(section.entries[it]).isNotEmpty() }
                 val rowVerticalPad = context.dp(
                     if (rowHasDetail) CELL_DETAIL_VERTICAL_PADDING_DP else CELL_VERTICAL_PADDING_DP,
@@ -455,7 +525,7 @@ internal class SettingsPanel(
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    weightSum = COLUMNS_PER_ROW.toFloat()
+                    weightSum = columns.toFloat()
                     clipChildren = false
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -464,24 +534,33 @@ internal class SettingsPanel(
                 }
                 for (i in start until end) {
                     val entry = section.entries[i]
-                    val cell = obtainCell()
-                    cell.label.text = mainLabelOf(entry)
-                    val detail = subLabelOf(entry)
-                    cell.detail.text = detail
-                    // 只有同行存在副标题（如画质分辨率）时才用 INVISIBLE 占位对齐；
-                    // 整行无副标题的分组直接 GONE，避免下方多出一大截隐形空白
-                    cell.detail.visibility = when {
-                        detail.isNotEmpty() -> View.VISIBLE
-                        rowHasDetail -> View.INVISIBLE
-                        else -> View.GONE
+                    val cell: OptionCell
+                    if (entry is SettingsEntry.Update) {
+                        // 命令项：名字占第一列、状态占后两列，横向排列，不走选项格那一套
+                        cell = createUpdateCell()
+                        cell.label.text = mainLabelOf(entry)
+                        cell.detail.text = updateDetail
+                        cell.detail.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
+                    } else {
+                        cell = obtainCell()
+                        cell.label.text = mainLabelOf(entry)
+                        val detail = subLabelOf(entry)
+                        cell.detail.text = detail
+                        // 只有同行存在副标题（如画质分辨率）时才用 INVISIBLE 占位对齐；
+                        // 整行无副标题的分组直接 GONE，避免下方多出一大截隐形空白
+                        cell.detail.visibility = when {
+                            detail.isNotEmpty() -> View.VISIBLE
+                            rowHasDetail -> View.INVISIBLE
+                            else -> View.GONE
+                        }
+                        cell.root.setPadding(
+                            context.dp(CELL_H_PADDING_DP),
+                            rowVerticalPad,
+                            context.dp(CELL_H_PADDING_DP),
+                            rowVerticalPad,
+                        )
+                        cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
                     }
-                    cell.root.setPadding(
-                        context.dp(CELL_H_PADDING_DP),
-                        rowVerticalPad,
-                        context.dp(CELL_H_PADDING_DP),
-                        rowVerticalPad,
-                    )
-                    cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
                     val rowIndex = index
                     cell.root.setOnClickListener { selectRow(rowIndex) }
                     cells.add(cell)
@@ -520,8 +599,13 @@ internal class SettingsPanel(
             val active = entry.key in activeKeys
             // 生效中和光标停着都红，光标再加粗；画质的「1080P」跟着主名字一起变红。
             // 光标靠短底杠认：只在光标停着的那一格下面，生效中的没有。
+            // 「检查更新」的状态行只在真有活可干时标红，光标停上去时保持灰色，免得两行红字挤在一起。
             val color = if (focused || active) BRAND_RED else Color.WHITE
-            val detailColor = if (focused || active) BRAND_RED else GRAY_MUTED
+            val detailColor = when {
+                entry is SettingsEntry.Update -> if (active) BRAND_RED else GRAY_MUTED
+                focused || active -> BRAND_RED
+                else -> GRAY_MUTED
+            }
             Motion.animateTextColor(cell.label, color, animate = animateCursor)
             Motion.animateTextColor(cell.detail, detailColor, animate = animateCursor)
             cell.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
@@ -571,10 +655,12 @@ internal class SettingsPanel(
         is SettingsEntry.Aspect -> entry.label
         is SettingsEntry.Clock -> entry.label
         is SettingsEntry.AutoStart -> entry.label
+        is SettingsEntry.Update -> "检查更新"
     }
 
     private fun subLabelOf(entry: SettingsEntry): String = when (entry) {
         is SettingsEntry.Quality -> qualityParts(entry.definition.name).second
+        is SettingsEntry.Update -> updateDetail
         is SettingsEntry.Decoder,
         is SettingsEntry.Aspect,
         is SettingsEntry.Clock,
@@ -598,7 +684,8 @@ internal class SettingsPanel(
             cell.root.setOnClickListener(null)
             // 格子还挂在上一轮的横向行里，不摘下来下次 addView 会报「已经有父容器」
             (cell.root.parent as? ViewGroup)?.removeView(cell.root)
-            cellPool.add(cell)
+            // 命令项是另一套横向布局，不能回收到普通选项格的池子里
+            if (!cell.action) cellPool.add(cell)
         }
         cells.clear()
     }
@@ -668,6 +755,93 @@ internal class SettingsPanel(
             )
         }
         return OptionCell(cellRoot, label, detail, cursorBar)
+    }
+
+    /**
+     * 「检查更新」命令项：按上面的三列网格摆——名字占第一列居中，状态占后两列居中。
+     * 两段文字在同一行里垂直居中对齐；光标短杠放在这一行下面，居中到第一列的名字下面。
+     */
+    private fun createUpdateCell(): OptionCell {
+        val label = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, actionLabelSp())
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            // 和第一列选项一样居中
+            gravity = Gravity.CENTER
+        }
+        val detail = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
+            setTextColor(GRAY_MUTED)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            // 占后两列、在其中居中：不贴着名字，也不拉到面板最右边
+            gravity = Gravity.CENTER
+        }
+        // 名字 1 列 + 状态 2 列，按三列网格分配宽度；两段文字在同一行里自然同高
+        val contentRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            weightSum = COLUMNS_PER_ROW.toFloat()
+            addView(
+                label,
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ),
+            )
+            addView(
+                detail,
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    2f,
+                ),
+            )
+        }
+        // 短杠和其他选项用的是同一条（尺寸和颜色只在 ChannelDrawer 里定），放在名字那一行的下面
+        val cursorBar = ChannelDrawer.cursorBar(context, context.dp(BAR_TOP_MARGIN_DP))
+        val cellRoot = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+            clipChildren = false
+            isClickable = true
+            isFocusable = false
+            background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
+            attachTouchPressScale(0.95f)
+            setPadding(
+                context.dp(CELL_H_PADDING_DP),
+                context.dp(UPDATE_VERTICAL_PADDING_DP),
+                context.dp(CELL_H_PADDING_DP),
+                context.dp(UPDATE_VERTICAL_PADDING_DP),
+            )
+            addView(
+                contentRow,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(cursorBar)
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
+            )
+        }
+        // 短杠本来会落在最左边；等名字那一列量出宽度后把它挪到列中间，和上面选项的短杠位置一致
+        label.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val labelWidth = right - left
+            val barParams = cursorBar.layoutParams as? LinearLayout.LayoutParams
+                ?: return@addOnLayoutChangeListener
+            val margin = ((labelWidth - cursorBar.width) / 2).coerceAtLeast(0)
+            if (barParams.leftMargin != margin) {
+                barParams.leftMargin = margin
+                cursorBar.layoutParams = barParams
+            }
+        }
+        return OptionCell(cellRoot, label, detail, cursorBar, action = true)
     }
 
     private fun createSectionHeader(title: String, isFirst: Boolean): TextView =
@@ -759,6 +933,11 @@ internal class SettingsPanel(
         private const val COLUMNS_PER_ROW = 3
         private const val OPTION_TEXT_SP = 18f
         private const val COMPACT_OPTION_TEXT_SP = 14f
+        private const val UPDATE_OPTION_TEXT_SP = 16f
+        private const val UPDATE_COMPACT_TEXT_SP = 14f
+        private const val UPDATE_DETAIL_TEXT_SP = 12f
+        private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11f
+        private const val UPDATE_VERTICAL_PADDING_DP = 11
         private const val COMPACT_COLUMN_WIDTH_DP = 84
         private const val DETAIL_TEXT_SP = 11f
         private const val SECTION_TEXT_SP = 13f
