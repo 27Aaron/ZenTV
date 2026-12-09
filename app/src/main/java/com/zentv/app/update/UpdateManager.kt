@@ -94,17 +94,22 @@ internal object UpdateManager {
 
     /** 冷启动首帧出来后调用：不受 6 小时节流，每次开应用都看一眼 */
     fun checkOnStart() {
+        if (isBusyWithInstall()) return
         check()
     }
 
     /** 回前台顺手看一眼；6 小时内查过就跳过 */
     fun checkIfDue() {
         val context = appContext ?: return
+        if (isBusyWithInstall()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val last = prefs.getLong(KEY_LAST_CHECK_MS, 0L)
         if (System.currentTimeMillis() - last < RESUME_CHECK_INTERVAL_MS) return
         check()
     }
+
+    private fun isBusyWithInstall(): Boolean =
+        downloading.get() || state is State.ReadyToInstall || state == State.PermissionRequired
 
     /** 用户在设置页按了「检查更新」 */
     fun checkNow() {
@@ -145,7 +150,9 @@ internal object UpdateManager {
                 checking.set(false)
             }
             main.post {
-                release = found
+                if (nextState !is State.Failed) {
+                    release = found
+                }
                 setState(nextState)
             }
         }, "update-check").start()
@@ -160,11 +167,11 @@ internal object UpdateManager {
     fun activate() {
         when (state) {
             is State.Available -> downloadAndInstall()
-            State.PermissionRequired -> retryInstallIfPossible()
-            is State.Failed -> {
+            State.PermissionRequired -> retryInstall()
+            is State.ReadyToInstall, is State.Failed -> {
                 if (pendingApk?.isFile == true) retryInstall() else checkNow()
             }
-            is State.Downloading, is State.ReadyToInstall, State.Checking -> Unit
+            is State.Downloading, State.Checking -> Unit
             State.Idle, State.UpToDate -> checkNow()
         }
     }

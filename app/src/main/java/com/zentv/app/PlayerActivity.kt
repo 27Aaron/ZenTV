@@ -203,7 +203,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
      */
     private var updateDetail = ""
     private var updateHighlight = false
-    private var updateCheckScheduled = false
+    private var updateAttached = false
     private val updateStateListener: (UpdateManager.State) -> Unit = { onUpdateState(it) }
 
     /**
@@ -300,6 +300,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         hideSystemBars()
         // 更新状态放在进程里：页面重建、退后台回来都能接上正在下载/等待安装的那一步
         UpdateManager.attach(this, updateStateListener)
+        updateAttached = true
+        // 每次打开应用就后台静默查一次更新，翻开设置页时直接能看到结果
+        UpdateManager.checkOnStart()
 
         channels.getOrNull(channelIndex)?.let {
             if (requestedPlaybacktime != null) beginCatchupState(requestedPlaybacktime)
@@ -1802,7 +1805,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         updateDetail = when (state) {
             UpdateManager.State.Idle -> "当前 v$installed"
             UpdateManager.State.Checking -> "正在检查更新…"
-            UpdateManager.State.UpToDate -> "已是最新版本（v$installed）"
+            UpdateManager.State.UpToDate -> "已是最新版本 (v$installed)"
             is UpdateManager.State.Available -> "发现 v${state.version}，按确定更新"
             is UpdateManager.State.Downloading -> "正在下载 ${state.percent}%…"
             is UpdateManager.State.ReadyToInstall -> "正在打开安装程序…"
@@ -1814,8 +1817,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             state is UpdateManager.State.PermissionRequired ||
             state is UpdateManager.State.Failed
         channelDrawer?.setUpdateState(updateDetail, updateHighlight)
-        // 没有「安装未知应用」权限时把用户带到系统设置页，回来会自动接着装
-        if (state == UpdateManager.State.PermissionRequired) openInstallPermissionSettings()
+        // 没有「安装未知应用」权限时把用户带到系统设置页，回来会自动接着装；
+        // 页面重建 attach() 回放旧状态时不自动跳，等用户手动再按确定时才跳
+        if (updateAttached && state == UpdateManager.State.PermissionRequired) {
+            openInstallPermissionSettings()
+        }
     }
 
     /** 打开本应用的「安装未知应用」权限页；电视上没有这个页面时退到应用详情 */
@@ -1927,16 +1933,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         scheduleDrawerPrewarm()
         maybeShowTouchGuide()
         updatePipParams()
-        // 冷启动首帧出来后再查更新，不跟第一路流抢网络；进程里只排一次
-        if (!updateCheckScheduled) {
-            updateCheckScheduled = true
-            handler.postDelayed(
-                {
-                    if (!isFinishing && !isDestroyed) UpdateManager.checkOnStart()
-                },
-                UPDATE_CHECK_DELAY_MS,
-            )
-        }
     }
 
     override fun onPausedByOtherApp() {
@@ -2488,8 +2484,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
-        /** 首帧出来后再等一会儿才查更新，不跟第一路流抢网络 */
-        private const val UPDATE_CHECK_DELAY_MS = 8000L
         /** 主方向判定：纵向位移要是横向的 1.5 倍以上才算调亮度/音量 */
         private const val VERTICAL_DOMINANCE = 1.5f
         private const val TOUCH_IDLE = 0

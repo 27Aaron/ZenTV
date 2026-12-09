@@ -2,6 +2,7 @@ package com.zentv.app
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.util.TypedValue
@@ -745,7 +746,6 @@ internal class SettingsPanel(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
-            addView(cursorBar)
             addView(
                 detail,
                 LinearLayout.LayoutParams(
@@ -753,13 +753,15 @@ internal class SettingsPanel(
                     detailHeight,
                 ).apply { topMargin = context.dp(DETAIL_TOP_MARGIN_DP) },
             )
+            addView(cursorBar)
         }
         return OptionCell(cellRoot, label, detail, cursorBar)
     }
 
     /**
-     * 「检查更新」命令项：按上面的三列网格摆——名字占第一列居中，状态占后两列居中。
-     * 两段文字在同一行里垂直居中对齐；光标短杠放在这一行下面，居中到第一列的名字下面。
+     * 「检查更新」命令项：左右两端与上方三列选项的文字外缘对齐——
+     * 「检查更新」左对齐到第一列文字左缘，状态文字右对齐到第三列文字右缘。
+     * 两段文字在同一行里垂直居中对齐；光标短杠放在「检查更新」正下方。
      */
     private fun createUpdateCell(): OptionCell {
         val label = TextView(context).apply {
@@ -767,28 +769,23 @@ internal class SettingsPanel(
             setTextColor(Color.WHITE)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            // 和第一列选项一样居中
-            gravity = Gravity.CENTER
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
         }
         val detail = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
             setTextColor(GRAY_MUTED)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            // 占后两列、在其中居中：不贴着名字，也不拉到面板最右边
-            gravity = Gravity.CENTER
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
-        // 名字 1 列 + 状态 2 列，按三列网格分配宽度；两段文字在同一行里自然同高
         val contentRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            weightSum = COLUMNS_PER_ROW.toFloat()
             addView(
                 label,
                 LinearLayout.LayoutParams(
-                    0,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    1f,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
             addView(
@@ -796,12 +793,14 @@ internal class SettingsPanel(
                 LinearLayout.LayoutParams(
                     0,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    2f,
-                ),
+                    1f,
+                ).apply { marginStart = context.dp(UPDATE_GAP_DP) },
             )
         }
         // 短杠和其他选项用的是同一条（尺寸和颜色只在 ChannelDrawer 里定），放在名字那一行的下面
         val cursorBar = ChannelDrawer.cursorBar(context, context.dp(BAR_TOP_MARGIN_DP))
+        val vPad = context.dp(UPDATE_VERTICAL_PADDING_DP)
+        val minHPad = context.dp(CELL_H_PADDING_DP)
         val cellRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.START
@@ -810,12 +809,7 @@ internal class SettingsPanel(
             isFocusable = false
             background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
             attachTouchPressScale(0.95f)
-            setPadding(
-                context.dp(CELL_H_PADDING_DP),
-                context.dp(UPDATE_VERTICAL_PADDING_DP),
-                context.dp(CELL_H_PADDING_DP),
-                context.dp(UPDATE_VERTICAL_PADDING_DP),
-            )
+            setPadding(minHPad, vPad, minHPad, vPad)
             addView(
                 contentRow,
                 LinearLayout.LayoutParams(
@@ -830,7 +824,28 @@ internal class SettingsPanel(
                 1f,
             )
         }
-        // 短杠本来会落在最左边；等名字那一列量出宽度后把它挪到列中间，和上面选项的短杠位置一致
+        // 算出上方三列里 2 字选项（「关闭」「铺满」）离行边缘的距离，让左右两端跟上面对齐成一列
+        cellRoot.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val width = right - left
+            if (width <= 0) return@addOnLayoutChangeListener
+            val colWidth = width / COLUMNS_PER_ROW.toFloat()
+            val samplePaint = Paint().apply {
+                textSize = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    mainTextSp,
+                    context.resources.displayMetrics,
+                )
+            }
+            val inset = ((colWidth - samplePaint.measureText("关闭")) / 2f)
+                .toInt()
+                .coerceAtLeast(minHPad)
+            if (cellRoot.paddingLeft != inset || cellRoot.paddingRight != inset) {
+                // 不能在 layout 回调里同步 setPadding：子视图已按旧 padding 摆完，
+                // 同步改 padding 只会裁切绘制区域、requestLayout 会被当前 layout 周期吃掉
+                cellRoot.post { cellRoot.setPadding(inset, vPad, inset, vPad) }
+            }
+        }
+        // 短杠本来会落在最左边；等名字量出宽度后把它挪到名字正下方
         label.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
             val labelWidth = right - left
             val barParams = cursorBar.layoutParams as? LinearLayout.LayoutParams
@@ -938,6 +953,7 @@ internal class SettingsPanel(
         private const val UPDATE_DETAIL_TEXT_SP = 12f
         private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11f
         private const val UPDATE_VERTICAL_PADDING_DP = 11
+        private const val UPDATE_GAP_DP = 12
         private const val COMPACT_COLUMN_WIDTH_DP = 84
         private const val DETAIL_TEXT_SP = 11f
         private const val SECTION_TEXT_SP = 13f
