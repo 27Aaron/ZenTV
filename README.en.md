@@ -6,7 +6,7 @@
 [![Platform](https://img.shields.io/badge/Android-5.0%2B%20(TV%20%26%20Phone)-3DDC84)](https://github.com/27Aaron/ZenTV/releases)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A lightweight, minimalist live TV player for Android TV and Android phones. No sign-in required, fast channel zapping, and tuned to run smoothly even on older TV boxes.
+A lightweight live TV player for Android TV and Android phones. No sign-in required, low memory footprint, fast channel zapping, and tuned to run smoothly even on older TV boxes.
 
 ## Screenshots
 
@@ -18,37 +18,51 @@ A lightweight, minimalist live TV player for Android TV and Android phones. No s
 
 ## Features
 
-- **53 Free Live Channels**: Organized into CCTV and Satellite TV groups (a **Favorites** tab automatically appears on the far left once you star any channel). Launches straight into your last-watched channel (CCTV1 on first launch).
-- **Built-in Live EPG & Snapshots**: Out-of-the-box real-time program guide for every channel — showing the current show, live progress bar, next program preview, midnight-crossing continuity, and live thumbnail snapshots in the channel list.
-- **7-Day Catchup Replay & Seeking**: A dedicated right-hand **Schedule** panel lists the current channel's 7-day program lineup to replay past or currently airing shows from the start; rewind and fast-forward in fullscreen via remote or progress bar drag with instant release-to-play and automatic return to live.
-- **Side-by-Side Live Preview**: Opening the left channel drawer or right schedule panel smoothly shrinks the live stream into a mirrored preview alongside the channel name, stream quality, and server-synced clock.
-- **Playback Controls**: Quality selector (1080P → 720P → 540P), decoder mode (Auto / Hardware / Software), aspect ratio (Fit / Stretch / Fill), persistent top-right clock, and optional **Auto-start on boot** on Android TV.
-- **Mobile-Tailored Gestures**: Vertical swipes on the left/right half for brightness and volume, double-tap to cycle aspect ratio, interactive swipe-to-open/close drawer, and native **Picture-in-Picture** (Android 8.0+).
-- **Auto Recovery**: Automatic reconnect with backoff on stream drops and instant recovery when the network returns.
+- **53 Free Live Channels**: Grouped into CCTV and Satellite TV (a **Favorites** tab automatically appears on the far left once you star any channel), launching directly into your last-watched channel (CCTV1 on first start).
+- **Symmetrical Side Panels & Live Preview**: Left panel for channel zapping and settings; right panel for the current channel's 7-day program guide. The two panels are mutually exclusive and smoothly shrink the live video and overlay into a mirrored preview on the opposite side.
+- **Built-in Live EPG & Snapshots**: Real-time program guide for every channel with current show, live progress bar, next show preview, midnight-crossing continuity, and live thumbnail snapshots in the channel wheel.
+- **7-Day Catchup Replay & Seeking**: 38 channels support replaying past and currently airing shows from the start (DRM-encrypted and suspended-signal channels automatically disable replay controls with a clear message). Rewind and fast-forward via remote or phone progress bar drag — the red bar keeps showing actual playback progress while only the thumb moves — and snap back to live at the live edge or with `Back`.
+- **Fast Zapping & Long-Session Reliability**: Prefetches stream URLs and warms connections when pausing on a channel during browsing, switches seamlessly without black flashes, silently renews stream tokens before expiry, and automatically falls back from faulty decoders or reconnects when the network returns.
+- **Playback & Device Settings**: Quality selector (1080P → 720P → 540P), decoder mode (Auto / Hardware / Software), aspect ratio (Fit / Stretch / Fill), persistent top-right clock, and optional **Auto-start on boot** on Android TV.
+- **Silent In-App Updates**: Checks GitHub Releases quietly in the background without interrupting playback. Update from **Settings → App Update** with automatic ABI variant matching plus SHA-256 and signature verification before handing off to the system installer.
+- **Phone Gestures & Picture-in-Picture**: Landscape gestures for brightness and volume, tap-to-toggle overlay, double-tap aspect ratio cycling, interactive swipe gestures for both side panels, and native **Picture-in-Picture** (Android 8.0+).
 
 ## Controls
 
-| Action | Android TV Remote | Phone Touch (Landscape) |
+### Android TV Remote
+
+| Context | Key | Action |
 | --- | --- | --- |
-| Open / Close Channel Drawer (Left) | `OK` / `Menu` (`Back` also closes) | Swipe right or tap top-left `☰ Channel` (tap quality badge to jump to Settings) / Tap right video, swipe left, or `Back` |
-| Open / Close Schedule Panel (Right) | `Right` when live (`Left` / `Right` inside panel to jump days; `Back` / `Menu` closes) | Swipe left from right half or tap `● Replay` badge / Swipe right on panel, tap left video, or `Back` |
-| Switch Channel | `Up` / `Down`, `CH +/-` (hold for rapid zapping) | Scroll the wheel with inertia, tap a channel to switch |
-| Switch Group | `Left` / `Right` inside drawer | Tap group tabs at the top |
-| Favorite / Unfavorite | **Long-press** `OK` in channel list | Tap the star icon on the right of a channel row |
-| Replay & Seeking | `Left` to rewind, `Right` during replay to fast-forward (auto-commits on pause and returns to live at the live edge); pick any show in the right **Schedule** panel | Drag the progress bar in fullscreen (applies on release); pick any show in the right **Schedule** panel |
-| Return to Live | Press `Back` during replay (or top row in **Schedule**) | Tap **Back to Live** in the bottom-right or **Schedule** top row, or press `Back` |
-| Program Overlay | `Info` in fullscreen | **Tap** fullscreen to toggle overlay and progress bar |
-| Brightness / Volume | — | Swipe up/down on left half (brightness) or right half (volume) |
-| Cycle Aspect Ratio | Select in Settings | **Double-tap** fullscreen, or select in Settings |
-| Picture-in-Picture | — | Automatically enters PiP when leaving the app during playback (Android 8.0+) |
-| Exit App | Press `Back` twice within 2s | Press `Back` twice within 2s |
+| Switch Channel | `Up` / `Down`, `CH +/-` | Switch to previous/next channel (**hold** for rapid zapping) |
+| Left Channel Drawer | `OK` / `Menu` | Open left channel drawer (`Back` / `Menu` closes) |
+| Inside Channel Drawer | `Up` / `Down`, `Left` / `Right`, **long-press** `OK` | Scroll to zap; switch tabs without changing the current channel; **long-press OK** to favorite/unfavorite |
+| Right Schedule Panel | `Right` (when live) or `Guide` | Open the current channel's 7-day schedule (`Back` / `Menu` / `Guide` closes) |
+| Inside Schedule Panel | `Up` / `Down`, `Left` / `Right`, `OK` | Pick a show; **Left / Right jump by day** (skipping unplayable days); `OK` closes the panel and replays from the start |
+| Replay & Seeking | `Left` in fullscreen; `Left` / `Right` during replay | `Left` rewinds into replay, `Right` fast-forwards during replay (hold accelerates 10s → 30s → 60s); auto-commits on pause or `OK` immediately, `Back` cancels |
+| Return to Live | `Back` during replay | Jump back to live (fast-forwarding to the live edge or choosing the top row in Schedule also returns to live) |
+| Program Overlay | `Info` | Toggle fullscreen program info and progress bar |
+| Exit App | Press `Back` twice within 2s | Exit app (`Back` first closes an open panel or exits replay) |
 
-The last tab in the left drawer is **Settings** (Quality, Decoder, Aspect Ratio, Clock, plus Auto-start on TV): in Settings on a remote, the first `OK` press applies and saves the option, and pressing `OK` again on the active option closes the drawer. The dedicated right-hand **Schedule** panel lists the current channel's 7-day replay lineup and is mutually exclusive with the left drawer.
+> **Settings** is the last tab in the left drawer (Quality, Decoder, Aspect Ratio, Clock, TV Auto-start, App Update). Focus starts on the **Settings** tab — press `Down` to enter options. The first `OK` applies and saves; pressing `OK` again on the active option closes the drawer (**App Update** executes directly on `OK`).
 
-## Installation
+### Phone Touch (Landscape)
+
+| Context | Gesture / Tap | Action |
+| --- | --- | --- |
+| Controls & Progress | **Tap** fullscreen | Toggle program overlay and progress bar (opens channel drawer directly while loading or disconnected) |
+| Left Channel Drawer | **Swipe right**, or tap top-left `☰ Channel` | Pull out the channel drawer; scroll with inertia, tap to switch, tap the star to favorite; tap the quality badge to jump straight to Settings |
+| Right Schedule Panel | **Swipe left from right half**, or tap `● Replay` badge | Pull out the 7-day schedule (leaving a right-edge guard for system Back); tap any show to replay while keeping the panel open for further browsing |
+| Close Panels | Reverse swipe on panel / tap opposite video / `Back` | Swipe left on the channel drawer or swipe right on the schedule panel; video and overlay smoothly return fullscreen |
+| Replay & Back to Live | Drag progress bar / tap **Back to Live** | Drag the progress bar in fullscreen (applies on release); tap **Back to Live** in the bottom-right or schedule top row, or press `Back` |
+| Brightness & Volume | Vertical swipe on left / right half | Left half adjusts brightness; right half adjusts media volume (with top/bottom edge dead zones) |
+| Aspect Ratio | **Double-tap** fullscreen | Cycle Fit / Fill / Stretch, or choose in Settings |
+| PiP & Exit | Leave app / press `Back` twice within 2s | Automatically enters Picture-in-Picture during playback (Android 8.0+); double-press `Back` to exit |
+
+## Installation & Updates
 
 - Supports Android TV boxes and Android phones running Android 5.0+ (landscape by default).
-- Download the latest APK from [Releases](https://github.com/27Aaron/ZenTV/releases): grab the `universal` APK if you're unsure; pick `arm64-v8a` for most 64-bit devices or `armeabi-v7a` for older 32-bit TV boxes (`SHA256SUMS.txt` is included for verification).
+- For the first install, download the latest APK from [Releases](https://github.com/27Aaron/ZenTV/releases): grab `universal` if unsure; choose `arm64-v8a` for 64-bit devices or `armeabi-v7a` for older 32-bit boxes (`SHA256SUMS.txt` is provided for verification).
+- Future releases can be checked and installed directly from **Settings → App Update** inside the left drawer.
 
 ## More
 
