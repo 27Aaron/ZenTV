@@ -343,6 +343,32 @@ internal class CatchupPanel(
         setFocus(index)
     }
 
+    /**
+     * 左右键：跳到上一天/下一天的第一档可选节目。列表按时间升序，[delta] 为负往更早的日期走。
+     * 「回到直播」行按今天算；目标日期没有可选节目（比如今天还没开播的未来档全不可选）就停在原地。
+     */
+    fun stepDay(delta: Int) {
+        if (delta == 0) return
+        val current = rows.getOrNull(focusedIndex) ?: return
+        val timeZone = TimeZone.getDefault()
+        val baseStart = current.program?.startAt ?: ProgramGuide.nowSec()
+        val currentKey = dayKeyFor(baseStart, timeZone)
+        val dayKeys = ArrayList<Long>(rows.size)
+        for (row in rows) {
+            val start = row.program?.startAt ?: continue
+            val key = dayKeyFor(start, timeZone)
+            if (dayKeys.lastOrNull() != key) dayKeys.add(key)
+        }
+        val index = dayKeys.indexOf(currentKey)
+        if (index < 0) return
+        val targetKey = dayKeys.getOrNull(index + delta) ?: return
+        val target = rows.indexOfFirst { row ->
+            val program = row.program ?: return@indexOfFirst false
+            row.selectable && dayKeyFor(program.startAt, timeZone) == targetKey
+        }
+        if (target >= 0) setFocus(target)
+    }
+
     /** 确定键/点击：直播行回到直播，节目行从片头开始回看；不可选行没有反应 */
     fun selectFocused() {
         val row = rows.getOrNull(focusedIndex) ?: return

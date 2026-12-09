@@ -209,13 +209,17 @@ class ProgramOverlay(private val context: Context) {
     /** 手机端顶部画质标签被点击：直接打开侧边栏「设置」页 */
     var onOpenSettingsTapped: (() -> Unit)? = null
 
-    /** 手机端顶部「● 回看中」标签被点击：直接打开侧边栏「节目单」页 */
+    /** 手机端顶部「● 回看中」标签被点击：直接打开右侧节目单面板 */
     var onOpenCatchupTapped: (() -> Unit)? = null
 
     /** 回看时右下角「回到直播」（手机可点；电视是安静的按键提示） */
     var onLivePillTapped: (() -> Unit)? = null
 
-    private var dockedLeftInset: Int = 0
+    /** 浮层停靠在哪一侧：左侧选台栏展开时靠右，右侧节目单展开时靠左 */
+    enum class DockEdge { LEFT, RIGHT }
+
+    private var dockedEdge: DockEdge = DockEdge.LEFT
+    private var dockedInset: Int = 0
     private var docked: Boolean = false
 
     /** 左滑收起正在跟手拖动：这期间别让首帧之类的回调把浮层拉回停靠位 */
@@ -895,17 +899,23 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 与左侧选台侧边栏联动：侧边栏展开时停靠在右侧空白区域并常驻；
-     * 侧边栏收起时滑回全屏位置（和画面一起「归位」），落位后按常驻时长淡出。
+     * 与播放页两侧面板联动：左侧选台栏展开时停靠在它右边（[DockEdge.LEFT]），
+     * 右侧节目单展开时停靠在它左边（[DockEdge.RIGHT]）；面板收起时滑回全屏位置
+     * （和画面一起「归位」），落位后按常驻时长淡出。
      */
-    fun setDocked(isDocked: Boolean, leftInsetPx: Int, channel: Channel?) {
+    fun setDocked(
+        isDocked: Boolean,
+        insetPx: Int,
+        channel: Channel?,
+        edge: DockEdge = DockEdge.LEFT,
+    ) {
         if (!isDocked) {
-            // 收起侧边栏：浮层跟着画面一起从停靠位滑回全屏位，字号、内边距和遮罩一并在 200 ms 里长回来。
+            // 收起面板：浮层跟着画面一起从停靠位滑回全屏位，字号、内边距和遮罩一并在 200 ms 里长回来。
             // 停靠时本来就是隐藏的（没有频道、或没地方停），直接恢复布局收掉，不用白滑一趟。
             val wasDocked = docked
             val morphHome = isShown && wasDocked
             docked = false
-            dockedLeftInset = 0
+            dockedInset = 0
             dockDragging = false
             loadingHint = null
             if (morphHome) {
@@ -916,7 +926,7 @@ class ProgramOverlay(private val context: Context) {
                     targetFraction = 1f,
                     durationMs = Motion.DRAWER_CLOSE_MS,
                 )
-                // 归位落位后再停 1 秒就淡出：侧边栏里已经看过这些信息，不用再占着画面
+                // 归位落位后再停 1 秒就淡出：面板里已经看过这些信息，不用再占着画面
                 scheduleAutoHide(Motion.DRAWER_CLOSE_MS + HOME_LINGER_MS)
             } else {
                 cancelDockAnimation()
@@ -925,17 +935,18 @@ class ProgramOverlay(private val context: Context) {
             }
             return
         }
-        val wasDocked = docked && dockedLeftInset == leftInsetPx
+        val wasDocked = docked && dockedInset == insetPx && dockedEdge == edge
         docked = true
-        dockedLeftInset = leftInsetPx
+        dockedInset = insetPx
+        dockedEdge = edge
         if (wasDocked) {
             // 已经在停靠位：过渡途中被再要求一次（首帧回调常落在这段时间里）就不打断；
-            // 但用户正左滑跟手时更不能把浮层拽回停靠位
+            // 但用户正跟手滑动时更不能把浮层拽回停靠位
             if (dockAnimator?.isRunning != true && !dockDragging) applyDockingLayout()
         } else {
             // 从全宽切到停靠：和画面收缩一起滑过去，别让浮层在滑动中跳一下
             animateDockingLayout(
-                targetInset = leftInsetPx,
+                targetInset = insetPx,
                 targetFraction = 0f,
                 durationMs = Motion.DRAWER_OPEN_MS,
             )
@@ -952,11 +963,12 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 手机全屏向右拉出侧边栏起手：若右侧留得下停靠浮层，先把内容准备好，
+     * 手机从屏幕边缘拉出面板起手：若另一侧留得下停靠浮层，先把内容准备好，
      * 随后的 [setDockDragProgress] 会把它从全屏位连续插值到停靠位。
      */
-    fun beginPullDock(leftInsetPx: Int, channel: Channel?) {
-        dockedLeftInset = leftInsetPx
+    fun beginPullDock(insetPx: Int, channel: Channel?, edge: DockEdge) {
+        dockedInset = insetPx
+        dockedEdge = edge
         if (channel == null || !hasRoomWhenDocked()) return
         currentChannel = channel
         loadingHint = null
@@ -969,11 +981,11 @@ class ProgramOverlay(private val context: Context) {
         scheduleAutoHide(0L)
     }
 
-    /** 向右拉出侧边栏没过线、松手退回全屏：浮层滑回全屏位并短暂停留后淡出 */
+    /** 拉出面板没过线、松手退回全屏：浮层滑回全屏位并短暂停留后淡出 */
     fun cancelPullDock() {
         if (!docked) return
         docked = false
-        dockedLeftInset = 0
+        dockedInset = 0
         dockDragging = false
         animateDockingLayout(
             targetInset = 0,
@@ -984,7 +996,7 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 手机上左滑收起或右滑拉出侧边栏时，浮层跟着手指一起在停靠位与全屏位之间插值（progress 1 = 全屏位）。
+     * 手机跟手开合面板时，浮层跟着手指一起在停靠位与全屏位之间插值（progress 1 = 全屏位）。
      * 拖动期间不逐帧改字号，避免每帧触发文字重排掉帧。
      */
     fun setDockDragProgress(progress: Float) {
@@ -992,15 +1004,30 @@ class ProgramOverlay(private val context: Context) {
         val p = progress.coerceIn(0f, 1f)
         dockDragging = true
         cancelDockAnimation()
-        setDockLayout((dockedLeftInset * (1f - p)).roundToInt(), p)
+        setDockLayout((dockedInset * (1f - p)).roundToInt(), p)
     }
 
-    /** 左滑没到收起线、松手退回：浮层跟着画面一起滑回停靠位 */
+    /**
+     * 跟手拉出面板并提交后调用：结束拖动态，把浮层跟着面板一起平滑落位到停靠位。
+     * 拖动中途的首帧回调不能代替这一步——那时候手指还按着，浮层必须跟着手走。
+     */
+    fun finishDockDrag() {
+        if (!dockDragging) return
+        dockDragging = false
+        if (!docked) return
+        animateDockingLayout(
+            targetInset = dockedInset,
+            targetFraction = 0f,
+            durationMs = Motion.DRAWER_OPEN_MS,
+        )
+    }
+
+    /** 跟手没到收起线、松手退回：浮层跟着画面一起滑回停靠位 */
     fun cancelDockDrag() {
         dockDragging = false
         if (!docked) return
         animateDockingLayout(
-            targetInset = dockedLeftInset,
+            targetInset = dockedInset,
             targetFraction = 0f,
             durationMs = Motion.DRAWER_SNAP_BACK_MS,
         )
@@ -1197,12 +1224,12 @@ class ProgramOverlay(private val context: Context) {
     private fun hasRoomWhenDocked(): Boolean {
         val containerWidth = (root.parent as? View)?.width?.takeIf { it > 0 }
             ?: context.resources.displayMetrics.widthPixels
-        return containerWidth - dockedLeftInset >= context.dp(MIN_DOCKED_WIDTH_DP)
+        return containerWidth - dockedInset >= context.dp(MIN_DOCKED_WIDTH_DP)
     }
 
     private fun applyDockingLayout() {
         cancelDockAnimation()
-        setDockLayout(dockedLeftInset, if (docked) 0f else 1f)
+        setDockLayout(dockedInset, if (docked) 0f else 1f)
     }
 
     /**
@@ -1216,7 +1243,10 @@ class ProgramOverlay(private val context: Context) {
     ) {
         cancelDockAnimation()
         val lp = root.layoutParams as? FrameLayout.LayoutParams ?: return
-        val startInset = lp.leftMargin
+        val startInset = when (dockedEdge) {
+            DockEdge.LEFT -> lp.leftMargin
+            DockEdge.RIGHT -> lp.rightMargin
+        }
         val startFraction = dockFraction
         if (startInset == targetInset && startFraction == targetFraction) {
             applyDockingLayout()
@@ -1250,12 +1280,17 @@ class ProgramOverlay(private val context: Context) {
         animator.cancel()
     }
 
-    /** 一处同时改左边距和停靠程度：逐帧调用时不会出现位置和内边距各走各的 */
-    private fun setDockLayout(leftMarginPx: Int, fraction: Float) {
+    /** 一处同时改两侧边距和停靠程度：逐帧调用时不会出现位置和内边距各走各的 */
+    private fun setDockLayout(insetPx: Int, fraction: Float) {
         val lp = root.layoutParams as? FrameLayout.LayoutParams
-        if (lp != null && lp.leftMargin != leftMarginPx) {
-            lp.leftMargin = leftMarginPx
-            root.layoutParams = lp
+        if (lp != null) {
+            val left = if (dockedEdge == DockEdge.LEFT) insetPx else 0
+            val right = if (dockedEdge == DockEdge.RIGHT) insetPx else 0
+            if (lp.leftMargin != left || lp.rightMargin != right) {
+                lp.leftMargin = left
+                lp.rightMargin = right
+                root.layoutParams = lp
+            }
         }
         applyLayoutDensity(fraction)
     }

@@ -28,9 +28,6 @@ import android.widget.OverScroller
 import android.widget.TextView
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.AutoStartMode
-import com.zentv.app.data.CatchupGuides
-import com.zentv.app.data.CatchupPolicy
-import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.ClockMode
@@ -54,9 +51,9 @@ import kotlin.math.sin
  * - 顶部是分组标签：选中的分组红字加粗，未选中的纯白；红色短底杠标的是光标，
  *   频道页的光标就是选中的分组；
  * - 频道列表是首尾相连的环形滚轮：当前频道固定在正中央，上下露出相邻频道；
- * - 设置前还有一页「节目单」：[CatchupPanel] 列当前频道的可回看节目；
  * - 最后一页是设置：[SettingsPanel] 按「画质」等分组展示；
  * - 展开后常驻不自动收起，按返回/菜单键、点右侧区域或设置页的第二次确定收起。
+ * - 节目单不在这里：它是播放页右侧的 [GuidePanel]，和这个侧栏互斥。
  */
 class ChannelDrawer(
     private val context: Context,
@@ -76,10 +73,6 @@ class ChannelDrawer(
     private val onVisibilityChanged: (Boolean) -> Unit = {},
     /** 收藏状态变化（channel, added）：电视端用来弹出轻提示 */
     private val onFavoriteToggled: (Channel, Boolean) -> Unit = { _, _ -> },
-    /** 节目单页选中一档节目（pid, program）：从它的片头开始回看 */
-    private val onCatchupProgramSelected: (String, CatchupProgram) -> Unit = { _, _ -> },
-    /** 节目单页点了「回到直播」 */
-    private val onLiveSelected: () -> Unit = {},
     /** 跟手左滑的进度（0 = 完全展开，1 = 移出屏幕）：播放页按它把右侧画面连续放大 */
     private val onDragProgress: (Float) -> Unit = {},
     /** 跟手滑动没到收起线、要弹回：播放页把画面退回预览大小 */
@@ -120,16 +113,6 @@ class ChannelDrawer(
         },
     )
 
-    /**
-     * 节目单页排在分组标签后、设置页前：当前频道的可回看节目列表。
-     * 电视上确定键收起侧边栏再换内容，手机点选后侧边栏留着（和选台一个路数）。
-     */
-    private val catchupPanel = CatchupPanel(
-        context,
-        onProgramSelected = { pid, program -> activateCatchupRow { onCatchupProgramSelected(pid, program) } },
-        onLiveSelected = { activateCatchupRow { onLiveSelected() } },
-    )
-
     private val root: FrameLayout
     private val panel: LinearLayout
     private var resetSwipeGesture: () -> Unit = {}
@@ -144,7 +127,7 @@ class ChannelDrawer(
     private var centerKeyDownInDrawer = false
     private var centerLongPressConsumed = false
     private val centerLongPressRunnable = Runnable {
-        if (isOpen && !isSettingsTab && !isCatchupTab && centerKeyDownInDrawer) {
+        if (isOpen && !isSettingsTab && centerKeyDownInDrawer) {
             centerLongPressConsumed = true
             val ch = activeChannels.getOrNull(centerChannelIndex) ?: return@Runnable
             root.playTvSound(SoundEffectConstants.CLICK)
@@ -188,7 +171,7 @@ class ChannelDrawer(
     /** 侧边栏常驻不收起，进度条自己往前爬：15 秒一格，只动进度和时间，不重建行 */
     private val progressTicker = object : Runnable {
         override fun run() {
-            if (!isOpen || isSettingsTab || isCatchupTab) return
+            if (!isOpen || isSettingsTab) return
             refreshProgress()
             handler.postDelayed(this, PROGRESS_TICK_MS)
         }
@@ -207,9 +190,6 @@ class ChannelDrawer(
     private var centerChannelIndex = 0
     private var playingPid: String? = null
 
-    /** 播放页正在回看的起点（服务器时间，秒）；普通直播为 null，节目单页标「回看中」用 */
-    private var watchingCatchupStartAtSec: Long? = null
-
     private var containerWidthPx = context.resources.displayMetrics.widthPixels
     private var lastScreenWidth = -1
 
@@ -222,15 +202,10 @@ class ChannelDrawer(
     /** 频道名这一列的可用宽度，长名字在这之前省略，别把右边的音浪挤出去 */
     private var titleTextWidth = 0
 
-    /** 节目单页排在分组标签之后，所以索引就是分组数 */
-    private val catchupIndex: Int get() = groups.size
-
-    /** 设置页排在节目单页之后 */
-    private val settingsIndex: Int get() = groups.size + 1
+    /** 设置页排在分组标签之后 */
+    private val settingsIndex: Int get() = groups.size
 
     private val isSettingsTab: Boolean get() = activeGroupIndex == settingsIndex
-
-    private val isCatchupTab: Boolean get() = activeGroupIndex == catchupIndex
 
     /**
      * 手机：滚轮只是浏览，滚动不换台，点哪一行才换到哪个台，选中样式只标正在播的那个。
@@ -507,13 +482,6 @@ class ChannelDrawer(
                 ),
             )
             addView(
-                catchupPanel.view,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
-            addView(
                 wheelTopFade,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -641,7 +609,7 @@ class ChannelDrawer(
 
         return object : FrameLayout(context) {
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-                if (isSettingsTab || isCatchupTab || activeChannels.size <= 1) return false
+                if (isSettingsTab || activeChannels.size <= 1) return false
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         val wasFlinging = wheelFlingActive
@@ -673,7 +641,7 @@ class ChannelDrawer(
             }
 
             override fun onTouchEvent(ev: MotionEvent): Boolean {
-                if (isSettingsTab || isCatchupTab || activeChannels.size <= 1) {
+                if (isSettingsTab || activeChannels.size <= 1) {
                     return super.onTouchEvent(ev)
                 }
                 val stepPx = rowHeightPx().toFloat().coerceAtLeast(1f)
@@ -742,7 +710,6 @@ class ChannelDrawer(
 
     enum class OpenTab {
         CHANNEL,
-        CATCHUP,
         SETTINGS,
     }
 
@@ -797,7 +764,6 @@ class ChannelDrawer(
             stopProgressTicker()
             stopPlayingAnimations()
             settingsPanel.setVisible(false)
-            catchupPanel.setVisible(false)
             panel.animate()
                 .translationX(-panelWidth.toFloat())
                 .setDuration(Motion.DRAWER_SNAP_BACK_MS)
@@ -817,7 +783,6 @@ class ChannelDrawer(
         handler.removeCallbacks(centerLongPressRunnable)
         syncFavoritesFromStorage(keepGroupName = null)
         activeGroupIndex = when (initialTab) {
-            OpenTab.CATCHUP -> catchupIndex
             OpenTab.SETTINGS -> settingsIndex
             OpenTab.CHANNEL -> currentChannel?.let { groups.indexOf(it.group) }?.takeIf { it >= 0 } ?: 0
         }
@@ -837,21 +802,10 @@ class ChannelDrawer(
             groupTabs += tab
             tabRow.addView(tab.container)
         }
-        val catchupTab = createGroupTab("节目单", catchupIndex)
-        groupTabs += catchupTab
-        tabRow.addView(catchupTab.container)
         val settingsTab = createGroupTab("设置", settingsIndex)
         groupTabs += settingsTab
         tabRow.addView(settingsTab.container)
         applyTabDensity()
-    }
-
-    /** 节目单行的激活：电视上确定键收起侧边栏再换内容；手机点选后侧边栏留着（和选台一个路数） */
-    private fun activateCatchupRow(action: () -> Unit) {
-        if (selectOnTap) action() else {
-            close()
-            action()
-        }
     }
 
     private fun syncFavoritesFromStorage(keepGroupName: String?) {
@@ -864,7 +818,6 @@ class ChannelDrawer(
             if (keepGroupName != null) {
                 activeGroupIndex = when (keepGroupName) {
                     "设置" -> settingsIndex
-                    "节目单" -> catchupIndex
                     else -> groups.indexOf(keepGroupName).takeIf { it >= 0 } ?: 0
                 }
             }
@@ -874,7 +827,6 @@ class ChannelDrawer(
     private fun toggleChannelFavorite(channel: Channel, animateStar: Boolean) {
         val currentGroupName = when {
             isSettingsTab -> "设置"
-            isCatchupTab -> "节目单"
             else -> groups.getOrNull(activeGroupIndex)
         }
         val added = Channels.toggleFavorite(context, channel.pid)
@@ -930,50 +882,8 @@ class ChannelDrawer(
 
     /** 节目单到达后就地刷新滚轮上的节目名、时间、进度条与快照 */
     fun refreshPrograms() {
-        if (!isOpen || isSettingsTab || isCatchupTab) return
+        if (!isOpen || isSettingsTab) return
         bindWheelSlots()
-    }
-
-    /**
-     * 「节目单」页的数据：取缓存；过期就经 CatchupGuides 后台拉一份，
-     * 到了由播放页的 onUpdated 回调进来（[refreshCatchup]）。
-     */
-    private fun refreshCatchupPanel() {
-        val pid = playingPid
-        if (pid == null) {
-            catchupPanel.showUnavailable("", unsupported = true)
-            return
-        }
-        val name = channelByPid[pid]?.name.orEmpty()
-        if (!CatchupPolicy.canCatchup(pid)) {
-            // DRM / 服务端暂停信号的频道：直接不摆节目单，免得好不容易选中一档才发现放不了
-            catchupPanel.showUnavailable(name, unsupported = true, message = CatchupPolicy.blockedMessage(pid))
-            return
-        }
-        CatchupGuides.ensure(context, pid)
-        val guide = CatchupGuides.guide(pid)
-        when {
-            guide != null && !guide.channelPlayable -> catchupPanel.showUnavailable(name, unsupported = true)
-            guide != null -> catchupPanel.setData(pid, name, guide, watchingCatchupStartAtSec)
-            CatchupGuides.isFailed(pid) -> catchupPanel.showUnavailable(name, unsupported = false)
-            else -> catchupPanel.showLoading(name)
-        }
-    }
-
-    /** 回看节目单到了/变了：正在看「节目单」页就就地刷新 */
-    fun refreshCatchup() {
-        if (!isOpen || !isCatchupTab) return
-        refreshCatchupPanel()
-    }
-
-    /**
-     * 播放页正在回看的起点（服务器时间，秒）；普通直播传 null。
-     * 节目单页用它标「回看中」，也决定初次打开时光标停在哪一档。
-     */
-    fun setWatchingCatchup(startAtSec: Long?) {
-        if (watchingCatchupStartAtSec == startAtSec) return
-        watchingCatchupStartAtSec = startAtSec
-        if (isOpen && isCatchupTab) refreshCatchupPanel()
     }
 
     /**
@@ -984,11 +894,8 @@ class ChannelDrawer(
         val pid = channel?.pid ?: return
         if (pid == playingPid) return
         playingPid = pid
-        if (!isOpen) return
-        when {
-            isCatchupTab -> refreshCatchupPanel()
-            !isSettingsTab -> bindWheelSlots()
-        }
+        if (!isOpen || isSettingsTab) return
+        bindWheelSlots()
     }
 
     fun close(immediate: Boolean = false) {
@@ -1002,7 +909,6 @@ class ChannelDrawer(
         stopPlayingAnimations()
         stopWheelFling()
         settingsPanel.setVisible(false)
-        catchupPanel.setVisible(false)
         wheelTrack.animate().setUpdateListener(null).cancel()
         wheelTrack.translationX = 0f
         wheelTrack.translationY = 0f
@@ -1010,9 +916,6 @@ class ChannelDrawer(
         settingsPanel.view.animate().cancel()
         settingsPanel.view.translationX = 0f
         settingsPanel.view.alpha = 1f
-        catchupPanel.view.animate().cancel()
-        catchupPanel.view.translationX = 0f
-        catchupPanel.view.alpha = 1f
         updateWheelSlotAlpha()
         panel.animate().cancel()
         if (immediate) {
@@ -1039,7 +942,6 @@ class ChannelDrawer(
         stopWheelFling()
         wheelTrack.animate().setUpdateListener(null).cancel()
         settingsPanel.view.animate().cancel()
-        catchupPanel.view.animate().cancel()
         tabIndicator.animate().cancel()
         panel.animate().cancel()
         for (slot in wheelSlots) {
@@ -1110,19 +1012,19 @@ class ChannelDrawer(
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
                     root.playTvSound(SoundEffectConstants.NAVIGATION_UP)
-                    when {
-                        isSettingsTab -> settingsPanel.step(-1)
-                        isCatchupTab -> catchupPanel.step(-1)
-                        else -> stepChannel(-1, rapid = event.repeatCount > 0)
+                    if (isSettingsTab) {
+                        settingsPanel.step(-1)
+                    } else {
+                        stepChannel(-1, rapid = event.repeatCount > 0)
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                     root.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
-                    when {
-                        isSettingsTab -> settingsPanel.step(1)
-                        isCatchupTab -> catchupPanel.step(1)
-                        else -> stepChannel(1, rapid = event.repeatCount > 0)
+                    if (isSettingsTab) {
+                        settingsPanel.step(1)
+                    } else {
+                        stepChannel(1, rapid = event.repeatCount > 0)
                     }
                     return true
                 }
@@ -1131,7 +1033,7 @@ class ChannelDrawer(
                 KeyEvent.KEYCODE_NUMPAD_ENTER,
                 -> {
                     if (event.repeatCount == 0) {
-                        if (isSettingsTab || isCatchupTab) {
+                        if (isSettingsTab) {
                             centerKeyDownInDrawer = false
                             root.playTvSound(SoundEffectConstants.CLICK)
                             confirmCurrentSelection()
@@ -1154,7 +1056,7 @@ class ChannelDrawer(
                     handler.removeCallbacks(centerLongPressRunnable)
                     val pressedHere = centerKeyDownInDrawer
                     centerKeyDownInDrawer = false
-                    if (pressedHere && !isSettingsTab && !isCatchupTab && !centerLongPressConsumed) {
+                    if (pressedHere && !isSettingsTab && !centerLongPressConsumed) {
                         root.playTvSound(SoundEffectConstants.CLICK)
                         confirmCurrentSelection()
                     }
@@ -1166,11 +1068,10 @@ class ChannelDrawer(
         return false
     }
 
-    /** 按确定键：频道分组收起并换台；节目单页和设置页一样第一下就生效（节目/直播行由回调决定收不收起） */
+    /** 按确定键：设置页第一下就生效；频道分组收起并换台 */
     private fun confirmCurrentSelection() {
         when {
             isSettingsTab -> settingsPanel.selectFocused()
-            isCatchupTab -> catchupPanel.selectFocused()
             else -> {
                 val ch = activeChannels.getOrNull(centerChannelIndex)
                 close()
@@ -1252,7 +1153,7 @@ class ChannelDrawer(
         selectGroup(next, direction = if (delta > 0) 1 else -1)
     }
 
-    /** 切换分组：电视和手机都只翻页不顺手换台，避免从「央视」按右路过「卫视」去看「节目单」或「设置」时误切频道；切到新组后按上下键或确定键才换台 */
+    /** 切换分组：电视和手机都只翻页不顺手换台，避免从「央视」按右路过「卫视」去「设置」时误切频道；切到新组后按上下键或确定键才换台 */
     private fun selectGroup(index: Int, direction: Int = 0) {
         val resolvedDir = if (direction != 0) direction else (index - activeGroupIndex).coerceIn(-1, 1)
         activeGroupIndex = index
@@ -1323,7 +1224,6 @@ class ChannelDrawer(
 
     private fun applyWheelDensity() {
         val compact = isCompactPanel()
-        catchupPanel.setCompact(compact)
         applyTabDensity()
         val thumbW = context.dp(if (compact) THUMB_COMPACT_W_DP else THUMB_W_DP)
         val thumbH = context.dp(if (compact) THUMB_COMPACT_H_DP else THUMB_H_DP)
@@ -1439,14 +1339,10 @@ class ChannelDrawer(
         settingsPanel.view.animate().cancel()
         settingsPanel.view.translationX = 0f
         settingsPanel.view.alpha = 1f
-        catchupPanel.view.animate().cancel()
-        catchupPanel.view.translationX = 0f
-        catchupPanel.view.alpha = 1f
 
         val enteringView: View
         if (isSettingsTab) {
             stopProgressTicker()
-            catchupPanel.setVisible(false)
             wheelTrack.visibility = View.GONE
             wheelTopFade.visibility = View.GONE
             wheelBottomFade.visibility = View.GONE
@@ -1455,21 +1351,8 @@ class ChannelDrawer(
             }
             settingsPanel.setVisible(true)
             enteringView = settingsPanel.view
-        } else if (isCatchupTab) {
-            stopProgressTicker()
-            settingsPanel.setVisible(false)
-            wheelTrack.visibility = View.GONE
-            wheelTopFade.visibility = View.GONE
-            wheelBottomFade.visibility = View.GONE
-            for (slot in wheelSlots) {
-                SnapshotLoader.clearTarget(slot.thumbView)
-            }
-            catchupPanel.setVisible(true)
-            refreshCatchupPanel()
-            enteringView = catchupPanel.view
         } else {
             settingsPanel.setVisible(false)
-            catchupPanel.setVisible(false)
             wheelTrack.visibility = View.VISIBLE
             wheelTopFade.visibility = View.VISIBLE
             wheelBottomFade.visibility = View.VISIBLE
