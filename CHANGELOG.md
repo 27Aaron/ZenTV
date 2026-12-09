@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.6.6] - 2026-12-09
+
 ### 变更
 - **节目单独立至右侧面板**：当前频道的 7 天节目单从左侧选台栏拆出为右侧对称面板（与左侧选台栏互斥），展开时直播画面与节目信息浮层平滑镜像停靠到面板左侧，左侧选台栏专注选台与设置。
 - **双端快捷入口与按天导航**：
@@ -186,7 +188,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.5...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.6.6...HEAD
+[0.6.6]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.6
 [0.6.5]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.5
 [0.6.4]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.4
 [0.6.3]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.3
