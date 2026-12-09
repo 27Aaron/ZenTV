@@ -10,11 +10,13 @@ A lightweight live TV player for Android TV and Android phones. No sign-in requi
 
 ## Screenshots
 
-| Android TV · Channel Drawer & Live Preview | Android TV · Settings |
+| Android TV · Channel Drawer & Live Preview | Android TV · Right 7-Day Schedule |
 | :---: | :---: |
-| ![Android TV Channel Drawer](docs/screenshots/tv-drawer.webp) | ![Android TV Settings](docs/screenshots/tv-settings.webp) |
-| **Phone · Fullscreen Player & EPG Overlay** | **Phone · Channel Drawer & Favorites** |
-| ![Phone Fullscreen Player](docs/screenshots/phone-player.webp) | ![Phone Channel Drawer](docs/screenshots/phone-drawer.webp) |
+| ![Android TV Channel Drawer](docs/screenshots/tv-drawer.webp) | ![Android TV Right 7-Day Schedule](docs/screenshots/tv-guide.webp) |
+| **Android TV · Catchup Replay & Seeking** | **Android TV · Settings** |
+| ![Android TV Catchup Replay & Seeking](docs/screenshots/tv-catchup.webp) | ![Android TV Settings](docs/screenshots/tv-settings.webp) |
+| **Phone · Fullscreen Player & Controls** | **Phone · Channel Drawer & Favorites** |
+| ![Phone Fullscreen Player & Controls](docs/screenshots/phone-player.webp) | ![Phone Channel Drawer & Favorites](docs/screenshots/phone-drawer.webp) |
 
 ## Features
 

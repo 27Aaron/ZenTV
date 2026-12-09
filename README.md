@@ -10,11 +10,13 @@ Android TV 与安卓手机上的轻量直播电视应用。免登录、低内存
 
 ## 界面预览
 
-| 电视端 · 选台与实时预览 | 电视端 · 设置 |
+| 电视端 · 左侧选台与实时预览 | 电视端 · 右侧 7 天节目单 |
 | :---: | :---: |
-| ![电视端选台与实时预览](docs/screenshots/tv-drawer.webp) | ![电视端设置](docs/screenshots/tv-settings.webp) |
-| **手机端 · 全屏播放与节目浮层** | **手机端 · 选台与收藏** |
-| ![手机端全屏播放与节目浮层](docs/screenshots/phone-player.webp) | ![手机端选台与收藏](docs/screenshots/phone-drawer.webp) |
+| ![电视端左侧选台与实时预览](docs/screenshots/tv-drawer.webp) | ![电视端右侧 7 天节目单](docs/screenshots/tv-guide.webp) |
+| **电视端 · 回看与进度调整** | **电视端 · 设置** |
+| ![电视端回看与进度调整](docs/screenshots/tv-catchup.webp) | ![电视端设置](docs/screenshots/tv-settings.webp) |
+| **手机端 · 全屏播放与控制栏** | **手机端 · 选台与收藏** |
+| ![手机端全屏播放与控制栏](docs/screenshots/phone-player.webp) | ![手机端选台与收藏](docs/screenshots/phone-drawer.webp) |
 
 ## 功能
 
