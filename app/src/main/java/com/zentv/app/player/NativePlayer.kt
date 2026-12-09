@@ -81,6 +81,12 @@ class NativePlayer(
         fun onCatchupWindowEnded()
 
         /**
+         * 回看流被服务端标成了 DRM 加密（liveinfo `encrypt != 0`），我们没有许可密钥解不了。
+         * 页面应清掉回看状态、退回直播，并说明这一档暂时看不了。
+         */
+        fun onCatchupDrmProtected() {}
+
+        /**
          * 回看流挂到了播放器上，[startAtSec] 是它实际的起点。
          * 静默续期会把起点往后折，页面据此同步自己那份回看起点，
          * 免得重连、退后台时按旧起点重新起播，画面跳回更早的位置。
@@ -777,6 +783,21 @@ class NativePlayer(
                 val info = resolved.info
                 mainHandler.post {
                     if (released || !generation.isResolveCurrent(gen)) return@post
+                    if (catchupStartAtSec != null && info.drmProtected) {
+                        // DRM 回看流：没有许可密钥，密文交给解码器只会花屏、停在旧帧上。
+                        // 取消这次无缝切换，旧流（通常是同一频道的直播）继续放；
+                        // 续期定时器在开头被停了，这里补回去。
+                        Log.w(
+                            TAG,
+                            "catchup for ${channel.name} is DRM protected, keep current stream and fall back to live",
+                        )
+                        generation.cancelPendingSwitch()
+                        if (renewIntervalSec > 0L) {
+                            scheduleVkeyRenewal(VkeyRenewal.delayMs(renewIntervalSec))
+                        }
+                        listener.onCatchupDrmProtected()
+                        return@post
+                    }
                     renewIntervalSec = info.renewIntervalSec
                     listener.onDefinitions(info.definitions, info.defn)
                     // 页面可能在 onDefinitions 里当场又起了一路（这一档放不出来，退回默认档），这一路就作废了

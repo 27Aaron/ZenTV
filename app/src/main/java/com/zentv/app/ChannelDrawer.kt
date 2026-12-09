@@ -29,6 +29,7 @@ import android.widget.TextView
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.AutoStartMode
 import com.zentv.app.data.CatchupGuides
+import com.zentv.app.data.CatchupPolicy
 import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
@@ -943,9 +944,14 @@ class ChannelDrawer(
             catchupPanel.showUnavailable("", unsupported = true)
             return
         }
+        val name = channelByPid[pid]?.name.orEmpty()
+        if (!CatchupPolicy.canCatchup(pid)) {
+            // DRM / 服务端暂停信号的频道：直接不摆节目单，免得好不容易选中一档才发现放不了
+            catchupPanel.showUnavailable(name, unsupported = true, message = CatchupPolicy.blockedMessage(pid))
+            return
+        }
         CatchupGuides.ensure(context, pid)
         val guide = CatchupGuides.guide(pid)
-        val name = channelByPid[pid]?.name.orEmpty()
         when {
             guide != null && !guide.channelPlayable -> catchupPanel.showUnavailable(name, unsupported = true)
             guide != null -> catchupPanel.setData(pid, name, guide, watchingCatchupStartAtSec)

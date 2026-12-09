@@ -36,6 +36,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.zentv.app.data.CatchupGuides
+import com.zentv.app.data.CatchupPolicy
 import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Program
@@ -1322,6 +1323,7 @@ class ProgramOverlay(private val context: Context) {
         updateChannelNameMaxWidth()
 
         val session = catchup
+        val seekAllowed = CatchupPolicy.canSeek(channel.pid)
         val current: Program?
         val next: Program?
         val nowForProgress: Long
@@ -1343,14 +1345,15 @@ class ProgramOverlay(private val context: Context) {
             )
             current = resolved.first
             next = resolved.second
-            seekable = current != null && current.durationSec > 0L
+            seekable = seekAllowed && current != null && current.durationSec > 0L
         } else {
             current = ProgramGuide.current(channel.pid, now)
             next = ProgramGuide.next(channel.pid, now)
             if (next == null) ProgramGuide.ensureNextProgram(channel.pid, now)
             nowForProgress = now
             val guide = CatchupGuides.guide(channel.pid)
-            seekable = isLiveProgramSeekable(current, guide?.channelPlayable == true, guide?.programs.orEmpty(), now)
+            seekable = seekAllowed &&
+                isLiveProgramSeekable(current, guide?.channelPlayable == true, guide?.programs.orEmpty(), now)
         }
         isSeekable = seekable
         progressBar.setSeekable(seekable)

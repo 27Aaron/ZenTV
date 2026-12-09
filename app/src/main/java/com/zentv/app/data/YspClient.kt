@@ -20,6 +20,12 @@ object YspClient {
         val definitions: List<Definition>,
         /** 这路地址的 vkey 续期间隔（秒）；0 = 服务端没给或不续期 */
         val renewIntervalSec: Long,
+        /**
+         * 服务端把这一路标成了 DRM 加密（liveinfo `encrypt != 0`）。
+         * 回看时这类流要凭官方 KMS 许可解出来的内容密钥才能解，ZenTV 不支持；
+         * 直播流目前都是 0。
+         */
+        val drmProtected: Boolean,
     )
 
     /**
@@ -165,12 +171,14 @@ object YspClient {
         val renewIntervalSec = sanitizeRenewIntervalSec(
             obj.optLong("vkey_renew_interval", 0L),
         )
+        // 回看流可能被服务端标成 DRM 加密（CCTV15、CCTV16 这类频道）；密文直接交给解码器会花屏
+        val encrypt = obj.optInt("encrypt", 0)
         Log.d(
             TAG,
-            "resolve ch=${channel.name} defn=$actualDefn vkeyRenew=${renewIntervalSec}s " +
+            "resolve ch=${channel.name} defn=$actualDefn vkeyRenew=${renewIntervalSec}s encrypt=$encrypt " +
                 "url=${playurl.substringBefore('?')} (${playurl.length} chars)",
         )
-        return PlayInfo(playurl, actualDefn, definitions, renewIntervalSec)
+        return PlayInfo(playurl, actualDefn, definitions, renewIntervalSec, drmProtected = encrypt != 0)
     }
 
     /**
@@ -257,8 +265,7 @@ object YspClient {
         return "$base${sep}revoi=$revoi&encrypt=0$fragment"
     }
 
-    internal fun parseDefinitions(obj: JSONObject): List<Definition> {
-        val arr = obj.optJSONArray("formats") ?: return emptyList()
+    internal fun parseDefinitions(obj: JSONObject): List<Definition> {        val arr = obj.optJSONArray("formats") ?: return emptyList()
         val result = ArrayList<Definition>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue

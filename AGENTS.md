@@ -445,6 +445,21 @@ JCE 那套代码不靠反射：报文结构都是直接 new 出来填字段，�
   不然换了台还挂着上一档的「回看」徽章和节目块。
 - **回看连续失败 3 次**（这一档取不到、这台设备放不出来之类）就退回直播，
   底部说明「这个节目暂时看不了，已回到直播」；这不算频道的故障，不计入换台的重试退避。
+- **部分频道不能回看，UI 直接关掉入口**（2026-12-09 全 53 个频道实测，`playbacktime=now-1h`）：
+  - **DRM（8 个）**：CCTV11、CCTV12、CCTV14、CCTV15、CCTV16、CCTV17、CCTV4K、CCTV16(4K)。
+    liveinfo `encrypt=2`，m3u8 带 `#EXT-X-KEY:METHOD=SM4-CBC`（WisePlay/UNITEND ChinaDRM 的 pssh）。
+    内容密钥不在清单里，要用官方 ChinaDRM 客户端证书向 CCTV 的 KMS（`drm-kps1.cctv.cn` 申请证书、
+    `drm-cau1.cctv.cn/cau_v2/GetLicense` 换许可）取；ZenTV 不实现 DRM。
+  - **服务端暂停直播信号（7 个）**：CCTV13、CGTN、CGTN 法语/俄语/阿拉伯语/西班牙语/外语纪录。
+    liveinfo 直接 `iretcode=12`（「应版权方要求，暂停提供直播信号」），直播和回看都取不到。
+  - **明文可回看（38 个）**：CCTV1–CCTV10、CCTV5+、CCTV8K，以及全部 26 个卫视/其他频道
+    （北京/江苏/东方/浙江/湖南/湖北/广东/广西/黑龙江/海南/重庆/深圳/四川/河南/东南/贵州/江西/辽宁/安徽/河北/山东/天津/新疆/兵团/国学/中国教育电视台1频道）。
+  `CatchupPolicy` 按频道 pid 维护这份实测快照：这些频道的「节目单」页直接显示
+  「这个频道的回看暂时看不了」/「这个频道暂停播出，暂时看不了回看」，进度条没有圆球，左右键不能进回看。
+  运行中 `NativePlayer` 发现 `encrypt=2` 会 `markDrm`、页面看到 `iretcode=12` 会 `markUnavailable`，
+  作为名单过期的兜底；`NativePlayer` 也不会把 DRM 密文交给解码器（否则画面停在上一路直播的残帧上、
+  顶部一条绿花屏）。排查看 `YspTv: resolve ... encrypt=…` 和
+  `YspNative: catchup for ... is DRM protected`。不做本地 DVR/回看缓存兜底。
 - **回看进度模式**（`PlayerActivity` 的 `seekActive` 一组字段 + `ProgramOverlay` 的 seek API）：
   - **电视/按键**：按左键直接弹出浮层并往回退进回看；回看中按右键快进（正常直播态按右只开关浮层），
     长按步进随按住时长加速：按下 ±10 秒、按住 ±30 秒、更久 ±60 秒（`SeekSteps.stepSec`），
@@ -553,6 +568,13 @@ python3 tools/icons/build.py --extract 原图.jpg   # 换图时才用：黑底 J
 - 回看的真机验证：整条链路只在模拟器上验过（手机镜像 debug/release 各一轮），老盒子真机还没跑过；
   「确定键收起侧边栏再放」的电视分支（`selectOnTap=false` 那条）要在电视镜像上验一遍。
 - 回看没有逐档核验过画质：AVS Audio Vivid 3A 那档（`sfhd`）的排法和直播一样靠 `AudioCapability` 挡着，个别频道的历史档位组合没逐个试过。
+- 受 DRM 保护频道的回看：CCTV15、CCTV16 这类频道的回看流由 CCTV 的 ChinaDRM 加密
+  （liveinfo `encrypt=2`、m3u8 带 `EXT-X-KEY`，pssh 里的 kid 是内容 ID，不是内容密钥）。
+  内容密钥要由 ChinaDRM 客户端先向 `drm-kps1.cctv.cn` 申请设备证书、再向
+  `drm-cau1.cctv.cn/cau_v2/GetLicense` 换许可；官方 App 内置了 UNITEND/UDRM 的客户端证书和私钥，
+  并实现了 TP 的 YSPbf（Blowfish 系，64 位分组）解密。ZenTV 现在按 `CatchupPolicy` 直接禁用
+  这些频道的回看入口和拖动，不播放、也不做本地 DVR/缓存兜底；要真正支持需要合规的 ChinaDRM SDK/授权，
+  不能直接搬官方 App 的私钥。
 - 换台预取的真机收益：API 34 电视镜像上（debug）验过功能（`prefetch hit`，age 6~44 ms），
   省下的就是取流那一段（模拟器上约 60~100 ms）；老盒子上 liveinfo 更慢，收益应该更大，但真机还没测。
   另外要看滚动停下 60 ms 内预取来得及完成的比例（logcat 里的 `prefetch hit` / `not ready in time`）。

@@ -179,15 +179,17 @@ internal class CatchupPanel(
         content.addView(tipView("正在获取节目单…"))
     }
 
-    /** 节目单取不到，或者这个频道根本不支持回看 */
-    fun showUnavailable(channelName: String, unsupported: Boolean) {
+    /** 节目单取不到，或者这个频道根本不支持回看；[message] 可以换成更具体的一句话 */
+    fun showUnavailable(channelName: String, unsupported: Boolean, message: String? = null) {
         bindHeader(channelName, inCatchup = false)
         boundPid = null
         boundGuide = null
         hasLiveRow = false
         focusedIndex = -1
         recycleRows()
-        content.addView(tipView(if (unsupported) "这个频道不支持回看" else "节目单暂时取不到，稍后再试"))
+        content.addView(
+            tipView(message ?: if (unsupported) "这个频道不支持回看" else "节目单暂时取不到，稍后再试"),
+        )
     }
 
     /**

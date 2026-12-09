@@ -50,6 +50,7 @@ import com.zentv.app.ckey.CKey
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.AutoStartMode
 import com.zentv.app.data.CatchupGuides
+import com.zentv.app.data.CatchupPolicy
 import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
@@ -305,7 +306,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         UpdateManager.checkOnStart()
 
         channels.getOrNull(channelIndex)?.let {
-            if (requestedPlaybacktime != null) beginCatchupState(requestedPlaybacktime)
+            if (requestedPlaybacktime != null) {
+                if (CatchupPolicy.canCatchup(it.pid)) {
+                    beginCatchupState(requestedPlaybacktime)
+                } else {
+                    Log.d(TAG, "intent catchup ignored (${CatchupPolicy.status(it.pid)}): ${it.name}")
+                    showChannelCard(CatchupPolicy.blockedMessage(it.pid), CardKind.TRANSIENT, 4000)
+                }
+            }
             loadChannel(it, title = loadingTitle(initialName), subtitle = LOADING_SUBTITLE)
         }
     }
@@ -413,29 +421,43 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 channelIndex = target
                 retryBackoff.reset()
             }
-            if (playbacktime != null) beginCatchupState(playbacktime)
+            if (playbacktime != null) {
+                val channel = channels.getOrNull(if (target >= 0) target else channelIndex)
+                if (channel != null && CatchupPolicy.canCatchup(channel.pid)) {
+                    beginCatchupState(playbacktime)
+                } else if (channel != null) {
+                    Log.d(TAG, "intent catchup ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
+                    showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+                }
+            }
             return
         }
         if (playbacktime != null) {
             // 带了回看起点：进回看。目标台优先，没带 pid 就回看当前台
             if (target >= 0 && target != channelIndex) channelIndex = target
             val channel = channels.getOrNull(channelIndex) ?: return
-            if (channelDrawer?.isOpen == true) channelDrawer?.close()
-            cancelPendingDrawerSwitch()
-            handler.removeCallbacks(singleTapFullscreenRunnable)
-            drawerDragging = false
-            cancelDelayedRetry()
-            retryBackoff.reset()
-            beginCatchupState(playbacktime)
-            Log.d(TAG, "intent catchup -> ${channel.name} from $playbacktime")
-            if (!isPlaying) {
-                loadChannel(channel)
+            if (!CatchupPolicy.canCatchup(channel.pid)) {
+                // DRM / 暂停信号的频道：忽略 playbacktime，继续走下面的直播分支（带 pid 就切过去直播）
+                Log.d(TAG, "intent catchup ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
+                showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+            } else {
+                if (channelDrawer?.isOpen == true) channelDrawer?.close()
+                cancelPendingDrawerSwitch()
+                handler.removeCallbacks(singleTapFullscreenRunnable)
+                drawerDragging = false
+                cancelDelayedRetry()
+                retryBackoff.reset()
+                beginCatchupState(playbacktime)
+                Log.d(TAG, "intent catchup -> ${channel.name} from $playbacktime")
+                if (!isPlaying) {
+                    loadChannel(channel)
+                    return
+                }
+                showProgramOverlay(channel)
+                beginSwitchHint("正在打开…")
+                player.switch(channel, playbacktime)
                 return
             }
-            showProgramOverlay(channel)
-            beginSwitchHint("正在打开…")
-            player.switch(channel, playbacktime)
-            return
         }
         if (target < 0) {
             // 只带了画质：让当前频道按新档位重新起播，而不是只改 player.defn 影响下一次换台
@@ -1628,6 +1650,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     // ---------- 回看进度模式（遥控器左右键、手机拖进度条圆球） ----------
 
     private fun enterSeekMode(direction: Int, repeatCount: Int): Boolean {
+        val channel = channels.getOrNull(channelIndex) ?: return false
+        if (!CatchupPolicy.canSeek(channel.pid)) {
+            Log.d(TAG, "seek ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
+            showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+            return true
+        }
         if (!programOverlay.isSeekable) return false
         val prog = programOverlay.displayedProgram() ?: return false
         val now = YspClient.serverNowSec()
@@ -1700,6 +1728,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
      */
     private fun seekCatchupTo(targetSec: Long) {
         val channel = channels.getOrNull(channelIndex) ?: return
+        if (!CatchupPolicy.canSeek(channel.pid)) {
+            Log.d(TAG, "seek ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
+            showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+            return
+        }
         if (ProgramOverlay.isNearLiveEdge(targetSec, YspClient.serverNowSec())) {
             if (catchupStreamStartAtSec != null) {
                 exitCatchupToLive()
@@ -2013,6 +2046,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (isFinishing || isDestroyed) return
         val channel = channels.getOrNull(channelIndex) ?: return
         Log.d(TAG, "error on ${channel.name}: $reason")
+        if (reason.contains("iretcode=12")) {
+            // 服务端暂停了直播信号：回看入口和拖动也一起关掉，别让用户反复点
+            CatchupPolicy.markUnavailable(channel.pid)
+            programOverlay.refresh()
+            channelDrawer?.refreshCatchup()
+        }
         failCurrent(channel, reason, "正在重新连接 ${channel.name}")
     }
 
@@ -2030,6 +2069,25 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         showChannelCard("已追上直播，正在切换", CardKind.TRANSIENT, 4000)
         clearCatchupState()
         loadChannel(channel)
+    }
+
+    /**
+     * 回看流被服务端标成了 DRM 加密（liveinfo `encrypt != 0`，CCTV15、CCTV16 这类频道），
+     * 需要官方 KMS 许可解出内容密钥才能放。我们没有许可，密文直接交给解码器会花屏、
+     * 画面停在上一路直播的残帧上。清掉回看状态退回直播，把话说明白。
+     */
+    override fun onCatchupDrmProtected() {
+        if (isFinishing || isDestroyed) return
+        val channel = channels.getOrNull(channelIndex) ?: return
+        Log.w(TAG, "catchup unavailable (DRM protected), back to live: ${channel.name}")
+        // 这份名单是实测快照；运行中发现 DRM 就把它补进去，之后这个频道的回看入口和拖动都关掉
+        CatchupPolicy.markDrm(channel.pid)
+        programOverlay.refresh()
+        channelDrawer?.refreshCatchup()
+        val liveAlready = isPlaying && player.channel?.pid == channel.pid && player.catchupStartAtSec == null
+        clearCatchupState()
+        showChannelCard("这个节目暂时看不了回看，已回到直播", CardKind.TRANSIENT, 4000)
+        if (!liveAlready) loadChannel(channel)
     }
 
     /** 回看流挂上播放器：静默续期会把起点往后折，页面跟着播放器走，重连/退后台才不会跳回更早的位置 */
@@ -2060,6 +2118,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 从一档节目的片头开始回看（节目单页选中、外部 intent 带回看起点） */
     private fun startCatchup(channel: Channel, program: CatchupProgram) {
+        if (!CatchupPolicy.canCatchup(channel.pid)) {
+            Log.d(TAG, "catchup ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
+            showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+            return
+        }
         cancelPendingDrawerSwitch()
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
