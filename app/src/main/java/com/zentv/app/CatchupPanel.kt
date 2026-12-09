@@ -345,7 +345,7 @@ internal class CatchupPanel(
 
     /**
      * 左右键：跳到上一天/下一天的第一档可选节目。列表按时间升序，[delta] 为负往更早的日期走。
-     * 「回到直播」行按今天算；目标日期没有可选节目（比如今天还没开播的未来档全不可选）就停在原地。
+     * 「回到直播」行按今天算；跳过整天没有可选节目的日期，到头就停在原地。
      */
     fun stepDay(delta: Int) {
         if (delta == 0) return
@@ -353,19 +353,12 @@ internal class CatchupPanel(
         val timeZone = TimeZone.getDefault()
         val baseStart = current.program?.startAt ?: ProgramGuide.nowSec()
         val currentKey = dayKeyFor(baseStart, timeZone)
-        val dayKeys = ArrayList<Long>(rows.size)
-        for (row in rows) {
-            val start = row.program?.startAt ?: continue
-            val key = dayKeyFor(start, timeZone)
-            if (dayKeys.lastOrNull() != key) dayKeys.add(key)
-        }
-        val index = dayKeys.indexOf(currentKey)
-        if (index < 0) return
-        val targetKey = dayKeys.getOrNull(index + delta) ?: return
-        val target = rows.indexOfFirst { row ->
-            val program = row.program ?: return@indexOfFirst false
-            row.selectable && dayKeyFor(program.startAt, timeZone) == targetKey
-        }
+        val target = findDayStepTarget(
+            dayKeys = rows.map { row -> row.program?.let { dayKeyFor(it.startAt, timeZone) } },
+            selectable = rows.map { it.selectable },
+            currentKey = currentKey,
+            delta = delta,
+        )
         if (target >= 0) setFocus(target)
     }
 
@@ -735,6 +728,36 @@ internal class CatchupPanel(
                 timeInMillis = epochSec * 1000L
             }
             return calendar.get(Calendar.YEAR) * 1000L + calendar.get(Calendar.DAY_OF_YEAR)
+        }
+
+        /**
+         * 在按时间升序的节目列表里定位上一天（[delta] < 0）或下一天（[delta] > 0）的第一档可选节目。
+         * 跳过整天都不可选的日期；没有目标日期返回 -1。
+         */
+        internal fun findDayStepTarget(
+            dayKeys: List<Long?>,
+            selectable: List<Boolean>,
+            currentKey: Long,
+            delta: Int,
+        ): Int {
+            if (delta == 0 || dayKeys.size != selectable.size) return -1
+            if (delta > 0) {
+                for ((index, key) in dayKeys.withIndex()) {
+                    if (selectable[index] && key != null && key > currentKey) return index
+                }
+                return -1
+            }
+            var targetKey = Long.MIN_VALUE
+            for ((index, key) in dayKeys.withIndex()) {
+                if (selectable[index] && key != null && key < currentKey) {
+                    targetKey = key
+                }
+            }
+            if (targetKey == Long.MIN_VALUE) return -1
+            for ((index, key) in dayKeys.withIndex()) {
+                if (selectable[index] && key == targetKey) return index
+            }
+            return -1
         }
 
         /** 日期分组标题：今天 / 昨天直观标注，其余显示「M月d日 周X」 */

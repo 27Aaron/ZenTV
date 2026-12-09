@@ -967,9 +967,9 @@ class ProgramOverlay(private val context: Context) {
      * 随后的 [setDockDragProgress] 会把它从全屏位连续插值到停靠位。
      */
     fun beginPullDock(insetPx: Int, channel: Channel?, edge: DockEdge) {
+        if (channel == null || !hasRoomWhenDocked(insetPx)) return
         dockedInset = insetPx
         dockedEdge = edge
-        if (channel == null || !hasRoomWhenDocked()) return
         currentChannel = channel
         loadingHint = null
         docked = true
@@ -1221,15 +1221,15 @@ class ProgramOverlay(private val context: Context) {
         handler.postDelayed(clockTickRunnable, toNextMinute)
     }
 
-    private fun hasRoomWhenDocked(): Boolean {
+    private fun hasRoomWhenDocked(insetPx: Int = dockedInset): Boolean {
         val containerWidth = (root.parent as? View)?.width?.takeIf { it > 0 }
             ?: context.resources.displayMetrics.widthPixels
-        return containerWidth - dockedInset >= context.dp(MIN_DOCKED_WIDTH_DP)
+        return containerWidth - insetPx >= context.dp(MIN_DOCKED_WIDTH_DP)
     }
 
     private fun applyDockingLayout() {
         cancelDockAnimation()
-        setDockLayout(dockedInset, if (docked) 0f else 1f)
+        setDockLayout(if (docked) dockedInset else 0, if (docked) 0f else 1f)
     }
 
     /**

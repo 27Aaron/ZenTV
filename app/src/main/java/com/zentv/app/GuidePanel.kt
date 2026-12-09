@@ -180,6 +180,7 @@ internal class GuidePanel(
         }
 
         private fun endGesture() {
+            swiping = false
             decided = false
             crossedCloseThreshold = false
             recycleTracker()
@@ -371,7 +372,7 @@ internal class GuidePanel(
         if (!isOpen) return false
         if (event.action != KeyEvent.ACTION_DOWN) return false
         when (event.keyCode) {
-            KeyEvent.KEYCODE_MENU -> {
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_GUIDE -> {
                 if (event.repeatCount == 0) {
                     root.playTvSound(SoundEffectConstants.CLICK)
                     close()

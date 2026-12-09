@@ -128,7 +128,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable { hideChannelCard() }
     private val singleTapFullscreenRunnable = Runnable {
-        if (!isFinishing && !isDestroyed && !drawerOpen) {
+        if (!isFinishing && !isDestroyed && !drawerOpen && !guideOpen) {
             onSingleTapFullscreen()
         }
     }
@@ -474,9 +474,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
             } else {
                 if (channelDrawer?.isOpen == true) channelDrawer?.close()
+                if (guidePanel?.isOpen == true) guidePanel?.close()
                 cancelPendingDrawerSwitch()
                 handler.removeCallbacks(singleTapFullscreenRunnable)
                 drawerDragging = false
+                guideDragging = false
                 cancelDelayedRetry()
                 retryBackoff.reset()
                 beginCatchupState(playbacktime)
@@ -497,6 +499,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         if (channelDrawer?.isOpen == true) channelDrawer?.close()
+        if (guidePanel?.isOpen == true) guidePanel?.close()
+        drawerDragging = false
+        guideDragging = false
         // 同一个台已经在起播途中且画质没变：不用再发一次取流
         val alreadyLoading = !isPlaying && target == channelIndex && loadingChannelPid == pid
         if (target != channelIndex || (!isPlaying && !alreadyLoading) || defnChanged) {
@@ -1092,12 +1097,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     return true
                 }
 
-                KeyEvent.KEYCODE_INFO,
-                KeyEvent.KEYCODE_GUIDE,
-                -> {
+                KeyEvent.KEYCODE_INFO -> {
                     if (event.repeatCount == 0) {
                         rootView.playTvSound(SoundEffectConstants.CLICK)
                         toggleProgramOverlay()
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_GUIDE -> {
+                    if (event.repeatCount == 0) {
+                        rootView.playTvSound(SoundEffectConstants.CLICK)
+                        openGuidePanel()
                     }
                     return true
                 }
@@ -1318,8 +1329,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setVideoScalingMode(mode.scalingMode())
         channelDrawer?.setAspectMode(mode)
         Log.d(TAG, "aspect mode -> $mode")
-        // 画面容器按新的比例重排，和侧边栏开合同一条 200 ms，别一帧跳过去
-        updatePreviewBounds(shrunk = drawerOpen, animate = true)
+        // 画面容器按新的比例重排，和面板开合同一条 200 ms，别一帧跳过去
+        updatePreviewBounds(shrunk = drawerOpen || guideOpen, animate = true)
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -1378,6 +1389,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         seekActive = false
         handler.removeCallbacks(singleTapFullscreenRunnable)
         drawerDragging = false
+        guideDragging = false
         cancelDelayedRetry()
         retryBackoff.reset()
         // 换台就是换直播：回看状态（浮层「回看」徽标、节目块）一起摘掉
@@ -1791,7 +1803,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channel: Channel,
         durationMs: Long = ProgramOverlay.DEFAULT_DURATION_MS,
     ) {
-        if (drawerOpen || guideOpen) return
+        if (drawerOpen || guideOpen || drawerDragging || guideDragging) return
         hideCardIf(CardKind.TRANSIENT)
         programOverlay.show(
             channel = channel,
@@ -1827,6 +1839,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 顶栏「☰ 频道名」/ 画质等显式打开侧边栏入口；节目单在右边，先把它收起来 */
     private fun openDrawerFromTap(tab: ChannelDrawer.OpenTab = ChannelDrawer.OpenTab.CHANNEL) {
         if (resumeIfPaused()) return
+        handler.removeCallbacks(singleTapFullscreenRunnable)
         if (guideOpen) guidePanel?.close(immediate = true)
         ensureChannelDrawer().open(channels.getOrNull(channelIndex), initialTab = tab)
     }
@@ -1837,6 +1850,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
      */
     private fun openGuidePanel() {
         if (guideOpen || isFinishing || isDestroyed) return
+        handler.removeCallbacks(singleTapFullscreenRunnable)
         cancelSeekMode()
         if (drawerOpen) {
             // 先收侧栏：收起时会提交待切换的台，节目单要跟着最新的那个台走
@@ -2166,6 +2180,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         ProgramOverlay.DockEdge.RIGHT,
                     )
                 }
+            } else if (drawerDragging || guideDragging) {
+                showedInitialOverlay = true
             } else if (!showedInitialOverlay || wasSlowSwitch) {
                 showedInitialOverlay = true
                 showProgramOverlay(channel)
@@ -2341,6 +2357,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         seekActive = false
         handler.removeCallbacks(singleTapFullscreenRunnable)
         drawerDragging = false
+        guideDragging = false
         cancelDelayedRetry()
         retryBackoff.reset()
         catchupStreamStartAtSec = program.startAt
