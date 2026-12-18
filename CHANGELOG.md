@@ -2,6 +2,11 @@
 
 ## [未发布]
 
+## [0.7.3] - 2026-12-18
+
+### 修复
+- 修复手机端先在当前节目拖动进度条、再切换到更早日期的往期回看节目后点击进度条触发 `IllegalArgumentException`（空区间 `coerceIn`）崩溃的问题，并同步加固时钟抖动与跨节目切档时的边界防护。
+
 ## [0.7.2] - 2026-12-18
 
 ### 修复
@@ -223,7 +228,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.7.2...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.3
 [0.7.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.2
 [0.7.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.1
 [0.7.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.0

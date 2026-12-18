@@ -184,4 +184,32 @@ class ProgramOverlayTest {
         // 回看节目单尚未返回 -> 先不显示圆球
         assertFalse(ProgramOverlay.isLiveProgramSeekable(current, true, emptyList(), nowSec = 1500L))
     }
+
+    @Test
+    fun resolveSeekTargetForFractionHandlesPastShowsAndClockSkew() {
+        // 复现线上崩溃场景：从今天节目切到昨天回看节目后立刻点进度条，绝不出现空区间 IllegalArgumentException
+        val now = 1_797_575_578L
+        val yesterdayShow = Program("昨日节目", startAt = 1_797_442_790L, durationSec = 3600L)
+        assertEquals(
+            1_797_444_590L,
+            ProgramOverlay.resolveSeekTargetForFraction(yesterdayShow, 0.5f, now),
+        )
+        assertEquals(
+            1_797_446_390L,
+            ProgramOverlay.resolveSeekTargetForFraction(yesterdayShow, 1.2f, now),
+        )
+        assertEquals(
+            1_797_442_790L,
+            ProgramOverlay.resolveSeekTargetForFraction(yesterdayShow, -0.2f, now),
+        )
+
+        // 正在播出的节目：拖入距直播不足 60 秒吸附到直播当前时刻，其余落在节目范围内
+        val liveShow = Program("今日直播", startAt = now - 1000L, durationSec = 3600L)
+        assertEquals(now, ProgramOverlay.resolveSeekTargetForFraction(liveShow, 0.9f, now))
+        assertEquals(now - 1000L + 360L, ProgramOverlay.resolveSeekTargetForFraction(liveShow, 0.1f, now))
+
+        // 时钟轻微回拨导致 now < startAt 时安全夹在 startAt，不崩
+        val futureEdge = Program("刚开播", startAt = now + 5L, durationSec = 1800L)
+        assertEquals(now + 5L, ProgramOverlay.resolveSeekTargetForFraction(futureEdge, 0.5f, now))
+    }
 }

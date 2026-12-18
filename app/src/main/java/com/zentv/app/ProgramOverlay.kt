@@ -814,7 +814,8 @@ class ProgramOverlay(private val context: Context) {
     private fun applySeek(targetSec: Long, animate: Boolean = false) {
         val prog = displayedProgramCache ?: return
         val now = ProgramGuide.nowSec()
-        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
+        seekStartAtSec = prog.startAt
+        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now).coerceAtLeast(seekStartAtSec)
         val clamped = targetSec.coerceIn(seekStartAtSec, seekEndAtSec)
         // 快进/拖动进入直播边缘（距直播不足 60 秒）时直接吸附到直播位置，明确提示回到正常直播
         val effective = if (isNearLiveEdge(clamped, now)) seekEndAtSec else clamped
@@ -828,14 +829,13 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
-    /** 圆球位置换算回节目时刻，夹进可拖范围 */
+    /** 圆球位置换算回节目时刻，夹进当前节目自身的可拖范围（不依赖上次 seek 残留的 [seekStartAtSec]） */
     private fun seekTargetForFraction(fraction: Float): Long {
         val prog = displayedProgramCache ?: return seekStartAtSec
         val now = ProgramGuide.nowSec()
-        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
-        val raw = (prog.startAt + (fraction * prog.durationSec).toLong())
-            .coerceIn(seekStartAtSec, seekEndAtSec)
-        return if (isNearLiveEdge(raw, now)) seekEndAtSec else raw
+        seekStartAtSec = prog.startAt
+        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now).coerceAtLeast(seekStartAtSec)
+        return resolveSeekTargetForFraction(prog, fraction, now)
     }
 
     /** 目标时刻标签：到直播边提示「回到直播 · 实时画面」，回看区间显示红字时刻 + 精确相对偏移 */
@@ -887,6 +887,7 @@ class ProgramOverlay(private val context: Context) {
                 if (prog.durationSec <= 0L) return false
                 val now = ProgramGuide.nowSec()
                 val maxSec = minOf(prog.startAt + prog.durationSec, now)
+                if (maxSec <= prog.startAt) return false
                 val originSec = (catchup?.positionSec() ?: now).coerceIn(prog.startAt, maxSec)
                 val originFraction = ((originSec - prog.startAt).toFloat() / prog.durationSec).coerceIn(0f, 1f)
                 val thumbX = originFraction * v.width.toFloat()
@@ -1825,6 +1826,16 @@ class ProgramOverlay(private val context: Context) {
         /** 目标时刻是否已经进入直播边缘（距直播不足 60 秒）：松手/确认即回到正常直播 */
         internal fun isNearLiveEdge(targetSec: Long, nowSec: Long): Boolean =
             targetSec > nowSec - IntentSanitizer.CATCHUP_MIN_LAG_SEC
+
+        /** 按当前节目自身边界把比例换算回合法目标时刻，防止跨节目残留范围或时钟抖动导致空区间崩溃 */
+        internal fun resolveSeekTargetForFraction(program: Program, fraction: Float, nowSec: Long): Long {
+            val start = program.startAt
+            val end = minOf(start + program.durationSec.coerceAtLeast(0L), nowSec).coerceAtLeast(start)
+            val clampedFraction = fraction.coerceIn(0f, 1f)
+            val raw = (start + (clampedFraction * program.durationSec.coerceAtLeast(0L)).toLong())
+                .coerceIn(start, end)
+            return if (isNearLiveEdge(raw, nowSec)) end else raw
+        }
 
         /** 精确到秒的相对时长，单按 ±10 秒也能立刻看到变化 */
         internal fun formatRelativeDuration(seconds: Long): String {
