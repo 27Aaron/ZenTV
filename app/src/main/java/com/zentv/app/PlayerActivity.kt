@@ -231,6 +231,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var seekHoldDirection: Int = 0
     private var seekHoldStartMs: Long = 0L
     private var seekLastRepeatStepMs: Long = 0L
+    /** 空闲回看态首次单按右键进进度模式的时刻；350ms 内再按一次右则取消微调并展开右侧节目单 */
+    private var seekEnteredByRightAtMs: Long = 0L
 
     private val retryBackoff = RetryBackoff()
     private lateinit var qualityState: QualityState
@@ -294,6 +296,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 handler.removeCallbacks(seekCommitRunnable)
                 seekActive = false
                 seekHoldDirection = 0
+                seekEnteredByRightAtMs = 0L
             }
             // 手机端左上角「☰ 频道名」/ 画质标签 / 回看标签：直接展开对应页
             onOpenDrawerTapped = { openDrawerFromTap(ChannelDrawer.OpenTab.CHANNEL) }
@@ -871,15 +874,27 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         SoundEffectConstants.NAVIGATION_RIGHT
                     }
                     if (seekActive) {
-                        // 进度模式里单按 ±10 秒；长按按 100ms 固定节拍随按住时长平缓加速，摆脱遥控器连发差异
                         val nowMs = SystemClock.uptimeMillis()
                         if (event.repeatCount == 0) {
+                            // 空闲回看态快速连按两下右键（≤350ms）：取消刚触发的 +10s 预览，直接展开右侧节目单
+                            if (direction > 0 &&
+                                seekEnteredByRightAtMs > 0L &&
+                                nowMs - seekEnteredByRightAtMs <= DOUBLE_TAP_KEY_MS
+                            ) {
+                                seekEnteredByRightAtMs = 0L
+                                rootView.playTvSound(SoundEffectConstants.CLICK)
+                                cancelSeekMode()
+                                openGuidePanel()
+                                return true
+                            }
+                            seekEnteredByRightAtMs = 0L
                             rootView.playTvSound(navSound)
                             seekHoldDirection = direction
                             seekHoldStartMs = nowMs
                             seekLastRepeatStepMs = nowMs
                             moveSeek(direction, SeekSteps.TAP_STEP_SEC)
                         } else {
+                            seekEnteredByRightAtMs = 0L
                             if (seekHoldDirection != direction) {
                                 seekHoldDirection = direction
                                 seekHoldStartMs = nowMs
@@ -896,8 +911,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         }
                         return true
                     }
-                    // 按左直接进入回看并落到最近可回看点（落后 1 分钟）；回看中按右快进（推到直播边自动回正常直播）；
-                    // 直播态按右打开右侧节目单
+                    // 按左直接进入回看并落到最近可回看点（落后 1 分钟）；回看中单按右快进、连按两下右开右侧节目单；
+                    // 直播态按右直接打开右侧节目单
                     val wasOverlayShown = programOverlay.isShown
                     val canStartSeek = isPlaying && !drawerOpen &&
                         (direction < 0 || catchupStreamStartAtSec != null)
@@ -913,6 +928,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                             seekHoldDirection = direction
                             seekHoldStartMs = nowMs
                             seekLastRepeatStepMs = nowMs
+                            seekEnteredByRightAtMs = if (
+                                seekActive &&
+                                direction > 0 &&
+                                event.repeatCount == 0 &&
+                                catchupStreamStartAtSec != null
+                            ) {
+                                nowMs
+                            } else {
+                                0L
+                            }
                             if (event.repeatCount == 0) rootView.playTvSound(navSound)
                             return true
                         }
@@ -1600,6 +1625,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun commitSeekMode() {
         handler.removeCallbacks(seekCommitRunnable)
         seekHoldDirection = 0
+        seekEnteredByRightAtMs = 0L
         if (!seekActive) return
         val target = seekTargetSec
         seekActive = false
@@ -1611,6 +1637,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun cancelSeekMode() {
         handler.removeCallbacks(seekCommitRunnable)
         seekHoldDirection = 0
+        seekEnteredByRightAtMs = 0L
         if (!seekActive) return
         seekActive = false
         programOverlay.endSeek(committed = false)
@@ -2465,6 +2492,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
         seekHoldDirection = 0
+        seekEnteredByRightAtMs = 0L
         handler.removeCallbacks(singleTapFullscreenRunnable)
         handler.removeCallbacks(drawerPrewarmRunnable)
         drawerPrewarmScheduled = false
@@ -2497,6 +2525,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val SEEK_SWITCH_HINT_MS = 450L
         /** 遥控器左右键停手后多久自动起播（按确定键可不等延迟立刻起播） */
         private const val SEEK_AUTO_COMMIT_MS = 1_400L
+        /** 空闲回看态连按两下右键展开右侧节目单的判定窗口（毫秒） */
+        private const val DOUBLE_TAP_KEY_MS = 350L
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f

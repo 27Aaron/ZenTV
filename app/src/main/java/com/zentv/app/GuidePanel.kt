@@ -1,6 +1,7 @@
 package com.zentv.app
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.SoundEffectConstants
 import android.view.View
@@ -38,6 +39,8 @@ internal class GuidePanel(
 
     private var boundChannel: Channel? = null
     private var watchingStartAtSec: Long? = null
+    /** 面板内上次按左键的时刻；350ms 内再按一次左键直接收起面板回到视频 */
+    private var lastLeftTapAtMs: Long = 0L
 
     private val edgePanel = EdgeDrawerPanel(
         context = context,
@@ -75,6 +78,7 @@ internal class GuidePanel(
     }
 
     fun open(channel: Channel?, watchingStartAtSec: Long?) {
+        lastLeftTapAtMs = 0L
         if (isOpen) {
             showFor(channel, watchingStartAtSec)
             return
@@ -109,6 +113,7 @@ internal class GuidePanel(
     }
 
     fun close(immediate: Boolean = false) {
+        lastLeftTapAtMs = 0L
         val wasOpen = isOpen
         catchupPanel.setVisible(false)
         edgePanel.animateClose(immediate)
@@ -128,19 +133,19 @@ internal class GuidePanel(
         val target = channel ?: return
         if (boundChannel?.pid == target.pid) return
         boundChannel = target
-        if (isOpen) applyData()
+        if (isOpen) applyData(resetFocus = true)
     }
 
     /** 播放页正在回看的起点（服务器时间，秒）；普通直播传 null。面板开着时同步「回看中」标记 */
     fun setWatchingCatchup(startAtSec: Long?) {
         if (watchingStartAtSec == startAtSec) return
         watchingStartAtSec = startAtSec
-        if (isOpen) applyData()
+        if (isOpen) applyData(resetFocus = true)
     }
 
-    /** 回看节目单到了/变了：面板开着就就地刷新 */
+    /** 回看节目单到了/变了：面板开着就就地刷新（保留当前浏览光标） */
     fun refresh() {
-        if (isOpen) applyData()
+        if (isOpen) applyData(resetFocus = false)
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
@@ -153,6 +158,7 @@ internal class GuidePanel(
             KeyEvent.KEYCODE_GUIDE,
             -> {
                 if (event.repeatCount == 0) {
+                    lastLeftTapAtMs = 0L
                     edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
                     close()
                 }
@@ -160,12 +166,14 @@ internal class GuidePanel(
             }
 
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                lastLeftTapAtMs = 0L
                 edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                 catchupPanel.step(-1)
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                lastLeftTapAtMs = 0L
                 edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                 catchupPanel.step(1)
                 true
@@ -173,14 +181,23 @@ internal class GuidePanel(
 
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.repeatCount == 0) {
-                    edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
-                    catchupPanel.stepDay(-1)
+                    val nowMs = SystemClock.uptimeMillis()
+                    if (lastLeftTapAtMs > 0L && nowMs - lastLeftTapAtMs <= DOUBLE_TAP_CLOSE_MS) {
+                        lastLeftTapAtMs = 0L
+                        edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
+                        close()
+                    } else {
+                        lastLeftTapAtMs = nowMs
+                        edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                        catchupPanel.stepDay(-1)
+                    }
                 }
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (event.repeatCount == 0) {
+                    lastLeftTapAtMs = 0L
                     edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
                     catchupPanel.stepDay(1)
                 }
@@ -192,6 +209,7 @@ internal class GuidePanel(
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             -> {
                 if (event.repeatCount == 0) {
+                    lastLeftTapAtMs = 0L
                     edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
                     catchupPanel.selectFocused()
                 }
@@ -234,20 +252,20 @@ internal class GuidePanel(
         watchingStartAtSec = watching
         updateLayoutForScreenWidth()
         catchupPanel.setVisible(true)
-        applyData()
+        applyData(resetFocus = true)
     }
 
     private fun showFor(channel: Channel?, watching: Long?) {
         boundChannel = channel
         watchingStartAtSec = watching
-        applyData()
+        applyData(resetFocus = true)
     }
 
     /**
      * 「节目单」页的数据：取缓存；过期就经 CatchupGuides 后台拉一份，
      * 到了由播放页的 onUpdated 回调进来（[refresh]）。
      */
-    private fun applyData() {
+    private fun applyData(resetFocus: Boolean) {
         val channel = boundChannel
         if (channel == null) {
             catchupPanel.showUnavailable("", unsupported = true)
@@ -266,7 +284,7 @@ internal class GuidePanel(
         val guide = CatchupGuides.guide(channel.pid)
         when {
             guide != null && !guide.channelPlayable -> catchupPanel.showUnavailable(channel.name, unsupported = true)
-            guide != null -> catchupPanel.setData(channel.pid, channel.name, guide, watchingStartAtSec)
+            guide != null -> catchupPanel.setData(channel.pid, channel.name, guide, watchingStartAtSec, resetFocus = resetFocus)
             CatchupGuides.isFailed(channel.pid) -> catchupPanel.showUnavailable(channel.name, unsupported = false)
             else -> catchupPanel.showLoading(channel.name)
         }
@@ -287,5 +305,7 @@ internal class GuidePanel(
         const val PANEL_INNER_PADDING_DP = 6
         const val PANEL_TOP_PADDING_DP = 18
         const val PANEL_BOTTOM_PADDING_DP = 10
+        /** 面板内快速连按两下左键收起回到视频的判定窗口（毫秒） */
+        const val DOUBLE_TAP_CLOSE_MS = 350L
     }
 }

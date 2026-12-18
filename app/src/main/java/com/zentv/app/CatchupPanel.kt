@@ -69,6 +69,7 @@ internal class CatchupPanel(
 
     private class RowHolder(
         val root: LinearLayout,
+        val focusBg: GradientDrawable?,
         val cursorBar: View,
         val timeView: TextView,
         val titleView: TextView,
@@ -140,6 +141,8 @@ internal class CatchupPanel(
     private var hasLiveRow = false
     private var isVisible = false
     private var compact = false
+    private var pendingScrollToFocused = false
+    private var pendingScrollAlignDayHeader = false
 
     private val listAdapter = object : BaseAdapter() {
         override fun getCount(): Int = entries.size
@@ -179,6 +182,15 @@ internal class CatchupPanel(
         clipToPadding = false
         setPadding(0, 0, 0, context.dp(CONTENT_BOTTOM_PADDING_DP))
         adapter = listAdapter
+        // 首次展开面板时 listView 可能尚未完成首轮测量，待有了真实高度后立刻补齐定位
+        addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            if (bottom - top > 0 && pendingScrollToFocused && isVisible) {
+                val alignHeader = pendingScrollAlignDayHeader
+                pendingScrollToFocused = false
+                pendingScrollAlignDayHeader = false
+                scrollToFocused(smooth = false, alignDayHeaderTop = alignHeader)
+            }
+        }
     }
 
     private val bodyHost = FrameLayout(context).apply {
@@ -223,6 +235,10 @@ internal class CatchupPanel(
     fun setVisible(visible: Boolean) {
         isVisible = visible
         root.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) {
+            pendingScrollToFocused = false
+            pendingScrollAlignDayHeader = false
+        }
         syncVisiblePlayingBars()
     }
 
@@ -281,12 +297,15 @@ internal class CatchupPanel(
     /**
      * 摆出节目单。[watchingStartAtSec] 是播放页正在回看的起点（服务器时间，秒），
      * 落在哪一档上就给哪档标「回看中」；普通直播传 null。
+     * [resetFocus] 为真时（新打开面板或切换回看档位）强制把光标落回当前观看/在播档并滚动居中；
+     * 为假时（面板开着收到后台刷新）保留用户当前浏览的光标行。
      */
     fun setData(
         pid: String,
         channelName: String,
         guide: CatchupGuide,
         watchingStartAtSec: Long?,
+        resetFocus: Boolean = false,
     ) {
         val inCatchup = watchingStartAtSec != null
         bindHeader(channelName, inCatchup = inCatchup)
@@ -296,19 +315,19 @@ internal class CatchupPanel(
             guide.programs.lastOrNull { it.covers(start) }
         }
         val onAir = guide.programs.lastOrNull { it.covers(now) }
-        // 手机端「回到直播」常驻在头部右侧，随时一点即回，不必在滚动列表里翻 100 行；
-        // 电视端用遥控器操作，在列表顶行也留一个可选的「回到直播」入口
+        // 手机端「回到直播」常驻在头部右侧，随时一点即回；
+        // 电视端在今天「正在播」紧邻下方放一个「回到直播」入口，按上下顺手就能切回直播
         val wantLiveRow = !selectOnTap && inCatchup
         val sameChannel = boundPid == pid
 
-        // 同一频道同一份节目单、只切了回看档位（例如手机上连点不同节目）：就地改状态和样式，
-        // 不拆装整张列表，滚动位置纹丝不动
+        // 同一频道同一份节目单、只切了回看档位（例如手机上连点不同节目或重新展开面板）：就地改状态和样式，
+        // 不拆装整张列表
         if (sameChannel && boundGuide === guide && hasLiveRow == wantLiveRow && entries.isNotEmpty()) {
-            updateExistingRows(guide, now, watching, onAir)
+            updateExistingRows(guide, now, watching, onAir, resetFocus = resetFocus)
             return
         }
 
-        val prevFocusedStartAt = if (sameChannel) {
+        val prevFocusedStartAt = if (sameChannel && !resetFocus) {
             (entries.getOrNull(focusedIndex) as? Entry.ProgramRow)?.program?.startAt
         } else {
             null
@@ -325,19 +344,7 @@ internal class CatchupPanel(
 
         entries.clear()
         entries.ensureCapacity(guide.programs.size + 10)
-        if (wantLiveRow) {
-            entries.add(
-                Entry.ProgramRow(
-                    program = null,
-                    isLiveRow = true,
-                    dayKey = null,
-                    clockText = "现在",
-                    selectable = true,
-                    active = false,
-                    status = "",
-                ),
-            )
-        }
+        var liveRowInserted = false
         var lastDayKey = Long.MIN_VALUE
         for (program in guide.programs) {
             cal.timeInMillis = program.startAt * 1000L
@@ -373,20 +380,43 @@ internal class CatchupPanel(
                     status = status,
                 ),
             )
+            if (wantLiveRow && !liveRowInserted && isOnAir) {
+                entries.add(buildLiveRow())
+                liveRowInserted = true
+            }
+        }
+        if (wantLiveRow && !liveRowInserted) {
+            val insertAt = entries.indexOfLast { it is Entry.ProgramRow && it.selectable } + 1
+            entries.add(insertAt, buildLiveRow())
         }
 
         tipView.visibility = View.GONE
         listView.visibility = View.VISIBLE
         focusedIndex = resolveInitialFocus(watching, prevFocusedStartAt, onAir)
         listAdapter.notifyDataSetChanged()
-        listView.post { scrollToFocused(smooth = false) }
+        pendingScrollToFocused = true
+        pendingScrollAlignDayHeader = false
+        listView.post {
+            if (pendingScrollToFocused) requestScrollToFocused(smooth = false)
+        }
     }
+
+    private fun buildLiveRow(): Entry.ProgramRow = Entry.ProgramRow(
+        program = null,
+        isLiveRow = true,
+        dayKey = null,
+        clockText = "现在",
+        selectable = true,
+        active = false,
+        status = "",
+    )
 
     private fun updateExistingRows(
         guide: CatchupGuide,
         now: Long,
         watching: CatchupProgram?,
         onAir: CatchupProgram?,
+        resetFocus: Boolean,
     ) {
         for (entry in entries) {
             val row = entry as? Entry.ProgramRow ?: continue
@@ -408,15 +438,14 @@ internal class CatchupPanel(
                 else -> ""
             }
         }
-        if (watching != null) {
-            val idx = entries.indexOfFirst { (it as? Entry.ProgramRow)?.program?.startAt == watching.startAt }
-            if (idx >= 0) focusedIndex = idx
-        } else if (onAir != null) {
-            val idx = entries.indexOfFirst { (it as? Entry.ProgramRow)?.program?.startAt == onAir.startAt }
-            if (idx >= 0) focusedIndex = idx
+        val currentRowValid = (entries.getOrNull(focusedIndex) as? Entry.ProgramRow)?.selectable == true
+        if (resetFocus || !currentRowValid) {
+            focusedIndex = resolveInitialFocus(watching, prevFocusedStartAt = null, onAir = onAir)
         }
         refreshVisibleRows()
-        if (!selectOnTap) scrollToFocused(smooth = true)
+        if (!selectOnTap && (resetFocus || !currentRowValid)) {
+            requestScrollToFocused(smooth = false)
+        }
     }
 
     private fun resolveInitialFocus(
@@ -424,15 +453,15 @@ internal class CatchupPanel(
         prevFocusedStartAt: Long?,
         onAir: CatchupProgram?,
     ): Int {
-        if (watching != null) {
-            val idx = entries.indexOfFirst {
-                it is Entry.ProgramRow && it.program?.startAt == watching.startAt && it.selectable
-            }
-            if (idx >= 0) return idx
-        }
         if (prevFocusedStartAt != null) {
             val idx = entries.indexOfFirst {
                 it is Entry.ProgramRow && it.program?.startAt == prevFocusedStartAt && it.selectable
+            }
+            if (idx >= 0) return idx
+        }
+        if (watching != null) {
+            val idx = entries.indexOfFirst {
+                it is Entry.ProgramRow && it.program?.startAt == watching.startAt && it.selectable
             }
             if (idx >= 0) return idx
         }
@@ -449,15 +478,19 @@ internal class CatchupPanel(
 
     /** 上下键：跳到上一个/下一个可选行；到头就停住，不循环 */
     fun step(delta: Int) {
-        if (entries.isEmpty()) return
-        var index = focusedIndex
+        if (entries.isEmpty() || delta == 0) return
+        var index = if (focusedIndex in entries.indices) {
+            focusedIndex
+        } else {
+            if (delta > 0) -1 else entries.size
+        }
         while (true) {
             index += delta
             if (index !in entries.indices) return
             val row = entries[index] as? Entry.ProgramRow
             if (row != null && row.selectable) break
         }
-        setFocus(index)
+        setFocus(index, smooth = true, alignDayHeaderTop = false)
     }
 
     /**
@@ -481,7 +514,7 @@ internal class CatchupPanel(
             currentKey = currentKey,
             delta = delta,
         )
-        if (target >= 0) setFocus(target)
+        if (target >= 0) setFocus(target, smooth = false, alignDayHeaderTop = true)
     }
 
     /** 确定键/点击：直播行回到直播，节目行从片头开始回看；不可选行没有反应 */
@@ -502,14 +535,29 @@ internal class CatchupPanel(
         }
     }
 
-    private fun setFocus(index: Int) {
-        if (index == focusedIndex) return
+    private fun setFocus(index: Int, smooth: Boolean, alignDayHeaderTop: Boolean) {
+        if (index == focusedIndex) {
+            if (alignDayHeaderTop) requestScrollToFocused(smooth = false, alignDayHeaderTop = true)
+            return
+        }
         val prev = focusedIndex
         focusedIndex = index
         // 只刷新旧焦点与新焦点两行（若在屏幕内），避免每次按键遍历或重绑整张列表
         refreshVisiblePosition(prev)
         refreshVisiblePosition(index)
-        scrollToFocused(smooth = true)
+        requestScrollToFocused(smooth = smooth, alignDayHeaderTop = alignDayHeaderTop)
+    }
+
+    private fun requestScrollToFocused(smooth: Boolean, alignDayHeaderTop: Boolean = false) {
+        if (!isVisible || focusedIndex !in entries.indices) return
+        if (listView.height > 0) {
+            pendingScrollToFocused = false
+            pendingScrollAlignDayHeader = false
+            scrollToFocused(smooth = smooth, alignDayHeaderTop = alignDayHeaderTop)
+        } else {
+            pendingScrollToFocused = true
+            pendingScrollAlignDayHeader = alignDayHeaderTop
+        }
     }
 
     private fun bindHeader(channelName: String, inCatchup: Boolean) {
@@ -552,34 +600,42 @@ internal class CatchupPanel(
     }
 
     /**
-     * 与频道滚轮、设置页统一的四色层次：
-     * - 电视：光标行红字加粗 + 左侧红杠；正在看的行红字 + 音浪；普通可选白字；不可回看/未播暗灰；
-     * - 手机：没有遥控光标，正在看的行与顶部「回到直播」红字加粗 + 音浪，其余白字 / 暗灰。
+     * 清晰区分「遥控器当前焦点」与「正在播放/回看」两层状态：
+     * - 电视：焦点行带圆角高亮底 + 左侧红杠 + 粗体（播中为红粗、其余为纯白粗）；
+     *   正在播/回看但非焦点行保持透明底 + 红字 + 音浪，不再和焦点行撞色；
+     * - 手机：没有遥控光标，正在看的行红字加粗 + 音浪，其余白字 / 暗灰。
      */
     private fun applyRowStyle(holder: RowHolder, row: Entry.ProgramRow, focused: Boolean) {
-        val highlighted = focused || row.active || (selectOnTap && row.isLiveRow)
-        val bold = focused || (selectOnTap && (row.active || row.isLiveRow))
-
         holder.cursorBar.visibility = when {
             selectOnTap -> View.GONE
             focused -> View.VISIBLE
             else -> View.INVISIBLE
         }
+        holder.focusBg?.setColor(
+            when {
+                !focused -> Color.TRANSPARENT
+                row.active || row.isLiveRow -> FOCUS_ACTIVE_BG
+                else -> FOCUS_BG
+            },
+        )
 
+        val bold = if (selectOnTap) row.active || row.isLiveRow else focused
         val titleColor = when {
-            highlighted -> BRAND_RED
-            row.selectable -> TEXT_MAIN
-            else -> DISABLED_COLOR
+            !row.selectable -> DISABLED_COLOR
+            row.active || row.isLiveRow -> BRAND_RED
+            focused -> TEXT_FOCUSED
+            else -> TEXT_MAIN
         }
         val timeColor = when {
-            highlighted -> BRAND_RED_SUB
-            row.selectable -> GRAY_MUTED
-            else -> DISABLED_COLOR
+            !row.selectable -> DISABLED_COLOR
+            row.active || row.isLiveRow -> BRAND_RED_SUB
+            focused -> TIME_FOCUSED
+            else -> GRAY_MUTED
         }
         val statusColor = when {
-            highlighted -> BRAND_RED
-            row.selectable -> BRAND_RED_SUB
-            else -> DISABLED_COLOR
+            !row.selectable -> DISABLED_COLOR
+            row.active -> BRAND_RED
+            else -> BRAND_RED_SUB
         }
         holder.titleView.setTextColor(titleColor)
         holder.titleView.setTypeface(null, if (bold) Typeface.BOLD else Typeface.NORMAL)
@@ -624,32 +680,51 @@ internal class CatchupPanel(
         }
     }
 
-    /** 光标行距离顶/底至少保留 1 行视野（避开 18dp 渐隐区），逼近边缘时滚到视口中间 */
-    private fun scrollToFocused(smooth: Boolean) {
+    /**
+     * 定位光标行：
+     * - 跨天跳转（[alignDayHeaderTop]）：把目标日期标题和第一档节目精准对齐在顶部；
+     * - 上下相邻微调：目标在屏幕内且接近边缘时按精确像素 [ListView.smoothScrollBy] 轻滑，避免 AOSP
+     *   `smoothScrollToPositionFromTop` 在混合行高列表里频繁停偏或卡顿；
+     * - 首次打开或远距离跳转：直接居中落位。
+     */
+    private fun scrollToFocused(smooth: Boolean, alignDayHeaderTop: Boolean = false) {
         if (!isVisible || focusedIndex !in entries.indices) return
         val viewportH = listView.height
-        if (viewportH <= 0) return
+        if (viewportH <= 0) {
+            pendingScrollToFocused = true
+            pendingScrollAlignDayHeader = alignDayHeaderTop
+            return
+        }
+        if (alignDayHeaderTop) {
+            val anchor = if (focusedIndex > 0 && entries[focusedIndex - 1] is Entry.DayHeader) {
+                focusedIndex - 1
+            } else {
+                focusedIndex
+            }
+            listView.setSelectionFromTop(anchor, context.dp(4))
+            return
+        }
         val first = listView.firstVisiblePosition
         val childIndex = focusedIndex - first
         if (childIndex in 0 until listView.childCount) {
             val child = listView.getChildAt(childIndex)
             val lookahead = child.height.coerceAtLeast(context.dp(36))
             if (child.top >= lookahead && child.bottom <= viewportH - lookahead) return
-            val offset = ((viewportH - child.height) / 2).coerceAtLeast(0)
             if (smooth) {
-                listView.smoothScrollToPositionFromTop(focusedIndex, offset, FOCUS_SCROLL_MS)
+                val dy = when {
+                    child.top < lookahead -> child.top - lookahead
+                    else -> child.bottom - (viewportH - lookahead)
+                }
+                listView.smoothScrollBy(dy, FOCUS_SCROLL_MS)
             } else {
+                val offset = ((viewportH - child.height) / 2).coerceAtLeast(0)
                 listView.setSelectionFromTop(focusedIndex, offset)
             }
             return
         }
         val estimatedRowH = estimateRowHeightPx()
         val offset = ((viewportH - estimatedRowH) / 2).coerceAtLeast(0)
-        if (smooth) {
-            listView.smoothScrollToPositionFromTop(focusedIndex, offset, FOCUS_SCROLL_MS)
-        } else {
-            listView.setSelectionFromTop(focusedIndex, offset)
-        }
+        listView.setSelectionFromTop(focusedIndex, offset)
     }
 
     private fun estimateRowHeightPx(): Int {
@@ -716,6 +791,14 @@ internal class CatchupPanel(
         }
         val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
         val timeWidth = context.dp(if (compact) COMPACT_TIME_COL_WIDTH_DP else TIME_COL_WIDTH_DP)
+        val focusBg = if (selectOnTap) {
+            null
+        } else {
+            GradientDrawable().apply {
+                cornerRadius = context.dp(FOCUS_BG_RADIUS_DP).toFloat()
+                setColor(Color.TRANSPARENT)
+            }
+        }
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -731,7 +814,7 @@ internal class CatchupPanel(
                 context.dp(ROW_H_PADDING_DP),
                 vPad,
             )
-            background = context.resources.getDrawable(R.drawable.channel_bg, context.theme)
+            background = focusBg ?: context.resources.getDrawable(R.drawable.channel_bg, context.theme)
             attachTouchPressScale(0.97f)
             addView(
                 cursorBar,
@@ -767,6 +850,7 @@ internal class CatchupPanel(
         }
         val holder = RowHolder(
             root = rowRoot,
+            focusBg = focusBg,
             cursorBar = cursorBar,
             timeView = timeView,
             titleView = titleView,
@@ -801,7 +885,10 @@ internal class CatchupPanel(
     internal companion object {
         private const val TYPE_HEADER = 0
         private const val TYPE_ROW = 1
-        private const val FOCUS_SCROLL_MS = 180
+        private const val FOCUS_SCROLL_MS = 120
+        private const val FOCUS_BG_RADIUS_DP = 8
+        private const val FOCUS_BG = 0x26FFFFFF
+        private const val FOCUS_ACTIVE_BG = 0x2EFF4D4F
         private const val WATCHING_TEXT = "回看中"
         private const val ON_AIR_TEXT = "正在播"
         private const val UNPLAYABLE_TEXT = "不可回看"
@@ -818,8 +905,8 @@ internal class CatchupPanel(
         private const val COMPACT_ROW_VERTICAL_PADDING_DP = 9
         private const val TIME_COL_WIDTH_DP = 44
         private const val COMPACT_TIME_COL_WIDTH_DP = 40
-        private const val CURSOR_BAR_W_DP = 2
-        private const val CURSOR_BAR_H_DP = 15
+        private const val CURSOR_BAR_W_DP = 3
+        private const val CURSOR_BAR_H_DP = 16
         private const val PLAYING_BARS_SIZE_DP = 12
         private const val FIRST_DAY_TOP_PADDING_DP = 6
         private const val DAY_TOP_PADDING_DP = 14
@@ -829,8 +916,10 @@ internal class CatchupPanel(
         private const val BRAND_RED_SUB = 0xCCFF4D4F.toInt()
         private const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
         private const val GRAY_MUTED = 0xFF9A9A9A.toInt()
+        private const val TIME_FOCUSED = 0xFFD9D9D9.toInt()
         private const val DISABLED_COLOR = 0xFF5C5C5C.toInt()
-        private const val TEXT_MAIN = 0xFFFFFFFF.toInt()
+        private const val TEXT_MAIN = 0xD9FFFFFF.toInt()
+        private const val TEXT_FOCUSED = Color.WHITE
         private val WEEK_DAY_NAMES = arrayOf("日", "一", "二", "三", "四", "五", "六")
 
         private fun calendarDayKey(calendar: Calendar): Long =
