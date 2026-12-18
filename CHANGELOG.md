@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.7.2] - 2026-12-18
+
 ### 修复
 - 修复手机端拖动或点选回看进度条时圆球与红条弹跳、抓圆球反向偏移以及切流过渡期旧流时长污染进度的问题。
 
@@ -221,7 +223,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.7.1...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.2
 [0.7.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.1
 [0.7.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.0
 [0.6.6]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.6
