@@ -1471,7 +1471,7 @@ class ProgramOverlay(private val context: Context) {
         }
         isSeekable = seekable
         progressBar.setSeekable(seekable)
-        renderPrograms(current, next, nowForProgress, tzOffsetMs)
+        renderPrograms(current, next, nowForProgress, liveNowSec = now, tzOffsetMs = tzOffsetMs)
     }
 
     private fun renderStatusBadge() {
@@ -1548,9 +1548,16 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
-    private fun renderPrograms(current: Program?, next: Program?, nowSec: Long, tzOffsetMs: Int) {
+    private fun renderPrograms(
+        current: Program?,
+        next: Program?,
+        nowSec: Long,
+        liveNowSec: Long,
+        tzOffsetMs: Int,
+    ) {
         if (current == null && next == null) {
             bottomBar.visibility = View.GONE
+            progressBar.setLiveProgress(null)
             displayedProgramCache = null
             return
         }
@@ -1582,12 +1589,24 @@ class ProgramOverlay(private val context: Context) {
                 renderedProgramTime = timeText
                 programTimeView.text = timeText
             }
+            val liveFraction = if (
+                catchup != null &&
+                current.durationSec > 0L &&
+                liveNowSec > current.startAt &&
+                liveNowSec < current.startAt + current.durationSec
+            ) {
+                computeProgress(current.startAt, current.durationSec, liveNowSec)
+            } else {
+                null
+            }
+            progressBar.setLiveProgress(liveFraction)
             progressBar.setProgress(
                 computeProgress(current.startAt, current.durationSec, nowSec),
                 animate = animateProgress && !seekActive,
             )
         } else {
             progressBar.cancelAnimation()
+            progressBar.setLiveProgress(null)
             programRow.visibility = View.GONE
             progressBar.visibility = View.GONE
             displayedProgramCache = null
