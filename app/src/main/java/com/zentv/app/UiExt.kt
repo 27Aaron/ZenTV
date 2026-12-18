@@ -12,6 +12,7 @@ import android.view.SoundEffectConstants
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
@@ -63,11 +64,12 @@ fun View.hapticConfirm() {
     performHapticFeedback(constant)
 }
 
-/** 手机端按压微缩放阻尼反馈；只观察触摸事件不消耗，点击和滚动照旧 */
+/** 手机端按压微缩放阻尼反馈；只观察触摸事件不消耗，不可点击行（如未来/不可回看节目）不响应 */
 @SuppressLint("ClickableViewAccessibility")
 fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
     if (context.isTv()) return
     setOnTouchListener { v, event ->
+        if (!v.isClickable) return@setOnTouchListener false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 v.animate().cancel()
@@ -93,9 +95,20 @@ fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
     }
 }
 
-/** 全屏沉浸式，手机和电视盒子通用。 */
+/** 全屏沉浸式，手机和电视盒子通用；API 28~34 放行短边挖孔区避免画面留黑边。 */
 fun Activity.hideSystemBars() {
+    if (Build.VERSION.SDK_INT in Build.VERSION_CODES.P..Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val attrs = window.attributes
+        if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
+            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = attrs
+        }
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            window.setDecorFitsSystemWindows(false)
+        }
         window.insetsController?.apply {
             hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

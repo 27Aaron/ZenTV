@@ -1,7 +1,9 @@
 package com.zentv.app
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -140,7 +142,8 @@ internal class GuidePanel(
                     tracker?.computeCurrentVelocity(1000)
                     val velocityX = tracker?.xVelocity ?: 0f
                     val draggedFar = translationX >= width * CLOSE_DRAG_FRACTION
-                    if (draggedFar || velocityX >= CLOSE_FLING_VELOCITY) {
+                    val flingThresholdPx = CLOSE_FLING_VELOCITY_DP * resources.displayMetrics.density
+                    if (draggedFar || velocityX >= flingThresholdPx) {
                         close()
                     } else {
                         onDragCanceled()
@@ -170,10 +173,23 @@ internal class GuidePanel(
             onDragProgress(progress)
         }
 
+        private val edgeDividerPaint = Paint().apply {
+            color = PANEL_EDGE_DIVIDER_COLOR
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            // 暗场景/黑边下给纯黑面板内侧补一条 1px 极淡分隔线，保持视觉边界清晰
+            if (width > 0 && height > 0) {
+                canvas.drawRect(0f, 0f, 1f, height.toFloat(), edgeDividerPaint)
+            }
+        }
+
         private fun snapBack() {
+            val remaining = if (width > 0) (translationX / width.toFloat()) else 1f
             animate()
                 .translationX(0f)
-                .setDuration(Motion.DRAWER_SNAP_BACK_MS)
+                .setDuration(Motion.scaledDuration(Motion.DRAWER_SNAP_BACK_MS, remaining))
                 .setInterpolator(Motion.FLUID_OUT)
                 .withLayer()
                 .start()
@@ -294,18 +310,20 @@ internal class GuidePanel(
         panel.animate().cancel()
         if (commit) {
             isOpen = true
+            val remaining = if (panelWidth > 0) (panel.translationX / panelWidth.toFloat()) else 1f
             panel.animate()
                 .translationX(0f)
-                .setDuration(Motion.DRAWER_OPEN_MS)
+                .setDuration(Motion.scaledDuration(Motion.DRAWER_OPEN_MS, remaining))
                 .setInterpolator(Motion.FLUID_OUT)
                 .withLayer()
                 .start()
             onVisibilityChanged(true)
         } else {
             catchupPanel.setVisible(false)
+            val remaining = if (panelWidth > 0) (1f - panel.translationX / panelWidth.toFloat()) else 1f
             panel.animate()
                 .translationX(panelWidth.toFloat())
-                .setDuration(Motion.DRAWER_SNAP_BACK_MS)
+                .setDuration(Motion.scaledDuration(Motion.DRAWER_SNAP_BACK_MS, remaining))
                 .setInterpolator(Motion.FLUID_OUT)
                 .withLayer()
                 .withEndAction {
@@ -325,9 +343,10 @@ internal class GuidePanel(
             panel.translationX = panelWidth.toFloat()
             root.visibility = View.GONE
         } else if (root.visibility == View.VISIBLE) {
+            val remaining = if (panelWidth > 0) (1f - panel.translationX / panelWidth.toFloat()) else 1f
             panel.animate()
                 .translationX(panelWidth.toFloat())
-                .setDuration(Motion.DRAWER_CLOSE_MS)
+                .setDuration(Motion.scaledDuration(Motion.DRAWER_CLOSE_MS, remaining))
                 .setInterpolator(Motion.FLUID_OUT)
                 .withLayer()
                 .withEndAction {
@@ -537,6 +556,8 @@ internal class GuidePanel(
 
         private const val SWIPE_DOMINANCE = 1.5f
         private const val CLOSE_DRAG_FRACTION = 0.25f
-        private const val CLOSE_FLING_VELOCITY = 700f
+        /** 甩手收起速度阈值（dp/s），按屏幕密度换算 */
+        private const val CLOSE_FLING_VELOCITY_DP = 280f
+        private const val PANEL_EDGE_DIVIDER_COLOR = 0x1FFFFFFF
     }
 }

@@ -30,7 +30,26 @@ internal object LevelGesture {
         return (start + delta).roundToInt().coerceIn(0, max)
     }
 
-    /** 从系统亮度（0~255）换算成窗口亮度，并夹到可视范围 */
-    fun brightnessFromSystem(raw: Int): Float =
-        (raw / 255f).coerceIn(MIN_BRIGHTNESS, 1f)
+    /** 标准 Android 系统亮度上限（国产 OEM 常见 1023 / 2047 / 4095） */
+    const val DEFAULT_SYSTEM_MAX = 255
+
+    /**
+     * 从系统亮度换算成窗口亮度，并夹到可视范围。
+     * 小米/OPPO/vivo/三星等 ROM 的 `SCREEN_BRIGHTNESS` 上限常见为 1023/2047/4095；
+     * 优先按调用方读到的系统上限换算，若读取失败且原始值超过 255，按常见 OEM 档位推断上限，
+     * 避免手指一碰左半屏就瞬间拉满 100% 刺眼。
+     */
+    fun brightnessFromSystem(raw: Int, maxBrightness: Int = DEFAULT_SYSTEM_MAX): Float {
+        val ceiling = when {
+            maxBrightness > DEFAULT_SYSTEM_MAX -> maxOf(maxBrightness, raw)
+            raw > DEFAULT_SYSTEM_MAX -> when {
+                raw <= 1023 -> 1023
+                raw <= 2047 -> 2047
+                raw <= 4095 -> 4095
+                else -> raw
+            }
+            else -> DEFAULT_SYSTEM_MAX
+        }
+        return (raw / ceiling.toFloat()).coerceIn(MIN_BRIGHTNESS, 1f)
+    }
 }

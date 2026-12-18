@@ -1,9 +1,14 @@
 package com.zentv.app
 
-import android.animation.ArgbEvaluator
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.graphics.Color
+import android.view.View
 import android.view.animation.PathInterpolator
 import android.widget.TextView
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * 全应用统一动效规范（零三方依赖，基于 API 21+ 原生 PathInterpolator）：
@@ -76,25 +81,63 @@ internal object Motion {
     /** 文字颜色平滑过渡 */
     const val COLOR_TRANSITION_MS = 180L
 
-    private val argbEvaluator = ArgbEvaluator()
     private val COLOR_ANIM_TAG_KEY = R.drawable.channel_bg
 
-    /** 平滑过渡文字颜色，可随时被下一次颜色变化打断 */
+    /** 按剩余位移比例缩放收尾时长：拖过 80% 再松手不再生硬跑满整段时长 */
+    fun scaledDuration(baseMs: Long, remainingFraction: Float, minMs: Long = 100L): Long {
+        val clamped = remainingFraction.coerceIn(0f, 1f)
+        return (baseMs * clamped).roundToLong().coerceIn(minMs.coerceAtMost(baseMs), baseMs)
+    }
+
+    /** 平滑过渡文字颜色，原始整型通道插值零装箱，视图卸载或结束后自动释放引用 */
     fun animateTextColor(view: TextView, targetColor: Int, animate: Boolean) {
         val prev = view.getTag(COLOR_ANIM_TAG_KEY) as? ValueAnimator
         prev?.cancel()
         val currentColor = view.currentTextColor
-        if (!animate || currentColor == targetColor) {
+        if (!animate || !view.isAttachedToWindow || currentColor == targetColor) {
             view.setTag(COLOR_ANIM_TAG_KEY, null)
             view.setTextColor(targetColor)
             return
         }
-        val anim = ValueAnimator.ofObject(argbEvaluator, currentColor, targetColor).apply {
+        val a0 = Color.alpha(currentColor)
+        val r0 = Color.red(currentColor)
+        val g0 = Color.green(currentColor)
+        val b0 = Color.blue(currentColor)
+        val da = Color.alpha(targetColor) - a0
+        val dr = Color.red(targetColor) - r0
+        val dg = Color.green(targetColor) - g0
+        val db = Color.blue(targetColor) - b0
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = COLOR_TRANSITION_MS
             interpolator = FLUID_IN_OUT
-            addUpdateListener { view.setTextColor(it.animatedValue as Int) }
-            start()
+            addUpdateListener {
+                val f = it.animatedFraction
+                view.setTextColor(
+                    Color.argb(
+                        (a0 + da * f).roundToInt(),
+                        (r0 + dr * f).roundToInt(),
+                        (g0 + dg * f).roundToInt(),
+                        (b0 + db * f).roundToInt(),
+                    ),
+                )
+            }
         }
+        val detachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                anim.cancel()
+            }
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                view.removeOnAttachStateChangeListener(detachListener)
+                if (view.getTag(COLOR_ANIM_TAG_KEY) === animation) {
+                    view.setTag(COLOR_ANIM_TAG_KEY, null)
+                }
+            }
+        })
+        view.addOnAttachStateChangeListener(detachListener)
         view.setTag(COLOR_ANIM_TAG_KEY, anim)
+        anim.start()
     }
 }

@@ -113,6 +113,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private val audioManager: AudioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     /** 窗口亮度（0.05~1）；小于 0 表示这次还没调过，跟随系统 */
     private var windowBrightness = -1f
+    private var pullTracker: VelocityTracker? = null
+    private val systemBrightnessMax: Int by lazy { resolveSystemBrightnessMax() }
     private var lastBrightnessPercent = -1
     private var lastVolumeLevel = -1
     private lateinit var shrunkCoverBackground: GradientDrawable
@@ -357,6 +359,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cutoutRight = right
         channelDrawer?.setCutoutInsets(left, top, bottom)
         guidePanel?.setCutoutInsets(right, top, bottom)
+        programOverlay.setCutoutInsets(left, top, right, bottom)
         (levelIndicator.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             val targetTop = dp(LEVEL_INDICATOR_TOP_DP) + top
             if (lp.topMargin != targetTop) {
@@ -484,10 +487,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 val channel = channels.getOrNull(if (target >= 0) target else channelIndex)
                 if (channel != null && CatchupPolicy.canCatchup(channel.pid)) {
                     beginCatchupState(playbacktime)
-                } else if (channel != null) {
-                    Log.d(TAG, "intent catchup ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
-                    showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+                } else {
+                    // 后台态无法回看或无频道：清掉旧回看会话，不弹后台卡片
+                    clearCatchupState()
+                    if (channel != null) {
+                        Log.d(TAG, "intent catchup ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
+                    }
                 }
+            } else if (target >= 0) {
+                // 外部 intent 切到新台直播：清掉退后台前上一个台的回看状态
+                clearCatchupState()
             }
             return
         }
@@ -729,6 +738,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val verticalEdgeGuard = dp(EDGE_GESTURE_GUARD_DP).toFloat()
         var downX = 0f
         var downY = 0f
+        var dragStartX = 0f
+        var dragStartY = 0f
         var lastTapAt = 0L
         var lastTapX = 0f
         var lastTapY = 0f
@@ -738,14 +749,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         var startVolume = 0
         var gestureMaxVolume = 1
         var resumedOnDown = false
-        var pullTracker: VelocityTracker? = null
         var pullOpenFraction = 0f
         var pullCrossedThreshold = false
-
-        fun recyclePullTracker() {
-            pullTracker?.recycle()
-            pullTracker = null
-        }
 
         fun finishPullGesture(commit: Boolean) {
             drawerDragging = false
@@ -788,6 +793,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         if (!resumedOnDown) {
                             downX = event.x
                             downY = event.y
+                            dragStartX = event.x
+                            dragStartY = event.y
                             mode = TOUCH_IDLE
                             pullOpenFraction = 0f
                             pullCrossedThreshold = false
@@ -830,15 +837,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                             lastVolumeLevel = startVolume
                                             showVolume(startVolume, gestureMaxVolume)
                                         }
+                                        // 越过 slop 锁定手势时重锚起点，消除首帧突跳
+                                        dragStartX = event.x
+                                        dragStartY = event.y
                                         TOUCH_LEVEL
                                     }
                                 }
 
-                                dx > 0f && abs(dx) > abs(dy) * VERTICAL_DOMINANCE -> {
+                                // 贴着左边缘的一小条留给系统侧滑返回手势，避免误拉出选台栏
+                                dx > 0f && abs(dx) > abs(dy) * VERTICAL_DOMINANCE &&
+                                    downX >= verticalEdgeGuard -> {
                                     val drawer = ensureChannelDrawer()
                                     val channel = channels.getOrNull(channelIndex)
                                     levelIndicator.hide()
                                     hideCardIf(CardKind.TRANSIENT)
+                                    drawerDragging = true
+                                    dragStartX = event.x
+                                    dragStartY = event.y
                                     drawer.beginPullOpen(channel)
                                     programOverlay.beginPullDock(
                                         drawer.panelWidth,
@@ -856,6 +871,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                     levelIndicator.hide()
                                     hideCardIf(CardKind.TRANSIENT)
                                     guideDragging = true
+                                    dragStartX = event.x
+                                    dragStartY = event.y
                                     guide.beginPullOpen(channel, currentCatchupTimeSec())
                                     programOverlay.beginPullDock(
                                         guide.panelWidth,
@@ -868,10 +885,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                 else -> TOUCH_IGNORED
                             }
                         }
+                        val activeDx = event.x - dragStartX
+                        val activeDy = event.y - dragStartY
                         when (mode) {
                             TOUCH_LEVEL -> {
                                 if (onLeftHalf) {
-                                    val value = LevelGesture.brightness(startBrightness, dy, v.height)
+                                    val value = LevelGesture.brightness(startBrightness, activeDy, v.height)
                                     val percent = (value * 100).roundToInt()
                                     if (percent != lastBrightnessPercent) {
                                         val prev = lastBrightnessPercent
@@ -884,7 +903,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                     }
                                 } else {
                                     val maxVol = gestureMaxVolume
-                                    val level = LevelGesture.volume(startVolume, dy, v.height, maxVol)
+                                    val level = LevelGesture.volume(startVolume, activeDy, v.height, maxVol)
                                     if (level != lastVolumeLevel) {
                                         val prev = lastVolumeLevel
                                         lastVolumeLevel = level
@@ -900,7 +919,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                             TOUCH_DRAWER -> {
                                 val drawer = channelDrawer
                                 val panelW = drawer?.panelWidth?.coerceAtLeast(1) ?: 1
-                                pullOpenFraction = (dx / panelW).coerceIn(0f, 1f)
+                                pullOpenFraction = (activeDx / panelW).coerceIn(0f, 1f)
                                 val crossed = pullOpenFraction >= PULL_OPEN_FRACTION
                                 if (crossed != pullCrossedThreshold) {
                                     pullCrossedThreshold = crossed
@@ -913,7 +932,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                             TOUCH_GUIDE -> {
                                 val guide = guidePanel
                                 val panelW = guide?.panelWidth?.coerceAtLeast(1) ?: 1
-                                pullOpenFraction = (-dx / panelW).coerceIn(0f, 1f)
+                                pullOpenFraction = (-activeDx / panelW).coerceIn(0f, 1f)
                                 val crossed = pullOpenFraction >= PULL_OPEN_FRACTION
                                 if (crossed != pullCrossedThreshold) {
                                     pullCrossedThreshold = crossed
@@ -982,10 +1001,21 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
+    private fun recyclePullTracker() {
+        pullTracker?.recycle()
+        pullTracker = null
+    }
+
+    private fun resolveSystemBrightnessMax(): Int {
+        val id = resources.getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android")
+        val value = if (id != 0) runCatching { resources.getInteger(id) }.getOrDefault(0) else 0
+        return if (value > 0) value else LevelGesture.DEFAULT_SYSTEM_MAX
+    }
+
     private fun currentBrightness(): Float {
         if (windowBrightness < 0f) {
             val system = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
-            windowBrightness = LevelGesture.brightnessFromSystem(system)
+            windowBrightness = LevelGesture.brightnessFromSystem(system, systemBrightnessMax)
         }
         return windowBrightness
     }
@@ -1098,33 +1128,40 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                    val navSound = if (direction < 0) {
+                        SoundEffectConstants.NAVIGATION_LEFT
+                    } else {
+                        SoundEffectConstants.NAVIGATION_RIGHT
+                    }
                     if (seekActive) {
                         // 进度模式里左右键持续回退/快进，长按自动加大步长，松手停顿后自动生效
+                        if (event.repeatCount == 0) rootView.playTvSound(navSound)
                         moveSeek(direction, event.repeatCount)
                         return true
                     }
                     // 按左直接进入回看并往回退；回看中按右直接快进（快进到直播边自动回正常直播）；
                     // 直播态按右打开右侧节目单
+                    val wasOverlayShown = programOverlay.isShown
                     val canStartSeek = isPlaying && !drawerOpen &&
                         (direction < 0 || catchupStreamStartAtSec != null)
                     if (canStartSeek) {
-                        if (!programOverlay.isShown) {
+                        if (!wasOverlayShown) {
                             val channel = channels.getOrNull(channelIndex)
                             if (channel != null) {
                                 showProgramOverlay(channel, ProgramOverlay.MANUAL_DURATION_MS)
                             }
                         }
                         if (enterSeekMode(direction, event.repeatCount)) {
+                            if (event.repeatCount == 0) rootView.playTvSound(navSound)
                             return true
                         }
                     }
                     if (event.repeatCount == 0) {
-                        rootView.playTvSound(
-                            if (direction < 0) SoundEffectConstants.NAVIGATION_LEFT else SoundEffectConstants.NAVIGATION_RIGHT,
-                        )
+                        rootView.playTvSound(navSound)
                         if (direction > 0) {
                             openGuidePanel()
-                        } else {
+                        } else if (wasOverlayShown || !canStartSeek) {
+                            // 刚为尝试进回看才把浮层打开时，回看进不去就保留刚打开的浮层，别立刻又关掉
                             toggleProgramOverlay()
                         }
                     }
@@ -1162,6 +1199,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 -> {
                     // 进度模式里确定键 = 从圆球位置起播，不再顺手开侧边栏
                     if (seekActive) {
+                        rootView.playTvSound(SoundEffectConstants.CLICK)
                         commitSeekMode()
                         return true
                     }
@@ -1740,7 +1778,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val fromRadius = previewCornerRadiusPx
         val fromScale = coverContentScale
         val toScale = if (shrunk) COVER_SHRUNK_SCALE else 1f
-        applyCoverBackground(shrunk)
+        // 遮罩可见且往全屏展开时保留圆角背景插值到 0，动画结束后再切纯黑，避免第 0 帧圆角硬切
+        if (shrunk || cover.visibility == View.VISIBLE) {
+            shrunkCoverBackground.cornerRadius = fromRadius
+            cover.background = shrunkCoverBackground
+        } else {
+            applyCoverBackground(false)
+        }
         previewTargetRect = rect
         previewTargetShrunk = shrunk
         previewAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -1749,12 +1793,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             addUpdateListener {
                 val fraction = it.animatedFraction
                 applyInterpolatedPreviewRect(from, rect, fraction)
-                setPreviewCornerRadius(fromRadius + (toRadius - fromRadius) * fraction)
+                val radius = fromRadius + (toRadius - fromRadius) * fraction
+                setPreviewCornerRadius(radius)
+                if (cover.visibility == View.VISIBLE && cover.background === shrunkCoverBackground) {
+                    shrunkCoverBackground.cornerRadius = radius
+                }
                 setCoverContentScale(fromScale + (toScale - fromScale) * fraction)
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     if (previewAnimator === animation) {
+                        applyCoverBackground(shrunk)
                         previewTargetRect = null
                         previewTargetShrunk = null
                         previewAnimator = null
@@ -1815,6 +1864,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun applyCoverBackground(shrunk: Boolean) {
         if (shrunk) {
+            shrunkCoverBackground.cornerRadius = dp(SHRUNK_VIDEO_RADIUS_DP).toFloat()
             cover.background = shrunkCoverBackground
         } else {
             cover.setBackgroundColor(Color.BLACK)
@@ -2748,8 +2798,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
-            // 小窗只留纯净视频：取消延迟单击、清理拖动标记，并收起侧边栏、节目单、浮层和所有悬浮提示
+            // 小窗只留纯净视频：取消延迟单击与进回看定时、清理拖动标记，并收起侧边栏、节目单、浮层和所有悬浮提示
             handler.removeCallbacks(singleTapFullscreenRunnable)
+            cancelSeekMode()
             drawerDragging = false
             guideDragging = false
             channelDrawer?.close(immediate = true)
@@ -2758,9 +2809,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             levelIndicator.hide(immediate = true)
             hideTouchGuide(immediate = true)
             hideCardIf(CardKind.TRANSIENT)
+            // 先停掉 close() 触发的形变补间，再直接对齐小窗全屏
+            cancelPreviewAnimation()
             updatePreviewBounds(shrunk = false)
             if (isPlaying && !player.playWhenReady) {
-                player.resume()
+                resumeIfPaused()
             }
         } else {
             hideSystemBars()
@@ -2864,6 +2917,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (CatchupGuides.onUpdated === guideListener) CatchupGuides.onUpdated = null
         UpdateManager.detach(updateStateListener)
         handler.removeCallbacksAndMessages(null)
+        recyclePullTracker()
         cancelPreviewAnimation()
         stopLoadingPulse()
         cover.animate().cancel()
