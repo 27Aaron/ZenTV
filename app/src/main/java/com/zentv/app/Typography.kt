@@ -2,6 +2,7 @@ package com.zentv.app
 
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.SpannedString
 import android.text.TextPaint
 import android.text.style.MetricAffectingSpan
 import kotlin.math.roundToInt
@@ -18,17 +19,26 @@ internal object Typography {
 
     private const val LATIN_OPTICAL_SCALE = 1.06f
     private const val LATIN_BASELINE_LIFT_RATIO = 0.025f
+    private const val FORMAT_CACHE_SIZE = 256
+
+    /** 53 个频道名 + 活跃节目名高频复用，LRU 缓存省掉滚动与定时刷新时的重复扫描与 Span 分配 */
+    private val formatCache = object : LinkedHashMap<String, CharSequence>(FORMAT_CACHE_SIZE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CharSequence>?): Boolean =
+            size > FORMAT_CACHE_SIZE
+    }
 
     /**
      * 格式化中英混排展示文案：先补齐中英/中数之间的空格，再对混排文本附加光学对齐 Span。
-     * 纯中文或纯英文直接原样返回，零多余分配。
+     * 纯中文或纯英文直接原样返回，并按原文做有界 LRU 缓存。
      */
     fun format(text: CharSequence): CharSequence {
         val raw = text.toString()
         if (raw.isEmpty()) return raw
+        synchronized(formatCache) { formatCache[raw] }?.let { return it }
         val spaced = spacing(raw)
-        if (!hasCjkAndLatin(spaced)) return spaced
-        return applyLatinOpticalBalance(spaced)
+        val formatted = if (!hasCjkAndLatin(spaced)) spaced else applyLatinOpticalBalance(spaced)
+        synchronized(formatCache) { formatCache[raw] = formatted }
+        return formatted
     }
 
     /**
@@ -111,7 +121,7 @@ internal object Typography {
                 i++
             }
         }
-        return spannable
+        return SpannedString(spannable)
     }
 
     private fun isLatinRunChar(ch: Char): Boolean = isLatinOrDigit(ch)

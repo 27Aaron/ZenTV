@@ -84,6 +84,7 @@ class ChannelDrawer(
     private val baseGroups: List<String> = Channels.groups(channels)
     private val channelsByGroup: Map<String, List<Channel>> = channels.groupBy { it.group }
     private var favoritePids: List<String> = Channels.favoritePids(context)
+    private var favoritePidSet: Set<String> = favoritePids.toHashSet()
     /** 当前展示的频道分组列表：有收藏时「收藏」永远排在最前面，没有收藏时不显示 */
     private var groups: List<String> = buildVisibleGroups()
 
@@ -810,6 +811,7 @@ class ChannelDrawer(
 
     private fun syncFavoritesFromStorage(keepGroupName: String?) {
         favoritePids = Channels.favoritePids(context).filter { it in channelByPid }
+        favoritePidSet = favoritePids.toHashSet()
         val nextGroups = buildVisibleGroups()
         if (nextGroups != groups) {
             groups = nextGroups
@@ -841,16 +843,17 @@ class ChannelDrawer(
             } else {
                 activeChannels = favoriteChannels()
                 centerChannelIndex = centerChannelIndex.coerceIn(0, (activeChannels.size - 1).coerceAtLeast(0))
-                bindWheelSlots()
+                var previewTarget: Channel? = null
                 if (!selectOnTap) {
                     activeChannels.getOrNull(centerChannelIndex)?.let { next ->
                         if (next.pid != playingPid) {
                             playingPid = next.pid
-                            bindWheelSlots()
-                            onChannelPreview(next)
+                            previewTarget = next
                         }
                     }
                 }
+                bindWheelSlots()
+                previewTarget?.let { onChannelPreview(it) }
             }
         } else {
             if (hadFavorites != hasFavorites) {
@@ -941,7 +944,7 @@ class ChannelDrawer(
         stopPlayingAnimations()
         stopWheelFling()
         wheelTrack.animate().setUpdateListener(null).cancel()
-        settingsPanel.view.animate().cancel()
+        settingsPanel.destroy()
         tabIndicator.animate().cancel()
         panel.animate().cancel()
         for (slot in wheelSlots) {
@@ -1112,7 +1115,7 @@ class ChannelDrawer(
         if (preview) {
             playingPid = target.pid
         }
-        bindWheelSlots()
+        rotateOrBindWheelSlots(actualDelta)
         if (animate) {
             val stepPx = rowHeightPx().toFloat()
             wheelTrack.animate().cancel()
@@ -1258,20 +1261,20 @@ class ChannelDrawer(
         }
     }
 
-    /** 把 7 个槽位以视口垂直正中为基准排布（offset = 0 永远锁定在视口正中央） */
+    /** 把 7 个槽位以视口垂直正中为基准排布（用 translationY 定位，环形轮转槽位时零 requestLayout） */
     private fun positionWheelSlots() {
         val viewportH = wheelViewport.height.takeIf { it > 0 } ?: return
         val rowH = rowHeightPx()
         val centerTop = (viewportH - rowH) / 2
         for ((slotIndex, row) in wheelSlots.withIndex()) {
             val offset = slotIndex - WHEEL_CENTER_SLOT
-            val lp = row.root.layoutParams as? FrameLayout.LayoutParams ?: continue
-            val expectedTop = centerTop + offset * rowH
-            if (lp.topMargin != expectedTop || lp.height != rowH) {
-                lp.topMargin = expectedTop
+            val lp = row.root.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null && (lp.topMargin != 0 || lp.height != rowH)) {
+                lp.topMargin = 0
                 lp.height = rowH
                 row.root.layoutParams = lp
             }
+            row.root.translationY = (centerTop + offset * rowH).toFloat()
         }
         updateWheelSlotAlpha()
     }
@@ -1427,11 +1430,53 @@ class ChannelDrawer(
         if (programChanged) bindWheelSlots()
     }
 
+    /**
+     * 滚动步进小（通常 ±1 格）时环形轮转槽位：只重绑新滑入的 1 行、其余 6 行保留已有文字与缩略图，
+     * 仅更新中央选中态与音浪，省掉每格 14 次排版、7 次快照绑定与整批布局开销。
+     */
+    private fun rotateOrBindWheelSlots(delta: Int) {
+        val count = activeChannels.size
+        if (count == 0 || abs(delta) !in 1 until WHEEL_SLOT_COUNT) {
+            bindWheelSlots()
+            return
+        }
+        val now = ProgramGuide.nowSec()
+        val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
+        val allowCircular = count >= MIN_CIRCULAR_ITEMS
+        if (delta > 0) {
+            repeat(delta) {
+                val recycled = wheelSlots.removeAt(0)
+                wheelSlots.add(recycled)
+            }
+        } else {
+            repeat(-delta) {
+                val recycled = wheelSlots.removeAt(wheelSlots.lastIndex)
+                wheelSlots.add(0, recycled)
+            }
+        }
+        positionWheelSlots()
+        activePlayingIndicators.clear()
+        val freshRange = if (delta > 0) {
+            (WHEEL_SLOT_COUNT - delta) until WHEEL_SLOT_COUNT
+        } else {
+            0 until -delta
+        }
+        for (slotIndex in 0 until WHEEL_SLOT_COUNT) {
+            if (slotIndex in freshRange) {
+                bindSingleSlot(slotIndex, now, tzOffsetMs, allowCircular)
+            } else {
+                restyleExistingSlot(slotIndex)
+            }
+        }
+    }
+
     private fun bindWheelSlots() {
-        stopPlayingAnimations()
         val count = activeChannels.size
         if (count == 0) {
+            stopPlayingAnimations()
             for (slot in wheelSlots) {
+                slot.boundChannel = null
+                slot.boundPid = null
                 slot.root.visibility = View.GONE
                 SnapshotLoader.clearTarget(slot.thumbView)
             }
@@ -1440,84 +1485,88 @@ class ChannelDrawer(
         val now = ProgramGuide.nowSec()
         val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
         val allowCircular = count >= MIN_CIRCULAR_ITEMS
+        activePlayingIndicators.clear()
+        for (slotIndex in 0 until WHEEL_SLOT_COUNT) {
+            bindSingleSlot(slotIndex, now, tzOffsetMs, allowCircular)
+        }
+    }
 
-        for ((slotIndex, slot) in wheelSlots.withIndex()) {
-            val offset = slotIndex - WHEEL_CENTER_SLOT
-            val itemIdx = if (allowCircular) {
-                circularIndex(centerChannelIndex, offset, count)
-            } else {
-                centerChannelIndex + offset
-            }
-            if (itemIdx !in 0 until count) {
-                slot.boundPid = null
-                slot.root.visibility = View.INVISIBLE
-                slot.root.setOnClickListener(null)
-                slot.starView.setOnClickListener(null)
-                slot.playingBars.setRunning(false)
-                slot.playingBars.visibility = View.GONE
-                SnapshotLoader.clearTarget(slot.thumbView)
-                continue
-            }
+    private fun bindSingleSlot(
+        slotIndex: Int,
+        now: Long,
+        tzOffsetMs: Int,
+        allowCircular: Boolean,
+    ) {
+        val slot = wheelSlots[slotIndex]
+        val count = activeChannels.size
+        val offset = slotIndex - WHEEL_CENTER_SLOT
+        val itemIdx = if (allowCircular) {
+            circularIndex(centerChannelIndex, offset, count)
+        } else {
+            centerChannelIndex + offset
+        }
+        if (itemIdx !in 0 until count) {
+            slot.boundChannel = null
+            slot.boundPid = null
+            slot.root.visibility = View.INVISIBLE
+            slot.playingBars.setRunning(false)
+            slot.playingBars.visibility = View.GONE
+            SnapshotLoader.clearTarget(slot.thumbView)
+            return
+        }
 
-            val channel = activeChannels[itemIdx]
-            val isCenter = offset == 0
-            val isPlaying = channel.pid == playingPid
-            val isFavorite = channel.pid in favoritePids
-            slot.boundPid = channel.pid
-            slot.root.visibility = View.VISIBLE
-            slot.nameView.text = Typography.format(channel.name)
-            slot.nameView.maxWidth = titleMaxWidth(isPlaying)
-            slot.starView.setStarred(isFavorite, animate = false)
-            if (selectOnTap) {
-                slot.starView.setOnClickListener {
-                    it.hapticConfirm()
-                    toggleChannelFavorite(channel, animateStar = true)
-                }
-            } else {
-                slot.starView.setOnClickListener(null)
-            }
+        val channel = activeChannels[itemIdx]
+        val isCenter = offset == 0
+        val isPlaying = channel.pid == playingPid
+        val isFavorite = channel.pid in favoritePidSet
+        slot.boundChannel = channel
+        slot.boundPid = channel.pid
+        slot.root.visibility = View.VISIBLE
+        slot.nameView.text = Typography.format(channel.name)
+        slot.nameView.maxWidth = titleMaxWidth(isPlaying)
+        slot.starView.setStarred(isFavorite, animate = false)
+        syncSlotPlayingBars(slot, isPlaying)
 
-            if (isPlaying) {
-                slot.playingBars.visibility = View.VISIBLE
-                slot.playingBars.setRunning(isOpen)
-                activePlayingIndicators.add(slot.playingBars)
-            } else {
-                slot.playingBars.setRunning(false)
-                slot.playingBars.visibility = View.GONE
-            }
+        // 电视上红的是居中选中的那一项；手机上滚动只是浏览，红的始终是正在播的那个台
+        applyChannelRowStyle(slot, selected = if (selectOnTap) isPlaying else isCenter)
 
-            // 电视上红的是居中选中的那一项；手机上滚动只是浏览，红的始终是正在播的那个台
-            applyChannelRowStyle(slot, selected = if (selectOnTap) isPlaying else isCenter)
+        val current = ProgramGuide.current(channel.pid, now)
+        if (current != null) {
+            slot.programView.tag = current.title
+            slot.programView.text = Typography.format(current.title)
+            slot.programView.visibility = View.VISIBLE
+            slot.timeView.text = ProgramOverlay.formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
+            slot.timeView.visibility = View.VISIBLE
+            slot.progressBar.setProgress(ProgramOverlay.computeProgress(current.startAt, current.durationSec, now))
+            slot.progressBar.visibility = View.VISIBLE
+        } else {
+            slot.programView.tag = null
+            slot.programView.visibility = View.GONE
+            slot.timeView.visibility = View.GONE
+            slot.progressBar.visibility = View.GONE
+        }
+        // 快照地址是按频道的实时截图，每档节目都是同一个；没有「正在播」时也照样有图
+        SnapshotLoader.bind(slot.thumbView, ProgramGuide.snapshotUrl(channel.pid, now))
+    }
 
-            val current = ProgramGuide.current(channel.pid, now)
-            if (current != null) {
-                slot.programView.tag = current.title
-                slot.programView.text = Typography.format(current.title)
-                slot.programView.visibility = View.VISIBLE
-                slot.timeView.text = ProgramOverlay.formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
-                slot.timeView.visibility = View.VISIBLE
-                slot.progressBar.setProgress(ProgramOverlay.computeProgress(current.startAt, current.durationSec, now))
-                slot.progressBar.visibility = View.VISIBLE
-            } else {
-                slot.programView.tag = null
-                slot.programView.visibility = View.GONE
-                slot.timeView.visibility = View.GONE
-                slot.progressBar.visibility = View.GONE
-            }
-            // 快照地址是按频道的实时截图，每档节目都是同一个；没有「正在播」时也照样有图
-            SnapshotLoader.bind(slot.thumbView, ProgramGuide.snapshotUrl(channel.pid, now))
+    private fun restyleExistingSlot(slotIndex: Int) {
+        val slot = wheelSlots[slotIndex]
+        val channel = slot.boundChannel ?: return
+        val isCenter = slotIndex == WHEEL_CENTER_SLOT
+        val isPlaying = channel.pid == playingPid
+        slot.nameView.maxWidth = titleMaxWidth(isPlaying)
+        syncSlotPlayingBars(slot, isPlaying)
+        applyChannelRowStyle(slot, selected = if (selectOnTap) isPlaying else isCenter)
+    }
 
-            slot.root.setOnClickListener {
-                if (selectOnTap) {
-                    // 手机上点一下只换台，侧边栏留着接着挑；回全屏走右侧画面、左滑或返回键
-                    playingPid = channel.pid
-                    bindWheelSlots()
-                    onChannelSelected(channel)
-                } else {
-                    close()
-                    onChannelSelected(channel)
-                }
-            }
+    private fun syncSlotPlayingBars(slot: ChannelRow, isPlaying: Boolean) {
+        if (isPlaying) {
+            slot.playingBars.visibility = View.VISIBLE
+            slot.playingBars.setRunning(isOpen)
+            activePlayingIndicators.add(slot.playingBars)
+        } else {
+            slot.playingBars.setRunning(false)
+            slot.playingBars.visibility = View.GONE
         }
     }
 
@@ -1537,7 +1586,11 @@ class ChannelDrawer(
     }
 
     private fun createChannelRow(): ChannelRow {
-        val rowRoot = LinearLayout(context).apply {
+        // 子视图（缩略图 / 文案列 / 收藏星）水平并排无重叠：关掉离屏 saveLayer 合成，
+        // 避免电视端外围 6 行设 alpha = 0.72f 时每帧申请 6 个 FBO
+        val rowRoot = object : LinearLayout(context) {
+            override fun hasOverlappingRendering(): Boolean = false
+        }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
@@ -1631,7 +1684,9 @@ class ChannelDrawer(
             fontFeatureSettings = "tnum"
         }
 
-        val textColumn = LinearLayout(context).apply {
+        val textColumn = object : LinearLayout(context) {
+            override fun hasOverlappingRendering(): Boolean = false
+        }.apply {
             orientation = LinearLayout.VERTICAL
             addView(titleRow)
             addView(
@@ -1671,7 +1726,7 @@ class ChannelDrawer(
             LinearLayout.LayoutParams(context.dp(STAR_SLOT_W_DP), context.dp(STAR_SLOT_H_DP)),
         )
 
-        return ChannelRow(
+        val row = ChannelRow(
             rowRoot,
             thumbContainer,
             thumbView,
@@ -1682,6 +1737,27 @@ class ChannelDrawer(
             timeView,
             starView,
         )
+        // 点击监听只在创建槽位时绑一次，读 row.boundChannel，滚动重绑零 lambda 分配
+        rowRoot.setOnClickListener {
+            val channel = row.boundChannel ?: return@setOnClickListener
+            if (selectOnTap) {
+                // 手机上点一下只换台，侧边栏留着接着挑；回全屏走右侧画面、左滑或返回键
+                playingPid = channel.pid
+                bindWheelSlots()
+                onChannelSelected(channel)
+            } else {
+                close()
+                onChannelSelected(channel)
+            }
+        }
+        if (selectOnTap) {
+            starView.setOnClickListener {
+                val channel = row.boundChannel ?: return@setOnClickListener
+                it.hapticConfirm()
+                toggleChannelFavorite(channel, animateStar = true)
+            }
+        }
+        return row
     }
 
     /** 把顶部分组栏的红色短底杠平滑滑行到当前分组标签下；光标离开设置标签时柔和淡出 */
@@ -1795,6 +1871,7 @@ class ChannelDrawer(
         val programView: TextView,
         val timeView: TextView,
         val starView: FavoriteStarView,
+        var boundChannel: Channel? = null,
         var boundPid: String? = null,
     )
 

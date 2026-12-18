@@ -17,10 +17,11 @@ internal const val BARS_MARGIN_START_DP = 8
 
 private const val BARS_CYCLE_MS = 900L
 private val BAR_PHASE_OFFSETS = doubleArrayOf(0.0, 2.1, 4.2)
+private val BARS_INTERPOLATOR = LinearInterpolator()
 
 /**
  * 正在播放频道/选项旁的三柱动态音浪符号（零三方依赖、onDraw 零分配）：
- * 只在页面展开且挂在窗口上时跑动画，关闭或回收即停，不占后台电量和 CPU。
+ * 懒创建动画，随视图实际可见性（含祖先与窗口可见性）自动启停，关闭或回收即停，不占后台电量和 CPU。
  */
 internal class PlayingBarsView(context: Context, color: Int) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -30,17 +31,10 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
     private val barRect = RectF()
     private var phase: Float = 0.2f
     private var wantRunning: Boolean = false
-    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = BARS_CYCLE_MS
-        repeatCount = ValueAnimator.INFINITE
-        interpolator = LinearInterpolator()
-        addUpdateListener { anim ->
-            phase = anim.animatedValue as Float
-            invalidate()
-        }
-    }
+    private var animator: ValueAnimator? = null
 
     fun setRunning(running: Boolean) {
+        if (wantRunning == running) return
         wantRunning = running
         syncAnimator()
     }
@@ -51,7 +45,7 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
-        animator.cancel()
+        animator?.cancel()
         super.onDetachedFromWindow()
     }
 
@@ -60,12 +54,26 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
         syncAnimator()
     }
 
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncAnimator()
+    }
+
     private fun syncAnimator() {
-        val active = wantRunning && isAttachedToWindow && visibility == VISIBLE
+        val active = wantRunning && isAttachedToWindow && isShown
         if (active) {
-            if (!animator.isRunning) animator.start()
-        } else if (animator.isRunning) {
-            animator.cancel()
+            val anim = animator ?: ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = BARS_CYCLE_MS
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = BARS_INTERPOLATOR
+                addUpdateListener { a ->
+                    phase = a.animatedValue as Float
+                    invalidate()
+                }
+            }.also { animator = it }
+            if (!anim.isRunning) anim.start()
+        } else {
+            animator?.cancel()
         }
     }
 

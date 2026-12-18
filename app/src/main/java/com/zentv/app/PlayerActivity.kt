@@ -118,12 +118,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var shrunkCoverBackground: GradientDrawable
     private var accentPulse: ObjectAnimator? = null
 
-    /** 画面在预览位和全屏之间过渡时的动画与两端矩形；[lastVideoRect] 是最近一帧实际用上的位置 */
+    /** 画面在预览位和全屏之间过渡时的动画与两端矩形；lastVideo* 记最近一帧实际用上的整型位置（零逐帧对象分配） */
     private var previewAnimator: ValueAnimator? = null
     private var previewTargetRect: VideoRect? = null
     private var previewTargetShrunk: Boolean? = null
-    private var lastVideoRect: VideoRect? = null
+    private var hasLastVideoRect = false
+    private var lastVideoLeft = 0
+    private var lastVideoTop = 0
+    private var lastVideoWidth = 0
+    private var lastVideoHeight = 0
     private var previewCornerRadiusPx = 0f
+    private var coverContentScale = 1f
+    private var dragShrunkRect: VideoRect? = null
+    private var dragFullRect: VideoRect? = null
+    private var dragOnRightPanel: Boolean = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideCardRunnable = Runnable { hideChannelCard() }
@@ -728,6 +736,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         var onLeftHalf = true
         var startBrightness = 1f
         var startVolume = 0
+        var gestureMaxVolume = 1
         var resumedOnDown = false
         var pullTracker: VelocityTracker? = null
         var pullOpenFraction = 0f
@@ -789,6 +798,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     }
 
                     MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
                         if (mode == TOUCH_DRAWER) finishPullGesture(commit = false)
                         if (mode == TOUCH_GUIDE) finishGuidePull(commit = false)
                         mode = TOUCH_IGNORED
@@ -810,11 +820,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                         // 顶/底边缘留给系统通知栏和返回桌面手势，避免顺手把亮度或音量拉歪
                                         TOUCH_IGNORED
                                     } else {
-                                        startBrightness = currentBrightness()
-                                        startVolume = currentVolume()
-                                        lastBrightnessPercent = (startBrightness * 100).roundToInt()
-                                        lastVolumeLevel = startVolume
-                                        if (onLeftHalf) showBrightness(startBrightness) else showVolume(startVolume)
+                                        if (onLeftHalf) {
+                                            startBrightness = currentBrightness()
+                                            lastBrightnessPercent = (startBrightness * 100).roundToInt()
+                                            showBrightness(startBrightness)
+                                        } else {
+                                            gestureMaxVolume = volumeMax()
+                                            startVolume = currentVolume()
+                                            lastVolumeLevel = startVolume
+                                            showVolume(startVolume, gestureMaxVolume)
+                                        }
                                         TOUCH_LEVEL
                                     }
                                 }
@@ -868,19 +883,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                         }
                                     }
                                 } else {
-                                    val maxVol = volumeMax()
+                                    val maxVol = gestureMaxVolume
                                     val level = LevelGesture.volume(startVolume, dy, v.height, maxVol)
                                     if (level != lastVolumeLevel) {
                                         val prev = lastVolumeLevel
                                         lastVolumeLevel = level
                                         applyVolume(level)
-                                        showVolume(level)
+                                        showVolume(level, maxVol)
                                         if ((level == 0 && prev > 0) || (level == maxVol && prev < maxVol)) {
                                             v.hapticTick()
                                         }
                                     }
                                 }
-                                levelIndicator.scheduleHide()
                             }
 
                             TOUCH_DRAWER -> {
@@ -955,6 +969,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     }
 
                     MotionEvent.ACTION_CANCEL -> {
+                        if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
                         if (mode == TOUCH_DRAWER) finishPullGesture(commit = false)
                         if (mode == TOUCH_GUIDE) finishGuidePull(commit = false)
                         recyclePullTracker()
@@ -1001,11 +1016,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         )
     }
 
-    private fun showVolume(level: Int) {
+    private fun showVolume(level: Int, maxVol: Int = volumeMax()) {
         levelIndicator.show(
             if (level == 0) LevelIndicator.Kind.MUTED else LevelIndicator.Kind.VOLUME,
             if (level == 0) "静音" else level.toString(),
-            level.toFloat() / volumeMax(),
+            level.toFloat() / maxVol,
         )
     }
 
@@ -1482,8 +1497,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         statusAccent.alpha = 1f
     }
 
-    /** 加载/出错遮罩：出现时直接亮起（马上要给人看），不跟画面抢那 150 ms */
+    /** 加载/出错遮罩：出现时直接亮起（马上要给人看），并补齐隐藏期间跳过的尺寸与文案缩放 */
     private fun showCover() {
+        if (hasLastVideoRect) {
+            applyRawBounds(cover, lastVideoLeft, lastVideoTop, lastVideoWidth, lastVideoHeight)
+        }
+        if (coverContent.scaleX != coverContentScale || coverContent.scaleY != coverContentScale) {
+            coverContent.scaleX = coverContentScale
+            coverContent.scaleY = coverContentScale
+        }
         cover.animate().cancel()
         cover.alpha = 1f
         cover.visibility = View.VISIBLE
@@ -1651,12 +1673,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         animate: Boolean = false,
         durationMs: Long = if (shrunk) Motion.DRAWER_OPEN_MS else Motion.DRAWER_CLOSE_MS,
     ) {
+        clearDragRectCache()
         val rect = computePreviewRect(shrunk) ?: return
         val inFlight = previewAnimator?.isRunning == true
         // 过渡途中同一目标又被要求一次（首帧回调常落在这段时间里）：不打断，免得画面一顿
         if (inFlight && previewTargetShrunk == shrunk && previewTargetRect == rect) return
         cancelPreviewAnimation()
-        val from = lastVideoRect
+        val from = if (hasLastVideoRect) {
+            VideoRect(lastVideoLeft, lastVideoTop, lastVideoWidth, lastVideoHeight)
+        } else {
+            null
+        }
         // 过渡途中目标变了（转向、首帧才发现比例、换分辨率）：从当前位置接着走。
         // 这些回调都传 animate = false，正跑到一半时不能 cancel 之后一步跳过去
         if (from != null &&
@@ -1676,8 +1703,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
      * 松手后收起就从当前位置接着长到全屏，没到收起线就退回预览位（见 [updatePreviewBounds]）。
      */
     private fun applyPanelDragProgress(progress: Float) {
-        val shrunkRect = computePreviewRect(shrunk = true) ?: return
-        val fullRect = computePreviewRect(shrunk = false) ?: return
+        val onRight = previewOnRightPanel
+        if (dragShrunkRect == null || dragFullRect == null || dragOnRightPanel != onRight) {
+            dragShrunkRect = computePreviewRect(shrunk = true)
+            dragFullRect = computePreviewRect(shrunk = false)
+            dragOnRightPanel = onRight
+        }
+        val shrunkRect = dragShrunkRect ?: return
+        val fullRect = dragFullRect ?: return
         if (guideOpen || guideDragging) {
             guideDragging = true
         } else {
@@ -1685,10 +1718,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         cancelPreviewAnimation()
         val fraction = progress.coerceIn(0f, 1f)
-        applyPreviewRect(lerpVideoRect(shrunkRect, fullRect, fraction))
+        applyInterpolatedPreviewRect(shrunkRect, fullRect, fraction)
         setPreviewCornerRadius(dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() * (1f - fraction))
         setCoverContentScale(COVER_SHRUNK_SCALE + (1f - COVER_SHRUNK_SCALE) * fraction)
         programOverlay.setDockDragProgress(fraction)
+    }
+
+    private fun clearDragRectCache() {
+        dragShrunkRect = null
+        dragFullRect = null
     }
 
     /** 从 [from] 过渡到 [rect]：圆角和遮罩文案缩放跟着矩形一起插值，零跳变 */
@@ -1700,7 +1738,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     ) {
         val toRadius = if (shrunk) dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f
         val fromRadius = previewCornerRadiusPx
-        val fromScale = coverContent.scaleX
+        val fromScale = coverContentScale
         val toScale = if (shrunk) COVER_SHRUNK_SCALE else 1f
         applyCoverBackground(shrunk)
         previewTargetRect = rect
@@ -1710,7 +1748,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             interpolator = Motion.FLUID_OUT
             addUpdateListener {
                 val fraction = it.animatedFraction
-                applyPreviewRect(lerpVideoRect(from, rect, fraction))
+                applyInterpolatedPreviewRect(from, rect, fraction)
                 setPreviewCornerRadius(fromRadius + (toRadius - fromRadius) * fraction)
                 setCoverContentScale(fromScale + (toScale - fromScale) * fraction)
             }
@@ -1784,8 +1822,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun setCoverContentScale(scale: Float) {
-        coverContent.scaleX = scale
-        coverContent.scaleY = scale
+        coverContentScale = scale
+        if (cover.visibility == View.VISIBLE) {
+            coverContent.scaleX = scale
+            coverContent.scaleY = scale
+        }
     }
 
     private fun setPreviewCornerRadius(radiusPx: Float) {
@@ -1794,9 +1835,33 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun applyPreviewRect(rect: VideoRect) {
-        lastVideoRect = rect
-        applyRectBounds(player.view, rect)
-        applyRectBounds(cover, rect)
+        hasLastVideoRect = true
+        lastVideoLeft = rect.left
+        lastVideoTop = rect.top
+        lastVideoWidth = rect.width
+        lastVideoHeight = rect.height
+        applyRawBounds(player.view, rect.left, rect.top, rect.width, rect.height)
+        if (cover.visibility == View.VISIBLE) {
+            applyRawBounds(cover, rect.left, rect.top, rect.width, rect.height)
+        }
+    }
+
+    /** 插值帧直接按整型写 LayoutParams（零对象分配），并在 cover 隐藏时跳过对它的布局修改 */
+    private fun applyInterpolatedPreviewRect(from: VideoRect, to: VideoRect, fraction: Float) {
+        val f = fraction.coerceIn(0f, 1f)
+        val left = (from.left + (to.left - from.left) * f).roundToInt()
+        val top = (from.top + (to.top - from.top) * f).roundToInt()
+        val width = (from.width + (to.width - from.width) * f).roundToInt()
+        val height = (from.height + (to.height - from.height) * f).roundToInt()
+        hasLastVideoRect = true
+        lastVideoLeft = left
+        lastVideoTop = top
+        lastVideoWidth = width
+        lastVideoHeight = height
+        applyRawBounds(player.view, left, top, width, height)
+        if (cover.visibility == View.VISIBLE) {
+            applyRawBounds(cover, left, top, width, height)
+        }
     }
 
     private fun cancelPreviewAnimation() {
@@ -1806,17 +1871,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         previewTargetShrunk = null
     }
 
-    private fun applyRectBounds(target: View, rect: VideoRect) {
+    private fun applyRawBounds(target: View, left: Int, top: Int, width: Int, height: Int) {
         val lp = target.layoutParams as? FrameLayout.LayoutParams ?: return
-        if (lp.width != rect.width ||
-            lp.height != rect.height ||
-            lp.leftMargin != rect.left ||
-            lp.topMargin != rect.top
+        if (lp.width != width ||
+            lp.height != height ||
+            lp.leftMargin != left ||
+            lp.topMargin != top
         ) {
-            lp.width = rect.width
-            lp.height = rect.height
-            lp.leftMargin = rect.left
-            lp.topMargin = rect.top
+            lp.width = width
+            lp.height = height
+            lp.leftMargin = left
+            lp.topMargin = top
             target.layoutParams = lp
         }
     }
@@ -2086,8 +2151,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 更新只改设置页里那格的状态文字，画面上不弹任何提示 */
     private fun onUpdateState(state: UpdateManager.State) {
-        val installed = installedVersionName()
-        val actionVerb = if (isTv()) "按确定" else "点击"
+        val installed = BuildConfig.VERSION_NAME
+        val actionVerb = if (isTelevision) "按确定" else "点击"
         updateDetail = when (state) {
             UpdateManager.State.Idle -> "当前 v$installed"
             UpdateManager.State.Checking -> "正在检查更新…"
@@ -2119,11 +2184,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
         return runCatching { startActivity(fallback) }.isSuccess
     }
-
-    private fun installedVersionName(): String =
-        runCatching {
-            packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull().orEmpty()
 
     private fun beginSwitchHint(label: String, delayMs: Long = SLOW_SWITCH_HINT_MS) {
         switching = true

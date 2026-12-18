@@ -86,6 +86,8 @@ internal class SettingsPanel(
         val action: Boolean = false,
     )
 
+    private val measurePaint = Paint()
+
     private val content = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.TOP
@@ -202,7 +204,15 @@ internal class SettingsPanel(
 
     /** 服务端下发的画质清单。不可播的档位由调用方先滤掉，这里按高画质优先排序（蓝光 → 超清 → 高清） */
     fun setQualities(list: List<YspClient.Definition>, current: String) {
-        qualities = sortQualitiesDescending(list)
+        val sorted = sortQualitiesDescending(list)
+        if (sorted == qualities) {
+            if (currentFn == current) return
+            currentFn = current
+            activeKeys = computeActiveKeys()
+            if (isVisible) updateCellStates()
+            return
+        }
+        qualities = sorted
         currentFn = current
         rebuild()
         dirty = true
@@ -672,16 +682,39 @@ internal class SettingsPanel(
     private fun qualityParts(name: String): Pair<String, String> {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return "" to ""
-        val bySpace = trimmed.split(Regex("\\s+"), limit = 2)
-        if (bySpace.size == 2 && bySpace[1].isNotBlank()) return bySpace[0] to bySpace[1]
+        val ws = trimmed.indexOfFirst { it.isWhitespace() }
+        if (ws > 0) {
+            val rest = trimmed.substring(ws + 1).trimStart()
+            if (rest.isNotEmpty()) return trimmed.substring(0, ws) to rest
+        }
         // 服务端偶尔不给空格：「高清540P」
         val digit = trimmed.indexOfFirst { it.isDigit() }
         if (digit > 0) return trimmed.substring(0, digit).trim() to trimmed.substring(digit).trim()
         return trimmed to ""
     }
 
+    fun destroy() {
+        root.animate().cancel()
+        for (cell in cells) {
+            cancelCellAnimations(cell)
+        }
+        for (cell in cellPool) {
+            cancelCellAnimations(cell)
+        }
+    }
+
+    private fun cancelCellAnimations(cell: OptionCell) {
+        cell.root.animate().cancel()
+        cell.root.scaleX = 1f
+        cell.root.scaleY = 1f
+        cell.root.translationX = 0f
+        cell.root.translationY = 0f
+        cell.cursorBar.animate().cancel()
+    }
+
     private fun recycleCells() {
         for (cell in cells) {
+            cancelCellAnimations(cell)
             cell.root.setOnClickListener(null)
             // 格子还挂在上一轮的横向行里，不摘下来下次 addView 会报「已经有父容器」
             (cell.root.parent as? ViewGroup)?.removeView(cell.root)
@@ -829,14 +862,12 @@ internal class SettingsPanel(
             val width = right - left
             if (width <= 0) return@addOnLayoutChangeListener
             val colWidth = width / COLUMNS_PER_ROW.toFloat()
-            val samplePaint = Paint().apply {
-                textSize = TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP,
-                    mainTextSp,
-                    context.resources.displayMetrics,
-                )
-            }
-            val inset = ((colWidth - samplePaint.measureText("关闭")) / 2f)
+            measurePaint.textSize = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                mainTextSp,
+                context.resources.displayMetrics,
+            )
+            val inset = ((colWidth - measurePaint.measureText("关闭")) / 2f)
                 .toInt()
                 .coerceAtLeast(minHPad)
             if (cellRoot.paddingLeft != inset || cellRoot.paddingRight != inset) {
