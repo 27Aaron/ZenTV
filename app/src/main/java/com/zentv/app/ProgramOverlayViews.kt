@@ -288,6 +288,25 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         anim.start()
     }
 
+    /**
+     * 提交 seek 后由新流接管：直接把圆球当前落位接管为真实进度基线并取消旧补间，
+     * 仅柔和收缩圆球和光晕，彻底消除松手后「先弹回旧进度再滑回来」的弹跳。
+     */
+    fun finishSeekAtPreview() {
+        if (seekThumbFraction == null && !seekReturning) return
+        val landed = seekThumbFraction ?: displayedSeekFraction
+        animator?.cancel()
+        animator = null
+        seekPosAnimator?.cancel()
+        seekPosAnimator = null
+        seekReturning = false
+        progress = landed
+        targetProgress = landed
+        seekThumbFraction = null
+        animateSeekEmphasis(0f)
+        invalidate()
+    }
+
     private fun animateSeekEmphasis(target: Float) {
         if (target == targetSeekEmphasis && emphasisAnimator?.isRunning == true) return
         targetSeekEmphasis = target
@@ -295,7 +314,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         if (seekEmphasis == target) return
         emphasisAnimator = ValueAnimator.ofFloat(seekEmphasis, target).apply {
             duration = Motion.INDICATOR_FADE_MS
-            interpolator = if (target > seekEmphasis) Motion.FLUID_SPRING else Motion.FLUID_OUT
+            interpolator = Motion.FLUID_OUT
             addUpdateListener { anim ->
                 seekEmphasis = anim.animatedValue as Float
                 invalidate()

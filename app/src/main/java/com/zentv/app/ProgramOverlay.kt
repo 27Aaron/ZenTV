@@ -194,6 +194,7 @@ class ProgramOverlay(private val context: Context) {
 
     /** 手机拖进度条用 */
     private var barTouchDownX: Float = 0f
+    private var barGrabOffsetX: Float = 0f
     private var barDragging: Boolean = false
     private var barGrabbedThumb: Boolean = false
     private var barMoved: Boolean = false
@@ -202,6 +203,7 @@ class ProgramOverlay(private val context: Context) {
     private var barLastTargetSec: Long = 0L
     private val barTouchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
     private val barThumbGrabSlop: Float = context.dp(BAR_THUMB_GRAB_SLOP_DP).toFloat()
+    private val barGrabDecayPx: Float = context.dp(BAR_GRAB_DECAY_DP).toFloat()
 
     /** 全面屏挖孔安全区，避免全屏或停靠态顶栏频道名/时钟与底栏节目信息被摄像头孔压住 */
     private var cutoutLeft: Int = 0
@@ -778,14 +780,14 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 新流出画了：钉在提交处的圆球让位给实际进度。
-     * 页面在首帧回调里调；没 seek 提交过时是空操作。
+     * 新流出画或窗口内跳转就位：把钉在提交处的圆球无缝接管为真实进度，不弹回旧位置。
+     * 没 seek 提交过时是空操作。
      */
     fun dropSeekPreview() {
         handler.removeCallbacks(seekPreviewExpiryRunnable)
         if (!progressBar.hasSeekPreview) return
-        progressBar.setSeekPreview(null)
-        if (isShown) render()
+        progressBar.finishSeekAtPreview()
+        if (isShown) render(animateProgress = false)
     }
 
     /** 圆球钉在提交处的最长时限：正常起播 0.2~1.3 秒，超时是起播一直不来的兜底 */
@@ -872,8 +874,8 @@ class ProgramOverlay(private val context: Context) {
 
     /**
      * 手机拖动/点选进度条：
-     * - 按在圆球附近时立刻放大给反馈、不瞬移，拖过阈值后 1:1 跟手预览，松手即跳（原地轻触松手不重播）；
-     * - 点在进度条其他位置时圆球平滑滑向指尖，可继续拖动微调或直接松手跳转；
+     * - 按在圆球附近时立刻放大并保留抓取偏移（随拖动平滑消融），绝不反向突跳；原地轻触松手不误重载；
+     * - 点在进度条其他位置时圆球立刻落到指尖、1:1 跟手预览，松手按画面当前显示的目标时刻提交（无抬手偏移）；
      * - 不可回看或停靠/隐藏态直接放行，不拦截全屏手势。
      */
     private fun handleBarTouch(v: View, ev: MotionEvent): Boolean {
@@ -890,6 +892,7 @@ class ProgramOverlay(private val context: Context) {
                 val thumbX = originFraction * v.width.toFloat()
                 val grabbedThumb = abs(ev.x - thumbX) <= barThumbGrabSlop
                 barTouchDownX = ev.x
+                barGrabOffsetX = if (grabbedThumb) thumbX - ev.x else 0f
                 barGrabbedThumb = grabbedThumb
                 barMoved = !grabbedThumb
                 val initialTarget = if (grabbedThumb) {
@@ -898,10 +901,9 @@ class ProgramOverlay(private val context: Context) {
                     seekTargetForFraction((ev.x / v.width.toFloat()).coerceIn(0f, 1f))
                 }
                 barLastTargetSec = initialTarget
-                beginSeek(initialTarget, originSec = originSec, animate = !grabbedThumb)
+                beginSeek(initialTarget, originSec = originSec, animate = false)
                 if (!seekActive) {
-                    barGrabbedThumb = false
-                    barMoved = false
+                    resetBarTouchState()
                     return false
                 }
                 barDragging = true
@@ -913,16 +915,24 @@ class ProgramOverlay(private val context: Context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!barDragging || v.width <= 0) return true
-                if (!barMoved && abs(ev.x - barTouchDownX) > barTouchSlop) {
+                val travel = abs(ev.x - barTouchDownX)
+                if (!barMoved && travel > barTouchSlop) {
                     barMoved = true
                 }
                 if (barMoved) {
-                    val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
+                    val decay = if (barGrabOffsetX != 0f) {
+                        (1f - travel / barGrabDecayPx).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val effectiveX = ev.x + barGrabOffsetX * decay
+                    val fraction = (effectiveX / v.width.toFloat()).coerceIn(0f, 1f)
                     val target = seekTargetForFraction(fraction)
                     val now = ProgramGuide.nowSec()
                     val nearLive = isNearLiveEdge(target, now)
                     val atStart = target <= seekStartAtSec
-                    if (nearLive != barAtLiveEdge) {
+                    val crossedLiveEdge = nearLive != barAtLiveEdge
+                    if (crossedLiveEdge) {
                         barAtLiveEdge = nearLive
                         v.hapticTick()
                     } else if (atStart != barAtStart) {
@@ -930,7 +940,8 @@ class ProgramOverlay(private val context: Context) {
                         if (atStart) v.hapticTick()
                     }
                     barLastTargetSec = target
-                    previewSeek(target, animate = false)
+                    // 正常拖动 1:1 瞬时跟手；仅跨越 60 秒直播吸附边界时走短缓动，避免硬跳
+                    previewSeek(target, animate = crossedLiveEdge)
                 }
                 return true
             }
@@ -938,11 +949,8 @@ class ProgramOverlay(private val context: Context) {
                 v.parent?.requestDisallowInterceptTouchEvent(false)
                 if (barDragging) {
                     val shouldCommit = barMoved || !barGrabbedThumb
-                    val target = if (barMoved && v.width > 0) {
-                        seekTargetForFraction((ev.x / v.width.toFloat()).coerceIn(0f, 1f))
-                    } else {
-                        barLastTargetSec
-                    }
+                    // 直接提交抬手前屏幕上已瞄准的目标时刻，避免手指离屏瞬间的微小滚动导致回弹偏移
+                    val target = barLastTargetSec
                     resetBarTouchState()
                     if (shouldCommit) {
                         // 先结束 seek 态再立刻提交，进度条与圆球钉在松手位置并马上切流
@@ -966,6 +974,7 @@ class ProgramOverlay(private val context: Context) {
 
     private fun resetBarTouchState() {
         barDragging = false
+        barGrabOffsetX = 0f
         barGrabbedThumb = false
         barMoved = false
         barAtLiveEdge = false
@@ -1429,7 +1438,7 @@ class ProgramOverlay(private val context: Context) {
             (Color.blue(compact) + (Color.blue(full) - Color.blue(compact)) * fraction).roundToInt(),
         )
 
-    private fun render() {
+    private fun render(animateProgress: Boolean = true) {
         val channel = currentChannel ?: return
         val now = ProgramGuide.nowSec()
         val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
@@ -1489,7 +1498,14 @@ class ProgramOverlay(private val context: Context) {
         }
         isSeekable = seekable
         progressBar.setSeekable(seekable)
-        renderPrograms(current, next, nowForProgress, liveNowSec = now, tzOffsetMs = tzOffsetMs)
+        renderPrograms(
+            current = current,
+            next = next,
+            nowSec = nowForProgress,
+            liveNowSec = now,
+            tzOffsetMs = tzOffsetMs,
+            allowProgressAnimation = animateProgress,
+        )
     }
 
     private fun renderStatusBadge() {
@@ -1572,6 +1588,7 @@ class ProgramOverlay(private val context: Context) {
         nowSec: Long,
         liveNowSec: Long,
         tzOffsetMs: Int,
+        allowProgressAnimation: Boolean = true,
     ) {
         if (current == null && next == null) {
             bottomBar.visibility = View.GONE
@@ -1589,7 +1606,10 @@ class ProgramOverlay(private val context: Context) {
         }
 
         if (current != null) {
-            val animateProgress = isShown && bottomBar.visibility == View.VISIBLE && progressBar.visibility == View.VISIBLE
+            val animateProgress = allowProgressAnimation &&
+                isShown &&
+                bottomBar.visibility == View.VISIBLE &&
+                progressBar.visibility == View.VISIBLE
             programRow.visibility = View.VISIBLE
             progressBar.visibility = View.VISIBLE
             displayedProgramCache = current
@@ -1620,7 +1640,7 @@ class ProgramOverlay(private val context: Context) {
             progressBar.setLiveProgress(liveFraction)
             progressBar.setProgress(
                 computeProgress(current.startAt, current.durationSec, nowSec),
-                animate = animateProgress && !seekActive,
+                animate = animateProgress && !seekActive && !progressBar.hasSeekPreview,
             )
         } else {
             progressBar.cancelAnimation()
@@ -1723,7 +1743,8 @@ class ProgramOverlay(private val context: Context) {
         /** 32dp 触控视图内 4dp 细条居中（上下各 14dp），负边距还原 10dp/9dp 视觉间距 */
         private const val PROGRESS_TOP_MARGIN_DP = -4
         private const val SUB_BAR_TOP_MARGIN_DP = -5
-        private const val BAR_THUMB_GRAB_SLOP_DP = 24
+        private const val BAR_THUMB_GRAB_SLOP_DP = 20
+        private const val BAR_GRAB_DECAY_DP = 48
 
         private const val CHANNEL_TEXT_SP = 21f
         private const val BAR_SLIDE_DP = 12

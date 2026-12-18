@@ -2149,7 +2149,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             startAt = catchupProgramStartAtSec,
             durationSec = catchupProgramDurationSec,
         ) {
-            ((player.catchupStartAtSec ?: streamStart) - catchupProgramStartAtSec) + player.currentPositionSec
+            val activeStart = player.catchupStartAtSec
+            if (activeStart != null && activeStart == streamStart) {
+                (activeStart - catchupProgramStartAtSec) + player.currentPositionSec
+            } else {
+                // 新回看流尚未首帧出画时，不拿旧流的 currentPositionSec 乱加，直接对齐目标起点
+                streamStart - catchupProgramStartAtSec
+            }
         }
     }
 
