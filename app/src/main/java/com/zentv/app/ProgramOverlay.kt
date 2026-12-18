@@ -523,13 +523,12 @@ class ProgramOverlay(private val context: Context) {
             var lastLiveT = Int.MIN_VALUE
             var lastLiveR = Int.MIN_VALUE
             var lastLiveB = Int.MIN_VALUE
-            var lastLiveVisible = false
             liveActionView.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
                 val visible = liveActionView.visibility == View.VISIBLE && r > l
-                if (visible == lastLiveVisible && l == lastLiveL && t == lastLiveT && r == lastLiveR && b == lastLiveB) {
+                val hasDelegate = subBarSlot.touchDelegate != null
+                if (visible == hasDelegate && l == lastLiveL && t == lastLiveT && r == lastLiveR && b == lastLiveB) {
                     return@addOnLayoutChangeListener
                 }
-                lastLiveVisible = visible
                 lastLiveL = l
                 lastLiveT = t
                 lastLiveR = r
@@ -617,12 +616,13 @@ class ProgramOverlay(private val context: Context) {
 
     /** 隐藏态或停靠态关闭顶栏/底栏按钮的 clickable，避免常显时钟下透明控件吞掉点击手势 */
     private fun updateTouchInteractivity() {
-        if (context.isTv()) return
+        if (isTvDevice) return
         val topInteractive = infoAlpha >= 0.5f && dockFraction >= 0.5f
         channelTrigger.isClickable = topInteractive
         qualityBadgeView.isClickable = topInteractive
         statusBadgeView.isClickable = topInteractive
-        liveActionView.isClickable = infoAlpha >= 0.5f
+        val liveInteractive = dockedEdge != DockEdge.RIGHT || dockFraction >= 0.5f
+        liveActionView.isClickable = infoAlpha >= 0.5f && liveInteractive
     }
 
     /** 手机全屏浮层顶栏控件是否可响应点击（收起态与停靠预览态不抢点） */
@@ -1388,6 +1388,7 @@ class ProgramOverlay(private val context: Context) {
             icon.visibility = if (f >= 0.5f) View.VISIBLE else View.GONE
             icon.alpha = ((f - 0.5f) * 2f).coerceIn(0f, 1f)
         }
+        updateLiveActionVisibility()
         progressBar.setIdleThumbVisible(f >= 0.5f)
         // 停靠到某侧面板旁时该侧已由面板让开挖孔；展开回全屏时按进度平滑补齐两侧安全区
         val extraLeft = if (dockedEdge == DockEdge.LEFT) (cutoutLeft * f).roundToInt() else cutoutLeft
@@ -1596,7 +1597,6 @@ class ProgramOverlay(private val context: Context) {
             seekLabelView.text = seekLabelCache
             seekLabelView.visibility = View.VISIBLE
             nextProgramView.visibility = View.INVISIBLE
-            liveActionView.visibility = View.GONE
         } else {
             seekLabelView.visibility = View.GONE
             if (next != null) {
@@ -1613,7 +1613,29 @@ class ProgramOverlay(private val context: Context) {
                 renderedNextKey = null
                 nextProgramView.visibility = View.INVISIBLE
             }
-            liveActionView.visibility = if (catchup != null) View.VISIBLE else View.GONE
+        }
+        updateLiveActionVisibility()
+    }
+
+    /**
+     * 手机端右侧节目单展开时，头部右上角已有常驻「回到直播」，底部重复入口随停靠收起，
+     * 全屏（或左侧选台栏展开）时再显示底部入口；电视端始终保留「返回键观看直播」提示。
+     */
+    private fun updateLiveActionVisibility() {
+        if (seekActive || catchup == null) {
+            liveActionView.visibility = View.GONE
+            liveActionView.alpha = 1f
+            if (!isTvDevice) subBarSlot.touchDelegate = null
+            return
+        }
+        if (!isTvDevice && dockedEdge == DockEdge.RIGHT) {
+            val visible = dockFraction >= 0.5f
+            liveActionView.visibility = if (visible) View.VISIBLE else View.GONE
+            liveActionView.alpha = ((dockFraction - 0.5f) * 2f).coerceIn(0f, 1f)
+            if (!visible) subBarSlot.touchDelegate = null
+        } else {
+            liveActionView.visibility = View.VISIBLE
+            liveActionView.alpha = 1f
         }
     }
 
