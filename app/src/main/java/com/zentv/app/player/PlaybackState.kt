@@ -330,6 +330,26 @@ internal object VkeyRenewal {
      */
     fun catchupAdvanceSec(intervalSec: Long): Long =
         intervalSec * RENEW_AT_MILLIS_PER_SECOND / 1000
+
+    /** 取消在途切换 / 回退旧流时，按原续期截止点计算剩余等待时长；没有安排过续期返回 -1 */
+    fun remainingDelayMs(renewAtUptimeMs: Long, nowUptimeMs: Long): Long {
+        if (renewAtUptimeMs <= 0L) return -1L
+        return (renewAtUptimeMs - nowUptimeMs).coerceAtLeast(PrefetchPolicy.MIN_RENEW_DELAY_MS)
+    }
+}
+
+/** 回看窗口内跳转判定：目标时刻落在当前已加载的 VOD 时长内时直接 seekTo，免去重新取流与改写列表 */
+internal object CatchupSeekWindow {
+    /** 距离 VOD 末尾至少留这么多余量，免得一跳就触到 EXT-X-ENDLIST 立刻结束 */
+    const val TAIL_MARGIN_MS = 5_000L
+
+    /** 返回在当前流里的毫秒偏移；不在窗口内返回 null */
+    fun inWindowOffsetMs(streamStartSec: Long, targetSec: Long, durationMs: Long): Long? {
+        if (durationMs <= TAIL_MARGIN_MS) return null
+        val offsetMs = (targetSec - streamStartSec) * 1000L
+        if (offsetMs < 0L || offsetMs > durationMs - TAIL_MARGIN_MS) return null
+        return offsetMs
+    }
 }
 
 /**

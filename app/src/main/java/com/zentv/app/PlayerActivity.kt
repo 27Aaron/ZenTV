@@ -404,7 +404,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_SNAP_BACK_MS)
             },
         )
-        created.setWatchingCatchup(catchupStreamStartAtSec)
+        created.setWatchingCatchup(currentCatchupTimeSec())
         created.setCutoutInsets(cutoutRight, cutoutTop, cutoutBottom)
         guideHost.addView(created.view, fullScreenParams())
         created.updateLayoutForScreenWidth(rootView.width)
@@ -822,7 +822,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                     levelIndicator.hide()
                                     hideCardIf(CardKind.TRANSIENT)
                                     guideDragging = true
-                                    guide.beginPullOpen(channel, catchupStreamStartAtSec)
+                                    guide.beginPullOpen(channel, currentCatchupTimeSec())
                                     programOverlay.beginPullDock(
                                         guide.panelWidth,
                                         channel,
@@ -1432,8 +1432,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         showProgramOverlay(channel)
         beginSwitchHint("切换画质…")
-        // 回看中换画质会把当前位置折成新的流起点，页面侧同步折算，进度条才不会往回跳
-        foldCatchupPosition()
+        // NativePlayer.switchQuality 内部会按播放位置折算新起点，并在新流挂上后通过 onCatchupStreamApplied 回传；
+        // 这里不再提前修改 catchupStreamStartAtSec，免得换画质失败回退或中途退后台时被重复累加一次位置
         player.switchQuality(fn)
     }
 
@@ -1858,7 +1858,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             drawerDragging = false
         }
         val channel = channels.getOrNull(channelIndex) ?: return
-        ensureGuidePanel().open(channel, catchupStreamStartAtSec)
+        ensureGuidePanel().open(channel, currentCatchupTimeSec())
     }
 
     // ---------- 回看进度模式（遥控器左右键、手机拖进度条圆球） ----------
@@ -1956,6 +1956,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         val prog = programOverlay.displayedProgram()
+        if (isPlaying && player.channel?.pid == channel.pid && player.seekCatchup(targetSec)) {
+            // 目标落在当前回看 VOD 播放列表内：直接 seekTo，不重新取流也不重建 16384 片列表；
+            // 流基址仍保持 player.catchupStartAtSec，进度条靠 base + player.currentPositionSec 自然对齐
+            catchupStreamStartAtSec = player.catchupStartAtSec
+            catchupTitle = prog?.title.orEmpty()
+            catchupProgramStartAtSec = prog?.startAt ?: targetSec
+            catchupProgramDurationSec = prog?.durationSec ?: 0
+            bindCatchupOverlay()
+            guidePanel?.setWatchingCatchup(targetSec)
+            ensureCatchupGuide()
+            programOverlay.dropSeekPreview()
+            showProgramOverlay(channel)
+            return
+        }
         if (catchupStreamStartAtSec != null) {
             Log.d(TAG, "catchup seek -> from $catchupStreamStartAtSec to $targetSec")
         } else {
@@ -2360,6 +2374,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         guideDragging = false
         cancelDelayedRetry()
         retryBackoff.reset()
+        if (isPlaying && player.channel?.pid == channel.pid && player.seekCatchup(program.startAt)) {
+            catchupStreamStartAtSec = player.catchupStartAtSec
+            catchupTitle = program.title
+            catchupProgramStartAtSec = program.startAt
+            catchupProgramDurationSec = program.durationSec
+            bindCatchupOverlay()
+            guidePanel?.setWatchingCatchup(program.startAt)
+            ensureCatchupGuide()
+            programOverlay.dropSeekPreview()
+            showProgramOverlay(channel)
+            Log.d(TAG, "catchup in-window -> ${channel.name} 「${program.title}」from ${program.startAt}")
+            return
+        }
         catchupStreamStartAtSec = program.startAt
         catchupTitle = program.title
         catchupProgramStartAtSec = program.startAt
@@ -2428,14 +2455,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 重连、退后台之前把已播到的位置折进回看起点：接着刚才的地方看，不回到片头 */
+    /** 当前回看实际播到的时刻（服务器时间，秒）；普通直播为 null */
+    private fun currentCatchupTimeSec(): Long? = catchupStreamStartAtSec?.let { start ->
+        (player.catchupStartAtSec ?: start) + player.currentPositionSec.coerceAtLeast(0L)
+    }
+
+    /** 重连、退后台之前把已播到的位置折进回看起点：以播放器真实流基址为准，保证多次调用幂等不重复累加 */
     private fun foldCatchupPosition() {
-        val startAt = catchupStreamStartAtSec ?: return
+        if (catchupStreamStartAtSec == null) return
+        val base = player.catchupStartAtSec ?: return
         val pos = player.currentPositionSec
         // 更短的零头不值得折，直接从上次的起点重连
         if (pos < CATCHUP_FOLD_MIN_POS_SEC) return
         Log.d(TAG, "catchup fold position: +${pos}s")
-        catchupStreamStartAtSec = startAt + pos
+        catchupStreamStartAtSec = base + pos
         bindCatchupOverlay()
         guidePanel?.setWatchingCatchup(catchupStreamStartAtSec)
     }

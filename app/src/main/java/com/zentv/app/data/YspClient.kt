@@ -206,7 +206,11 @@ object YspClient {
         }
     }
 
-    /** 校准服务器时间；最近对过就直接外推，取不到沿用上次结果并短暂退避。 */
+    /**
+     * 校准服务器时间。
+     * 首次尚无基准时同步请求（老盒子系统时钟常错，首路流必须先拿到正确服务器时间）；
+     * 一旦拿过基准，过期后直接用单调时钟外推并转到后台异步重校，不再每 10 分钟阻塞换台。
+     */
     fun serverTime(): Long {
         val nowMs = SystemClock.elapsedRealtime()
         val known = calibration
@@ -216,39 +220,53 @@ object YspClient {
         if (checktimeFailedAtMs >= 0L && nowMs - checktimeFailedAtMs < CHECKTIME_BACKOFF_MS) {
             return serverNowSec()
         }
+        val currentKnown: Calibration?
         synchronized(this) {
             val now = SystemClock.elapsedRealtime()
             val current = calibration
             if (current != null && now - current.elapsedMs < CALIBRATION_VALID_MS) return serverNowSec()
             val failedAt = checktimeFailedAtMs
             if (failedAt >= 0L && now - failedAt < CHECKTIME_BACKOFF_MS) return serverNowSec()
-            // 已经有一个线程在请求 checktime：它最多要花 QUICK_TIMEOUT 那么久，
-            // 别让换台在锁上陪它等；用上一次校准外推（没有就用本地时间），下一次换台就能用上新结果
+            // 已经有一个线程在请求 checktime：别让换台在锁上等网络，直接沿用外推时间
             if (calibrating) return serverNowSec()
             calibrating = true
+            currentKnown = current
         }
-        return try {
-            val body = Http.get(
-                CHECKTIME.format(CKey.guid, Math.random().toString()),
-                Http.QUICK_TIMEOUT_MS,
-            )
-            val t = JSONObject(body).optLong("t", 0L)
-            if (isValidServerTime(t)) {
-                calibration = Calibration(t, SystemClock.elapsedRealtime())
-                checktimeFailedAtMs = -1L
-                t
-            } else {
-                checktimeFailedAtMs = SystemClock.elapsedRealtime()
-                Log.w(TAG, "checktime returned t=$t, " + fallbackSource(known))
-                serverNowSec()
+        if (currentKnown != null) {
+            try {
+                Thread({ fetchServerTime(currentKnown) }, "ysp-checktime").apply {
+                    isDaemon = true
+                }.start()
+            } catch (t: Throwable) {
+                calibrating = false
+                Log.w(TAG, "async checktime spawn failed, use last calibration", t)
             }
-        } catch (e: Exception) {
-            checktimeFailedAtMs = SystemClock.elapsedRealtime()
-            Log.w(TAG, "checktime failed, " + fallbackSource(known), e)
-            serverNowSec()
-        } finally {
-            calibrating = false
+            return serverNowSec()
         }
+        return fetchServerTime(null)
+    }
+
+    private fun fetchServerTime(known: Calibration?): Long = try {
+        val body = Http.get(
+            CHECKTIME.format(CKey.guid, Math.random().toString()),
+            Http.QUICK_TIMEOUT_MS,
+        )
+        val t = JSONObject(body).optLong("t", 0L)
+        if (isValidServerTime(t)) {
+            calibration = Calibration(t, SystemClock.elapsedRealtime())
+            checktimeFailedAtMs = -1L
+            t
+        } else {
+            checktimeFailedAtMs = SystemClock.elapsedRealtime()
+            Log.w(TAG, "checktime returned t=$t, " + fallbackSource(known))
+            serverNowSec()
+        }
+    } catch (e: Exception) {
+        checktimeFailedAtMs = SystemClock.elapsedRealtime()
+        Log.w(TAG, "checktime failed, " + fallbackSource(known), e)
+        serverNowSec()
+    } finally {
+        calibrating = false
     }
 
     private fun fallbackSource(known: Calibration?): String =

@@ -313,4 +313,32 @@ class PlaybackStateMachineTest {
         // 窗口内的正常回看点：原样收下
         assertEquals(now - 7200, IntentSanitizer.sanitizePlaybacktime(" ${now - 7200} ", now))
     }
+
+    @Test
+    fun vkeyRenewalRemainingDelayRespectsExistingDeadline() {
+        assertEquals(-1L, VkeyRenewal.remainingDelayMs(-1L, 10_000L))
+        assertEquals(-1L, VkeyRenewal.remainingDelayMs(0L, 10_000L))
+        assertEquals(50_000L, VkeyRenewal.remainingDelayMs(60_000L, 10_000L))
+        // 截止点已近或已过：至少留 MIN_RENEW_DELAY_MS，避免立刻风暴重试
+        assertEquals(PrefetchPolicy.MIN_RENEW_DELAY_MS, VkeyRenewal.remainingDelayMs(12_000L, 10_000L))
+        assertEquals(PrefetchPolicy.MIN_RENEW_DELAY_MS, VkeyRenewal.remainingDelayMs(5_000L, 10_000L))
+    }
+
+    @Test
+    fun catchupSeekWindowAcceptsOnlyOffsetsInsideLoadedVod() {
+        val start = 1_796_702_400L
+        val durMs = 3_600_000L // 1 小时
+        // 早于当前流起点：不在窗口内，需重新取流
+        assertNull(CatchupSeekWindow.inWindowOffsetMs(start, start - 1, durMs))
+        // 起点和中间位置：返回精确毫秒偏移
+        assertEquals(0L, CatchupSeekWindow.inWindowOffsetMs(start, start, durMs))
+        assertEquals(600_000L, CatchupSeekWindow.inWindowOffsetMs(start, start + 600, durMs))
+        // 紧贴末尾（留出 TAIL_MARGIN_MS 余量）：刚好允许与超出 1 秒
+        val maxTargetSec = start + (durMs - CatchupSeekWindow.TAIL_MARGIN_MS) / 1000L
+        assertEquals(durMs - CatchupSeekWindow.TAIL_MARGIN_MS, CatchupSeekWindow.inWindowOffsetMs(start, maxTargetSec, durMs))
+        assertNull(CatchupSeekWindow.inWindowOffsetMs(start, maxTargetSec + 1, durMs))
+        // 时长过短或未就绪
+        assertNull(CatchupSeekWindow.inWindowOffsetMs(start, start, CatchupSeekWindow.TAIL_MARGIN_MS))
+        assertNull(CatchupSeekWindow.inWindowOffsetMs(start, start, 0L))
+    }
 }

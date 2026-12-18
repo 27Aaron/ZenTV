@@ -46,11 +46,17 @@ class CatchupPlaylistRewriterTest {
         val utcMs = CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T04:00:00Z")
         val utcFractionMs = CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T04:00:00.000Z")
         val plus08FractionMs = CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T12:00:06.500+08:00")
+        val microsecCompactOffset = CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T12:00:06.500123+0800")
+        val singleDigitFrac = CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T04:00:00.5Z")
         assertEquals(ANCHOR_MS, utcMs)
         assertEquals(ANCHOR_MS, utcFractionMs)
         assertEquals(ANCHOR_MS + 6_500, plus08FractionMs)
+        assertEquals(ANCHOR_MS + 6_500, microsecCompactOffset)
+        assertEquals(ANCHOR_MS + 500, singleDigitFrac)
         assertNull(CatchupPlaylistRewriter.parseProgramDateTime("not-a-date"))
         assertNull(CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08 12:00:00"))
+        assertNull(CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T12:00:00+25:00"))
+        assertNull(CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T12:00:00+08:60"))
     }
 
     @Test
@@ -144,5 +150,48 @@ class CatchupPlaylistRewriterTest {
             "https://other.example/c.ts",
             CatchupPlaylistRewriter.absolutize("https://other.example/c.ts", playlistUri),
         )
+        // 查询串里带 base64 斜杠（estid/revoi）时不能把相对路径拼进 query
+        assertEquals(
+            "http://cdn.example/a/83vod/0-47-1.ts?timeshift=1",
+            CatchupPlaylistRewriter.absolutize(
+                "83vod/0-47-1.ts?timeshift=1",
+                "http://cdn.example/a/list.m3u8?estid=abc/def+ghi=&revoi=x/y#frag",
+            ),
+        )
+        assertEquals(
+            "http://cdn.example/x/b.ts",
+            CatchupPlaylistRewriter.absolutize("/x/b.ts", "http://cdn.example?estid=a/b"),
+        )
+    }
+
+    @Test
+    fun rewritePreservesBasePathWhenPlaylistQueryHasSlashes() {
+        val startAtSec = ANCHOR_MS / 1000
+        val rewriter = CatchupPlaylistRewriter(startAtSec) { NOW_SEC }
+        val queryWithSlashes = "$playlistUri?estid=zg+Ym/3rN==&revoi=a/b/c"
+        val result = rewriter.rewrite(upstream().toByteArray(), queryWithSlashes)
+        assertFalse(result.atLiveEdge)
+        val text = String(result.bytes, Charsets.UTF_8)
+        assertTrue(text.contains("http://cdn.example/tcloud/abc/83vod/path/0-47-1786988000.ts?timeshift=1&starttime=1"))
+        assertTrue(text.contains("http://cdn.example/tcloud/abc/83vod/path/0-47-1786987999.ts?timeshift=1&starttime=1"))
+        assertFalse("相对分片地址绝不能落进播放列表查询串里", text.contains("estid="))
+    }
+
+    @Test
+    fun passesThroughWhenTemplateLacksSequencePattern() {
+        val noSeq = buildList {
+            add("#EXTM3U")
+            add("#EXT-X-VERSION:3")
+            add("#EXT-X-TARGETDURATION:10")
+            add("#EXT-X-MEDIA-SEQUENCE:100")
+            add("#EXT-X-PROGRAM-DATE-TIME:2026-12-08T12:00:00+08:00")
+            add("#EXTINF:6.000,")
+            add("chunk_without_dash.ts")
+        }.joinToString("\n") + "\n"
+        val bytes = noSeq.toByteArray()
+        val rewriter = CatchupPlaylistRewriter(ANCHOR_MS / 1000) { NOW_SEC }
+        val result = rewriter.rewrite(bytes, playlistUri)
+        assertTrue(result.atLiveEdge)
+        assertTrue(bytes.contentEquals(result.bytes))
     }
 }
