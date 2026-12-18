@@ -179,6 +179,7 @@ class ProgramOverlay(private val context: Context) {
     private var seekActive: Boolean = false
     private var seekStartAtSec: Long = 0
     private var seekEndAtSec: Long = 0
+    private var seekOriginAtSec: Long = 0
     private var lastSeekEffectiveSec: Long = Long.MIN_VALUE
     private var seekLabelCache: CharSequence = ""
     private val isTvDevice: Boolean = context.isTv()
@@ -745,33 +746,34 @@ class ProgramOverlay(private val context: Context) {
 
     /**
      * 进入进度模式：副行换成目标时刻标签，浮层暂停自动淡出。
-     * 可拖范围是这档节目的 [片头, min(节目尾, 现在)]；拉到直播边缘（现在 − 60 秒以内）即视为回到正常直播。
+     * 可拖范围是这档节目的 [片头, min(节目尾, 现在)]；拉到直播边缘（距直播不足 60 秒）即视为回到正常直播。
      */
-    fun beginSeek(targetSec: Long) {
+    fun beginSeek(targetSec: Long, originSec: Long? = null, animate: Boolean = false) {
         if (!isSeekable) return
         val prog = displayedProgramCache ?: return
         val now = ProgramGuide.nowSec()
         seekStartAtSec = prog.startAt
         seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
         if (seekEndAtSec <= seekStartAtSec) return
+        seekOriginAtSec = (originSec ?: catchup?.positionSec() ?: now).coerceIn(seekStartAtSec, seekEndAtSec)
         seekActive = true
         // 移动/拖动期间浮层不能自己淡掉；进度模式也不许无限期挂着，球冻在旧位置太久会被误提交
         handler.removeCallbacks(autoHideRunnable)
         armSeekIdleTimer()
-        applySeek(targetSec)
+        applySeek(targetSec, animate = animate)
         render()
     }
 
     /** 移动圆球（遥控器左右键或拖动途中），目标时刻夹在可拖范围里 */
-    fun previewSeek(targetSec: Long) {
+    fun previewSeek(targetSec: Long, animate: Boolean = false) {
         if (!seekActive) return
         armSeekIdleTimer()
-        applySeek(targetSec)
+        applySeek(targetSec, animate = animate)
     }
 
     /**
      * 结束进度模式：[committed] 时圆球钉在提交处，盖住旧流还没让位的进度残值，
-     * 新流首帧（[dropSeekPreview]）或超时后让位给实际进度；未提交则立刻弹回。
+     * 新流首帧（[dropSeekPreview]）或超时后让位给实际进度；未提交则平滑弹回。
      */
     fun endSeek(committed: Boolean) {
         if (!seekActive) return
@@ -781,7 +783,7 @@ class ProgramOverlay(private val context: Context) {
         if (committed) {
             handler.postDelayed(seekPreviewExpiryRunnable, SEEK_PREVIEW_MAX_MS)
         } else {
-            progressBar.setSeekPreview(null)
+            progressBar.setSeekPreview(null, animate = true)
         }
         lastSeekEffectiveSec = Long.MIN_VALUE
         if (isShown) {
@@ -822,7 +824,7 @@ class ProgramOverlay(private val context: Context) {
         handler.postDelayed(seekIdleRunnable, SEEK_IDLE_TIMEOUT_MS)
     }
 
-    private fun applySeek(targetSec: Long) {
+    private fun applySeek(targetSec: Long, animate: Boolean = false) {
         val prog = displayedProgramCache ?: return
         val now = ProgramGuide.nowSec()
         seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
@@ -831,10 +833,10 @@ class ProgramOverlay(private val context: Context) {
         val effective = if (isNearLiveEdge(clamped, now)) seekEndAtSec else clamped
         val fraction = ((effective - prog.startAt).toFloat() / prog.durationSec.coerceAtLeast(1L))
             .coerceIn(0f, 1f)
-        progressBar.setSeekPreview(fraction)
+        progressBar.setSeekPreview(fraction, animate = animate)
         if (effective != lastSeekEffectiveSec) {
             lastSeekEffectiveSec = effective
-            seekLabelCache = buildSeekLabel(effective, now)
+            seekLabelCache = buildSeekLabel(effective, seekOriginAtSec, now)
             seekLabelView.text = seekLabelCache
         }
     }
@@ -849,15 +851,15 @@ class ProgramOverlay(private val context: Context) {
         return if (isNearLiveEdge(raw, now)) seekEndAtSec else raw
     }
 
-    /** 目标时刻标签：到直播边时提示「回到直播」，回看区间显示红字时刻 + 距直播时长 */
-    private fun buildSeekLabel(targetSec: Long, nowSec: Long): CharSequence {
+    /** 目标时刻标签：到直播边提示「回到直播 · 实时画面」，回看区间显示红字时刻 + 精确相对偏移 */
+    private fun buildSeekLabel(targetSec: Long, originSec: Long, nowSec: Long): CharSequence {
         if (isNearLiveEdge(targetSec, nowSec)) {
             val sb = SpannableStringBuilder("回到直播")
             sb.setSpan(ForegroundColorSpan(FILL_START_COLOR), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.append("  ")
             val textStart = sb.length
-            sb.append("已到达最新进度")
+            sb.append("实时画面")
             sb.setSpan(ForegroundColorSpan(NEXT_TITLE_COLOR), textStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             return sb
         }
@@ -868,16 +870,17 @@ class ProgramOverlay(private val context: Context) {
         val lag = (nowSec - targetSec).coerceAtLeast(0L)
         sb.append("  ")
         val textStart = sb.length
-        sb.append(
+        if (isNearLiveEdge(originSec, nowSec)) {
+            sb.append("回退 ").append(formatRelativeDuration(lag))
+        } else {
+            val delta = targetSec - originSec
             when {
-                lag < 3600L -> "落后直播 ${lag / 60L} 分钟"
-                else -> {
-                    val hours = lag / 3600L
-                    val minutes = lag % 3600L / 60L
-                    if (minutes == 0L) "落后直播 $hours 小时" else "落后直播 $hours 小时 $minutes 分钟"
-                }
-            },
-        )
+                delta < 0L -> sb.append("回退 ").append(formatRelativeDuration(-delta))
+                delta > 0L -> sb.append("快进 ").append(formatRelativeDuration(delta))
+                else -> sb.append("当前位置")
+            }
+            sb.append(" · 落后直播 ").append(formatLagDuration(lag))
+        }
         sb.setSpan(ForegroundColorSpan(NEXT_TITLE_COLOR), textStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         return sb
     }
@@ -1730,7 +1733,7 @@ class ProgramOverlay(private val context: Context) {
         private const val TRACK_COLOR = 0x4DFFFFFF
         private const val TRACK_DOCKED_COLOR = 0xFF262626.toInt()
         private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
-        private const val SEEK_HINT_TV = "左右键调整 · 松手生效 · 返回取消"
+        private const val SEEK_HINT_TV = "左右调整 · 确定/停顿生效 · 返回取消"
         private const val BAR_TOUCH_TOP_PAD_DP = 14
         private const val BAR_TOUCH_BOTTOM_PAD_DP = 8
 
@@ -1761,7 +1764,35 @@ class ProgramOverlay(private val context: Context) {
 
         /** 目标时刻是否已经进入直播边缘（距直播不足 60 秒）：松手/确认即回到正常直播 */
         internal fun isNearLiveEdge(targetSec: Long, nowSec: Long): Boolean =
-            targetSec >= nowSec - IntentSanitizer.CATCHUP_MIN_LAG_SEC
+            targetSec > nowSec - IntentSanitizer.CATCHUP_MIN_LAG_SEC
+
+        /** 精确到秒的相对时长，单按 ±10 秒也能立刻看到变化 */
+        internal fun formatRelativeDuration(seconds: Long): String {
+            val s = seconds.coerceAtLeast(0L)
+            val hours = s / 3600L
+            val minutes = (s % 3600L) / 60L
+            val secs = s % 60L
+            return when {
+                hours > 0L -> when {
+                    minutes == 0L && secs == 0L -> "$hours 小时"
+                    secs == 0L -> "$hours 小时 $minutes 分钟"
+                    else -> "$hours 小时 $minutes 分 $secs 秒"
+                }
+                minutes > 0L -> if (secs == 0L) "$minutes 分钟" else "$minutes 分 $secs 秒"
+                else -> "$secs 秒"
+            }
+        }
+
+        private fun formatLagDuration(seconds: Long): String {
+            val s = seconds.coerceAtLeast(0L)
+            return if (s < 3600L) {
+                "${(s / 60L).coerceAtLeast(1L)} 分钟"
+            } else {
+                val hours = s / 3600L
+                val minutes = s % 3600L / 60L
+                if (minutes == 0L) "$hours 小时" else "$hours 小时 $minutes 分钟"
+            }
+        }
 
         /** 本地时区的「时:分:秒」，seek 模式下每按一次 ±10 秒都能看清变化 */
         internal fun formatClockWithSeconds(epochSec: Long, tzOffsetMs: Int): String {

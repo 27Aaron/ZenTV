@@ -282,15 +282,23 @@ class PlaybackStateMachineTest {
     }
 
     @Test
-    fun seekStepsAccelerateWithKeyRepeat() {
-        // 按下 ±10 秒；按住连发 ±30，更久 ±60
-        assertEquals(10L, SeekSteps.stepSec(0))
-        assertEquals(30L, SeekSteps.stepSec(1))
-        assertEquals(30L, SeekSteps.stepSec(5))
-        assertEquals(60L, SeekSteps.stepSec(6))
-        assertEquals(60L, SeekSteps.stepSec(40))
-        // 异常输入按「按下」处理
-        assertEquals(10L, SeekSteps.stepSec(-3))
+    fun seekStepsAccelerateByHoldDurationAndCapForShortPrograms() {
+        // 2 小时节目（7200 秒）：长按按真实时长分档平缓提速（6 / 18 / 36 / 60 秒每 100ms）
+        assertEquals(6L, SeekSteps.holdStepSec(0L, 7_200L))
+        assertEquals(6L, SeekSteps.holdStepSec(999L, 7_200L))
+        assertEquals(18L, SeekSteps.holdStepSec(1_000L, 7_200L))
+        assertEquals(18L, SeekSteps.holdStepSec(2_499L, 7_200L))
+        assertEquals(36L, SeekSteps.holdStepSec(2_500L, 7_200L))
+        assertEquals(60L, SeekSteps.holdStepSec(4_000L, 7_200L))
+        // 10 分钟短节目（600 秒）：上限封在 6 秒/步（1 分钟/秒），不会半秒撞到片头
+        assertEquals(6L, SeekSteps.holdStepSec(0L, 600L))
+        assertEquals(6L, SeekSteps.holdStepSec(5_000L, 600L))
+        // 30 分钟节目（1800 秒）：上限 18 秒/步（3 分钟/秒）
+        assertEquals(18L, SeekSteps.holdStepSec(5_000L, 1_800L))
+        // 极短节目仍有最低步长兜底
+        assertEquals(5L, SeekSteps.holdStepSec(3_000L, 200L))
+        // 时长未知时直接按基础分档
+        assertEquals(36L, SeekSteps.holdStepSec(3_000L, 0L))
     }
 
     @Test
