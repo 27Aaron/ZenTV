@@ -1603,7 +1603,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val now = YspClient.serverNowSec()
         val prog = programOverlay.displayedProgram()
         if (prog != null) {
-            seekEndSec = minOf(prog.startAt + prog.durationSec, now)
+            seekStartSec = prog.startAt
+            seekEndSec = minOf(prog.startAt + prog.durationSec, now).coerceAtLeast(seekStartSec)
+        } else if (seekEndSec < seekStartSec) {
+            seekEndSec = seekStartSec
         }
         val next = if (direction < 0 && ProgramOverlay.isNearLiveEdge(seekTargetSec, now)) {
             // 从直播边缘往回退：先落到「落后直播 1 分钟」的最近可回看点
