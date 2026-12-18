@@ -1,9 +1,19 @@
 package com.zentv.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class TypographyTest {
+
+    @Test
+    fun formatCachesRepeatedPureLookups() {
+        val first = Typography.format("江苏卫视")
+        val second = Typography.format("江苏卫视")
+        assertEquals("江苏卫视", first)
+        assertSame(first, second)
+        assertEquals("", Typography.format(""))
+    }
 
     @Test
     fun insertsSpaceBetweenCjkAndLatinOrDigits() {

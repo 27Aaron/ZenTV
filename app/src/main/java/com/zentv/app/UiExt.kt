@@ -16,16 +16,23 @@ import android.view.WindowInsetsController
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
 
+/** 硬件特性在进程生命周期内不变，缓存一次避免按键音效/浮层刷新热路径反复走 PackageManager Binder IPC */
+@Volatile
+private var cachedHardwareTv: Boolean? = null
+
 /**
  * 是不是电视（盒子、电视一体机）：主要靠遥控器操作。
  *
  * 不能只看有没有触屏：电视和不少盒子也声明了触屏，遥控器才是主要操作方式；
  * 没有触屏的设备也只能靠遥控器或按键操作。
  */
-fun Context.isTv(): Boolean =
-    !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) ||
-        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-        runsTelevisionInterface()
+fun Context.isTv(): Boolean {
+    val hwTv = cachedHardwareTv ?: (
+        !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        ).also { cachedHardwareTv = it }
+    return hwTv || runsTelevisionInterface()
+}
 
 /** 系统是不是按电视界面在跑（桌面、设置都是电视那一套） */
 private fun Context.runsTelevisionInterface(): Boolean =

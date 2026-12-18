@@ -2,9 +2,20 @@ package com.zentv.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.TimeZone
 
-/** 回看节目单按天跳转（左右键）的边界行为测试。 */
+/** 回看节目单按天跳转（左右键）与日期分组标题的边界行为测试。 */
 class CatchupPanelTest {
+
+    @Test
+    fun formatDayLabelDistinguishesTodayYesterdayAndOlderDays() {
+        val tz = TimeZone.getTimeZone("GMT+8")
+        // 2026-12-08 12:00:00 +08:00（周二）
+        val todayNoon = 1_796_702_400L
+        assertEquals("今天 · 12月8日", CatchupPanel.formatDayLabel(todayNoon, todayNoon, tz))
+        assertEquals("昨天 · 12月7日", CatchupPanel.formatDayLabel(todayNoon - 86_400L, todayNoon, tz))
+        assertEquals("12月6日 周日", CatchupPanel.formatDayLabel(todayNoon - 2 * 86_400L, todayNoon, tz))
+    }
 
     @Test
     fun stepDayMovesToFirstSelectableRowOfAdjacentDay() {

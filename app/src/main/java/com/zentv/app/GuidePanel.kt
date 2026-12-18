@@ -341,7 +341,7 @@ internal class GuidePanel(
     fun destroy() {
         resetSwipeGesture()
         panel.animate().cancel()
-        catchupPanel.setVisible(false)
+        catchupPanel.destroy()
         isOpen = false
     }
 

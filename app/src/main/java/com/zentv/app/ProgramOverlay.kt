@@ -187,7 +187,17 @@ class ProgramOverlay(private val context: Context) {
     private var seekActive: Boolean = false
     private var seekStartAtSec: Long = 0
     private var seekEndAtSec: Long = 0
+    private var lastSeekEffectiveSec: Long = Long.MIN_VALUE
     private var seekLabelCache: CharSequence = ""
+    private val isTvDevice: Boolean = context.isTv()
+
+    /** 避免 15 秒刷新 / 拖动期间对未变化的文案重复排版与 setText */
+    private var renderedChannelName: String? = null
+    private var renderedQualityName: String? = null
+    private var renderedClockText: String? = null
+    private var renderedProgramTitle: String? = null
+    private var renderedProgramTime: String? = null
+    private var renderedNextKey: String? = null
 
     /** 手机拖进度条用 */
     private var barTouchDownX: Float = 0f
@@ -509,9 +519,23 @@ class ProgramOverlay(private val context: Context) {
 
         // 手机上「回到直播」无边框、不占额外行高，用副行的 TouchDelegate 扩大点击热区，
         // 与 bottomBar 上挂给进度条的 TouchDelegate 互不干扰
-        if (!context.isTv()) {
+        if (!isTvDevice) {
+            var lastLiveL = Int.MIN_VALUE
+            var lastLiveT = Int.MIN_VALUE
+            var lastLiveR = Int.MIN_VALUE
+            var lastLiveB = Int.MIN_VALUE
+            var lastLiveVisible = false
             liveActionView.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
-                if (liveActionView.visibility == View.VISIBLE && r > l) {
+                val visible = liveActionView.visibility == View.VISIBLE && r > l
+                if (visible == lastLiveVisible && l == lastLiveL && t == lastLiveT && r == lastLiveR && b == lastLiveB) {
+                    return@addOnLayoutChangeListener
+                }
+                lastLiveVisible = visible
+                lastLiveL = l
+                lastLiveT = t
+                lastLiveR = r
+                lastLiveB = b
+                if (visible) {
                     val hPad = context.dp(12)
                     val vPad = context.dp(10)
                     subBarSlot.touchDelegate = TouchDelegate(Rect(l - hPad, t - vPad, r + hPad, b + vPad), liveActionView)
@@ -522,7 +546,18 @@ class ProgramOverlay(private val context: Context) {
         }
 
         // 进度条只有 4dp 高，触摸热区朝上下放宽；向下留到副行之前，避免跟「回到直播」抢点
+        var lastBarL = Int.MIN_VALUE
+        var lastBarT = Int.MIN_VALUE
+        var lastBarR = Int.MIN_VALUE
+        var lastBarB = Int.MIN_VALUE
         progressBar.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            if (l == lastBarL && t == lastBarT && r == lastBarR && b == lastBarB) {
+                return@addOnLayoutChangeListener
+            }
+            lastBarL = l
+            lastBarT = t
+            lastBarR = r
+            lastBarB = b
             val topPad = context.dp(BAR_TOUCH_TOP_PAD_DP)
             val bottomPad = context.dp(BAR_TOUCH_BOTTOM_PAD_DP)
             val hitRect = Rect(l, t - topPad, r, b + bottomPad)
@@ -733,6 +768,7 @@ class ProgramOverlay(private val context: Context) {
         } else {
             progressBar.setSeekPreview(null)
         }
+        lastSeekEffectiveSec = Long.MIN_VALUE
         if (isShown) {
             scheduleAutoHide(MANUAL_DURATION_MS)
             render()
@@ -781,8 +817,11 @@ class ProgramOverlay(private val context: Context) {
         val fraction = ((effective - prog.startAt).toFloat() / prog.durationSec.coerceAtLeast(1L))
             .coerceIn(0f, 1f)
         progressBar.setSeekPreview(fraction)
-        seekLabelCache = buildSeekLabel(effective, now)
-        seekLabelView.text = seekLabelCache
+        if (effective != lastSeekEffectiveSec) {
+            lastSeekEffectiveSec = effective
+            seekLabelCache = buildSeekLabel(effective, now)
+            seekLabelView.text = seekLabelCache
+        }
     }
 
     /** 圆球位置换算回节目时刻，夹进可拖范围 */
@@ -1314,9 +1353,6 @@ class ProgramOverlay(private val context: Context) {
         qualityBadgeBackground.setColor(badgeFill)
         statusBadgeBackground.setColor(badgeFill)
         liveActionBackground.setColor(badgeFill)
-        val badgeText = lerpColor(QUALITY_BADGE_DOCKED_TEXT, BADGE_TEXT_COLOR, f)
-        qualityBadgeView.setTextColor(badgeText)
-        if (!context.isTv()) liveActionView.setTextColor(badgeText)
         progressBar.setTrackColor(lerpColor(TRACK_DOCKED_COLOR, TRACK_COLOR, f))
         // 停靠预览态收起顶部「☰」图标（侧边栏已展开）与进度条常驻圆球，保持右侧预览简洁
         menuIconView?.let { icon ->
@@ -1344,13 +1380,20 @@ class ProgramOverlay(private val context: Context) {
         val now = ProgramGuide.nowSec()
         val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
 
-        channelNameView.text = Typography.format(channel.name)
+        if (renderedChannelName != channel.name) {
+            renderedChannelName = channel.name
+            channelNameView.text = Typography.format(channel.name)
+        }
         renderClock()
 
         if (qualityName.isNotEmpty()) {
-            qualityBadgeView.text = Typography.format(qualityName)
+            if (renderedQualityName != qualityName) {
+                renderedQualityName = qualityName
+                qualityBadgeView.text = Typography.format(qualityName)
+            }
             qualityBadgeView.visibility = View.VISIBLE
         } else {
+            renderedQualityName = ""
             qualityBadgeView.visibility = View.GONE
         }
 
@@ -1438,7 +1481,11 @@ class ProgramOverlay(private val context: Context) {
     /** 只刷新右上角的时间（服务器校对过的），浮层收起后常显时钟靠它每分钟走一格 */
     private fun renderClock() {
         val now = ProgramGuide.nowSec()
-        clockView.text = ChannelDrawer.formatClock(now, TimeZone.getDefault().getOffset(now * 1000L))
+        val formatted = ChannelDrawer.formatClock(now, TimeZone.getDefault().getOffset(now * 1000L))
+        if (renderedClockText != formatted) {
+            renderedClockText = formatted
+            clockView.text = formatted
+        }
     }
 
     /** 顶部一行从左到右是「频道名 画质 状态 … 时钟」，名字最多占到其余部分，超出省略 */
@@ -1485,12 +1532,19 @@ class ProgramOverlay(private val context: Context) {
             programRow.visibility = View.VISIBLE
             progressBar.visibility = View.VISIBLE
             displayedProgramCache = current
-            programTitleView.text = Typography.format(current.title)
+            if (renderedProgramTitle != current.title) {
+                renderedProgramTitle = current.title
+                programTitleView.text = Typography.format(current.title)
+            }
             // seek 模式里右侧时间位让给操作提示，别被 15 秒的定时刷新盖回去
-            programTimeView.text = if (seekActive && context.isTv()) {
+            val timeText = if (seekActive && isTvDevice) {
                 SEEK_HINT_TV
             } else {
                 formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
+            }
+            if (renderedProgramTime != timeText) {
+                renderedProgramTime = timeText
+                programTimeView.text = timeText
             }
             progressBar.setProgress(
                 computeProgress(current.startAt, current.durationSec, nowSec),
@@ -1501,6 +1555,8 @@ class ProgramOverlay(private val context: Context) {
             programRow.visibility = View.GONE
             progressBar.visibility = View.GONE
             displayedProgramCache = null
+            renderedProgramTitle = null
+            renderedProgramTime = null
         }
 
         if (seekActive) {
@@ -1514,10 +1570,15 @@ class ProgramOverlay(private val context: Context) {
             if (next != null) {
                 val nextTzOffsetMs = TimeZone.getDefault().getOffset(next.startAt * 1000L)
                 val nextClock = ChannelDrawer.formatClock(next.startAt, nextTzOffsetMs)
-                nextProgramView.text = buildNextLabel(nextClock, next.title)
+                val nextKey = "$nextClock|${next.title}"
+                if (renderedNextKey != nextKey) {
+                    renderedNextKey = nextKey
+                    nextProgramView.text = buildNextLabel(nextClock, next.title)
+                }
                 nextProgramView.visibility = View.VISIBLE
             } else {
                 // 没有下一档时占位留白而不 GONE，避免切台/回看切换时进度条上下跳动
+                renderedNextKey = null
                 nextProgramView.visibility = View.INVISIBLE
             }
             liveActionView.visibility = if (catchup != null) View.VISIBLE else View.GONE
@@ -1541,14 +1602,22 @@ class ProgramOverlay(private val context: Context) {
         private val topToBottom: Boolean,
     ) : Drawable() {
         private val paint = Paint(Paint.DITHER_FLAG)
+        private var lastTop = Int.MIN_VALUE
+        private var lastBottom = Int.MIN_VALUE
 
         override fun onBoundsChange(bounds: Rect) {
             super.onBoundsChange(bounds)
             val h = bounds.height().toFloat()
             if (h <= 0f) {
                 paint.shader = null
+                lastTop = Int.MIN_VALUE
+                lastBottom = Int.MIN_VALUE
                 return
             }
+            // 纵向渐变与宽度无关：面板横向停靠/归位时跳过无意义的 LinearGradient 重建
+            if (bounds.top == lastTop && bounds.bottom == lastBottom && paint.shader != null) return
+            lastTop = bounds.top
+            lastBottom = bounds.bottom
             val y0 = if (topToBottom) bounds.top.toFloat() else bounds.bottom.toFloat()
             val y1 = if (topToBottom) bounds.bottom.toFloat() else bounds.top.toFloat()
             paint.shader = LinearGradient(0f, y0, 0f, y1, colors, stops, Shader.TileMode.CLAMP)
@@ -1704,23 +1773,6 @@ class ProgramOverlay(private val context: Context) {
             animator = null
         }
 
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            super.onSizeChanged(w, h, oldw, oldh)
-            fillPaint.shader = if (w > 0) {
-                LinearGradient(
-                    0f,
-                    0f,
-                    w.toFloat(),
-                    0f,
-                    FILL_START_COLOR,
-                    FILL_END_COLOR,
-                    Shader.TileMode.CLAMP,
-                )
-            } else {
-                null
-            }
-        }
-
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
@@ -1823,7 +1875,6 @@ class ProgramOverlay(private val context: Context) {
         private const val BADGE_TEXT_COLOR = 0xFFE6E6E6.toInt()
         private const val QUALITY_BADGE_FILL = 0xB3000000.toInt()
         private const val QUALITY_BADGE_DOCKED_FILL = 0xFF262626.toInt()
-        private const val QUALITY_BADGE_DOCKED_TEXT = 0xFFE6E6E6.toInt()
         private const val STATUS_BADGE_TEXT = 0xFFFF4D4F.toInt()
 
         private const val TIME_TEXT_COLOR = 0xFFD9D9D9.toInt()
@@ -1833,7 +1884,6 @@ class ProgramOverlay(private val context: Context) {
         private const val TRACK_COLOR = 0x4DFFFFFF
         private const val TRACK_DOCKED_COLOR = 0xFF262626.toInt()
         private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
-        private const val FILL_END_COLOR = 0xFFFF4D4F.toInt()
 
         /** 进度条圆球：恒定大小不跳变；红心白圈+外侧细暗描边，压在红条与亮色画面上都清晰 */
         private const val THUMB_RADIUS_DP = 5
