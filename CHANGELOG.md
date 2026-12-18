@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.7.1] - 2026-12-18
+
 ### 变更
 - **电视端回看与右侧节目单遥控器快捷操作**：空闲回看态快速连按两下 `右` 键（≤ 350ms）自动取消刚触发的快进预览并展开右侧节目单，单按/长按及调节途中按右照旧快进；右侧节目单内单按 `左` / `右` 键按天翻页并将目标日期标题与第一档节目对齐顶部，任意日期上快速连按两下 `左` 键（≤ 350ms）或按 `返回` 键直接收起回到视频；电视端「回到直播」入口移至今天「正在播」紧邻下方，光标行改用圆角高亮底与左侧红杠，和正在播/回看行清晰区分。
 - **手机端进度条支持点选跳转与即按即反馈**：按在圆球附近立刻放大并暂停浮层淡出，拖动 1:1 跟手、原地轻触松手不误重载；直接点击进度条其他位置时圆球平滑滑向指尖并可松手即跳，触及片头或直播边界提供轻触觉提示。
@@ -216,7 +218,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.7.0...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.1
 [0.7.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.0
 [0.6.6]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.6
 [0.6.5]: https://github.com/27Aaron/ZenTV/releases/tag/v0.6.5
