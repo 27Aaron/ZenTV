@@ -1,6 +1,9 @@
 package com.zentv.app.data
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
+import com.zentv.app.BootReceiver
 
 /**
  * 解码器偏好。
@@ -94,8 +97,30 @@ object PlaybackSettings {
     }
 
     fun saveAutoStartMode(context: Context, mode: AutoStartMode) {
-        if (mode == autoStartMode(context)) return
-        prefs(context).edit().putString(KEY_AUTO_START_MODE, mode.name).apply()
+        if (mode != autoStartMode(context)) {
+            prefs(context).edit().putString(KEY_AUTO_START_MODE, mode.name).apply()
+        }
+        syncBootReceiver(context, mode)
+    }
+
+    /** 按开关同步 BootReceiver 启用态：关闭时彻底禁用组件，系统开机不再拉起本应用进程 */
+    fun syncBootReceiver(context: Context, mode: AutoStartMode) {
+        val appCtx = context.applicationContext
+        val desired = if (mode == AutoStartMode.ON) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        runCatching {
+            val component = ComponentName(appCtx, BootReceiver::class.java)
+            if (appCtx.packageManager.getComponentEnabledSetting(component) != desired) {
+                appCtx.packageManager.setComponentEnabledSetting(
+                    component,
+                    desired,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+        }
     }
 
     private fun prefs(context: Context) =

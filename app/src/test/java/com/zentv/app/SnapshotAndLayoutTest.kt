@@ -85,6 +85,23 @@ class SnapshotAndLayoutTest {
     }
 
     @Test
+    fun snapshotLoaderFailureBackoffExpiresAndClears() {
+        val url = "http://livescreecshot.ysp.cctv.cn/ving/missing_p300_170"
+        SnapshotLoader.clearFailure(url)
+        assertFalse(SnapshotLoader.isInFailureBackoff(url, 10_000L))
+
+        SnapshotLoader.recordFailure(url, 10_000L)
+        assertTrue(SnapshotLoader.isInFailureBackoff(url, 10_000L))
+        assertTrue(SnapshotLoader.isInFailureBackoff(url, 10_000L + SnapshotLoader.FAILURE_BACKOFF_MS - 1L))
+        assertFalse(SnapshotLoader.isInFailureBackoff(url, 10_000L + SnapshotLoader.FAILURE_BACKOFF_MS))
+
+        SnapshotLoader.recordFailure(url, 50_000L)
+        assertTrue(SnapshotLoader.isInFailureBackoff(url, 51_000L))
+        SnapshotLoader.clearFailure(url)
+        assertFalse(SnapshotLoader.isInFailureBackoff(url, 51_000L))
+    }
+
+    @Test
     fun shrunkVideoRectFitsWithinRightPaneAndPreservesAspectRatio() {
         // 1920x1080 电视：左侧 800px 侧边栏，右侧 1120px
         val rect = PlayerActivity.computeShrunkVideoRect(

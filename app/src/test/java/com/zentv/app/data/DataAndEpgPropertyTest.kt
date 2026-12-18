@@ -249,6 +249,54 @@ class DataAndEpgPropertyTest {
         }
     }
 
+    @Test
+    fun jceTransportRejectsZeroBytePayload() {
+        val transport = JceTransport("0123456789abcdef0123456789abcdef")
+        val emptyFrameEnv = transport.wrapEnvelope(ByteArray(0), CatchupClient.CMD)
+        expectIllegalState { transport.unpackFrame(emptyFrameEnv, CatchupClient.CMD) }
+    }
+
+    @Test
+    fun catchupClientBoundsLruCacheAndKeepsStaleFallback() {
+        var nowMs = 1_000_000L
+        val catchup = CatchupClient("0123456789abcdef0123456789abcdef") { nowMs }
+        fun dummyGuide(pid: String) = CatchupGuide(
+            pid = pid,
+            programs = listOf(CatchupProgram("1", "新闻", 1_700_000_000L, 1800L, true, "")),
+            channelPlayable = true,
+            serverTimeSec = 1_700_001_000L,
+        )
+
+        catchup.putCache("p1", dummyGuide("p1"))
+        assertTrue(catchup.isFresh("p1"))
+        assertNotNull(catchup.peek("p1"))
+
+        // 超过 30 分钟新鲜期但还在 12 小时兜底期内：触发后台刷新，同时 peek 仍提供旧数据兜底
+        nowMs += CatchupClient.CACHE_TTL_MS + 1_000L
+        assertFalse(catchup.isFresh("p1"))
+        assertNotNull(catchup.peek("p1"))
+
+        // 超过 12 小时兜底期：淘汰并返回 null
+        nowMs += CatchupClient.STALE_FALLBACK_MS
+        assertNull(catchup.peek("p1"))
+
+        // 有界 LRU：超过上限自动淘汰最久未访问条目
+        for (i in 0 until CatchupClient.MAX_CACHE_ENTRIES + 3) {
+            catchup.putCache("ch$i", dummyGuide("ch$i"))
+        }
+        assertNull(catchup.peek("ch0"))
+        assertNull(catchup.peek("ch1"))
+        assertNull(catchup.peek("ch2"))
+        assertNotNull(catchup.peek("ch${CatchupClient.MAX_CACHE_ENTRIES + 2}"))
+
+        // trim 清空全部缓存
+        catchup.trim()
+        assertNull(catchup.peek("ch${CatchupClient.MAX_CACHE_ENTRIES + 2}"))
+
+        // 空字节解析返回明确异常而非越界
+        expectIllegalState { catchup.parse(ByteArray(0), "p1") }
+    }
+
     private fun expectIllegalState(block: () -> Unit) {
         try {
             block()

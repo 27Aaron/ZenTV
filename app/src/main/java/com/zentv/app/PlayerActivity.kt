@@ -212,7 +212,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var updateDetail = ""
     private var updateHighlight = false
     private var updateAttached = false
+    private var updateStartCheckDone = false
     private val updateStateListener: (UpdateManager.State) -> Unit = { onUpdateState(it) }
+    private val drawerPrewarmRunnable = Runnable {
+        drawerPrewarmScheduled = false
+        if (!isFinishing && !isDestroyed) ensureChannelDrawer()
+    }
+    private val startUpdateCheckRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) {
+            updateStartCheckDone = true
+            UpdateManager.checkOnStart()
+        }
+    }
 
     /**
      * 回看会话：非空 = 正在放（或正在打开）的一路是回看，流的起点（服务器时间，秒）。
@@ -253,8 +264,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         registerBackCallback()
 
-        // 主线程只登记身份上下文，.so 加载与初始化推迟到后台取流线程，避免冷启动卡顿/ANR
+        // 主线程只登记身份上下文，随即在后台并行预热 .so 与引擎初始化，与 UI/ExoPlayer 构建重叠
         CKey.prepare(applicationContext)
+        CKey.prewarmAsync()
 
         channels = Channels.all(this)
         channelPids = channels.map { it.pid }
@@ -283,6 +295,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setVideoScalingMode(aspectMode.scalingMode())
         clockMode = PlaybackSettings.clockMode(this)
         autoStartMode = PlaybackSettings.autoStartMode(this)
+        // 旧版本升级上来时若已开过开机自启，把默认禁用的 BootReceiver 同步启用
+        if (autoStartMode == AutoStartMode.ON) {
+            PlaybackSettings.syncBootReceiver(this, autoStartMode)
+        }
 
         programOverlay = ProgramOverlay(this).apply {
             // 手机拖动进度条松手：从圆球位置起播（seekCatchupTo 自己处理「推到直播边=回直播」）
@@ -306,11 +322,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         setContentView(buildContentView(initialName))
         applyClockMode()
         hideSystemBars()
-        // 更新状态放在进程里：页面重建、退后台回来都能接上正在下载/等待安装的那一步
+        // 更新状态放在进程里：页面重建、退后台回来都能接上正在下载/等待安装的那一步；
+        // 冷启动检查推迟到首帧出来后，不和首路流抢网络和 CPU
         UpdateManager.attach(this, updateStateListener)
         updateAttached = true
-        // 每次打开应用就后台静默查一次更新，翻开设置页时直接能看到结果
-        UpdateManager.checkOnStart()
 
         channels.getOrNull(channelIndex)?.let {
             if (requestedPlaybacktime != null) {
@@ -419,10 +434,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun scheduleDrawerPrewarm() {
         if (channelDrawer != null || drawerPrewarmScheduled) return
         drawerPrewarmScheduled = true
-        handler.postDelayed({
-            drawerPrewarmScheduled = false
-            if (!isFinishing && !isDestroyed) ensureChannelDrawer()
-        }, DRAWER_PREWARM_DELAY_MS)
+        handler.postDelayed(drawerPrewarmRunnable, DRAWER_PREWARM_DELAY_MS)
+    }
+
+    /** 首帧出来 8 秒后再静默查一次更新，避免冷启动时与首路流争抢网络和 APK 扫描 CPU */
+    private fun scheduleStartUpdateCheck() {
+        if (updateStartCheckDone) return
+        handler.removeCallbacks(startUpdateCheckRunnable)
+        handler.postDelayed(startUpdateCheckRunnable, UPDATE_CHECK_DELAY_MS)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1388,6 +1407,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
         handler.removeCallbacks(singleTapFullscreenRunnable)
+        handler.removeCallbacks(drawerPrewarmRunnable)
+        drawerPrewarmScheduled = false
+        handler.removeCallbacks(startUpdateCheckRunnable)
         drawerDragging = false
         guideDragging = false
         cancelDelayedRetry()
@@ -2207,6 +2229,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         // 出画后静默预取当前频道回看节目单（按频道缓存 30 分钟、不轮询），便于立刻判断当前节目能否回看并决定是否显示进度球
         ensureCatchupGuide()
         scheduleDrawerPrewarm()
+        scheduleStartUpdateCheck()
         maybeShowTouchGuide()
         updatePipParams()
     }
@@ -2370,6 +2393,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
         handler.removeCallbacks(singleTapFullscreenRunnable)
+        handler.removeCallbacks(drawerPrewarmRunnable)
+        drawerPrewarmScheduled = false
+        handler.removeCallbacks(startUpdateCheckRunnable)
         drawerDragging = false
         guideDragging = false
         cancelDelayedRetry()
@@ -2631,6 +2657,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             SnapshotLoader.trim()
+            CatchupGuides.trim()
             if (!drawerOpen) channelDrawer?.clearSnapshots()
         }
     }
@@ -2638,6 +2665,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun onLowMemory() {
         super.onLowMemory()
         SnapshotLoader.trim()
+        CatchupGuides.trim()
         if (!drawerOpen) channelDrawer?.clearSnapshots()
     }
 
@@ -2739,6 +2767,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
         handler.removeCallbacks(singleTapFullscreenRunnable)
+        handler.removeCallbacks(drawerPrewarmRunnable)
+        drawerPrewarmScheduled = false
+        handler.removeCallbacks(startUpdateCheckRunnable)
         drawerDragging = false
         guideDragging = false
         cancelDelayedRetry()
@@ -2815,6 +2846,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
+        private const val UPDATE_CHECK_DELAY_MS = 8000L
         /** 主方向判定：纵向位移要是横向的 1.5 倍以上才算调亮度/音量 */
         private const val VERTICAL_DOMINANCE = 1.5f
         private const val TOUCH_IDLE = 0

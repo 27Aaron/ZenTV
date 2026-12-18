@@ -47,10 +47,15 @@
             </intent-filter>
         </activity>
 
+        <!--
+            开机自启接收器默认禁用，用户在设置里开启后再由 PlaybackSettings 启用，
+            避免未开启自启的设备每次开机被唤醒拉起进程；同时与播放页共用同一进程。
+        -->
         <receiver
             android:name=".BootReceiver"
-            android:enabled="true"
-            android:exported="true">
+            android:enabled="false"
+            android:exported="true"
+            android:process="com.cctv.yangshipin.app.androidp">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />

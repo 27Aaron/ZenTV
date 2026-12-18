@@ -11,7 +11,7 @@ import android.util.LruCache
 import android.widget.ImageView
 import com.zentv.app.Motion
 import java.lang.ref.WeakReference
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
@@ -27,11 +27,19 @@ object SnapshotLoader {
     private const val TAG = "YspSnapshot"
     private const val MAX_CACHE_KB = 3 * 1024
     private const val CACHE_TTL_MS = 60_000L
+    internal const val FAILURE_BACKOFF_MS = 30_000L
+    private const val MAX_FAILED_TRACKED = 128
     private const val MAX_IMAGE_BYTES = 512 * 1024
     private const val MAX_DECODE_WIDTH = 320
     private const val MAX_DECODE_HEIGHT = 180
 
     private class CachedBitmap(val bitmap: Bitmap, val fetchedAtMs: Long)
+
+    /** LIFO 阻塞队列：快速滚动时把最新可见的槽位插到队头，优先加载当前屏幕上的缩略图 */
+    private class LifoBlockingDeque<E : Any> : LinkedBlockingDeque<E>() {
+        override fun offer(e: E): Boolean = offerFirst(e)
+        override fun offer(e: E, timeout: Long, unit: TimeUnit): Boolean = offerFirst(e, timeout, unit)
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -39,6 +47,9 @@ object SnapshotLoader {
         override fun sizeOf(key: String, value: CachedBitmap): Int =
             (value.bitmap.allocationByteCount / 1024).coerceAtLeast(1)
     }
+
+    /** 失败 URL 退避表（elapsedRealtime 毫秒）：坏图/404 在退避期内不反复抢占 2 条下载线程 */
+    private val failedAt = HashMap<String, Long>()
 
     /** 正在拉取中的 URL 与代次（弱引用等待者，避免持有已销毁页面，也防止旧代次完成时误删新代次） */
     private val inFlight = InFlightTracker<WeakReference<ImageView>>()
@@ -48,7 +59,7 @@ object SnapshotLoader {
         2,
         15L,
         TimeUnit.SECONDS,
-        LinkedBlockingQueue(),
+        LifoBlockingDeque(),
     ) { r ->
         Thread(r, "ysp-thumb").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
@@ -61,6 +72,9 @@ object SnapshotLoader {
     fun trim() {
         inFlight.reset()
         executor.queue.clear()
+        synchronized(failedAt) {
+            failedAt.clear()
+        }
         synchronized(cache) {
             cache.evictAll()
         }
@@ -133,6 +147,7 @@ object SnapshotLoader {
     }
 
     private fun enqueue(url: String, target: ImageView) {
+        if (isInFailureBackoff(url, SystemClock.elapsedRealtime())) return
         val gen = inFlight.enqueue(url, WeakReference(target)) ?: return
 
         executor.execute {
@@ -142,7 +157,13 @@ object SnapshotLoader {
             if (!inFlight.claim(url, gen) { it.get()?.tag == url }) return@execute
             val bitmap = fetchAndDecode(url)
             val waiters = inFlight.complete(url, gen)
-            if (bitmap == null || gen != inFlight.generation || waiters.isEmpty()) return@execute
+            if (gen != inFlight.generation) return@execute
+            if (bitmap == null) {
+                recordFailure(url, SystemClock.elapsedRealtime())
+                return@execute
+            }
+            clearFailure(url)
+            if (waiters.isEmpty()) return@execute
             synchronized(cache) {
                 if (gen == inFlight.generation) {
                     cache.put(url, CachedBitmap(bitmap, SystemClock.elapsedRealtime()))
@@ -157,6 +178,35 @@ object SnapshotLoader {
                     }
                 }
             }
+        }
+    }
+
+    internal fun isInFailureBackoff(url: String, nowMs: Long): Boolean = synchronized(failedAt) {
+        val ts = failedAt[url] ?: return false
+        val elapsed = nowMs - ts
+        if (elapsed in 0L until FAILURE_BACKOFF_MS) {
+            true
+        } else {
+            failedAt.remove(url)
+            false
+        }
+    }
+
+    internal fun recordFailure(url: String, nowMs: Long) {
+        synchronized(failedAt) {
+            if (failedAt.size >= MAX_FAILED_TRACKED) {
+                failedAt.entries.removeAll { (_, ts) ->
+                    (nowMs - ts) !in 0L until FAILURE_BACKOFF_MS
+                }
+                if (failedAt.size >= MAX_FAILED_TRACKED) failedAt.clear()
+            }
+            failedAt[url] = nowMs
+        }
+    }
+
+    internal fun clearFailure(url: String) {
+        synchronized(failedAt) {
+            failedAt.remove(url)
         }
     }
 

@@ -203,23 +203,42 @@ object ProgramGuide {
             if (failedAt != null && nowMs - failedAt < DAILY_RETRY_BACKOFF_MS) return
             dailyInFlight.add(key)
         }
-        dailyExecutor.execute {
-            try {
-                val list = DailyProgramClient.fetch(pid, dateYmd)
-                if (list.isNotEmpty()) {
-                    dailyPrograms[pid] = DailyCache(dateYmd, list)
-                    synchronized(dailyInFlight) { dailyFailedAt.remove(key) }
-                    Log.d(TAG, "补齐跨日节目单 pid=$pid date=$dateYmd (${list.size} 档)")
-                    handler.post { onUpdated?.invoke() }
-                } else {
-                    synchronized(dailyInFlight) { dailyFailedAt[key] = SystemClock.elapsedRealtime() }
+        try {
+            dailyExecutor.execute {
+                var updated = false
+                try {
+                    val list = DailyProgramClient.fetch(pid, dateYmd)
+                    if (list.isNotEmpty()) {
+                        dailyPrograms[pid] = DailyCache(dateYmd, list)
+                        synchronized(dailyInFlight) {
+                            dailyFailedAt.remove(key)
+                            dailyInFlight.remove(key)
+                        }
+                        Log.d(TAG, "补齐跨日节目单 pid=$pid date=$dateYmd (${list.size} 档)")
+                        updated = true
+                    } else {
+                        synchronized(dailyInFlight) {
+                            dailyFailedAt[key] = SystemClock.elapsedRealtime()
+                            dailyInFlight.remove(key)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    synchronized(dailyInFlight) {
+                        dailyFailedAt[key] = SystemClock.elapsedRealtime()
+                        dailyInFlight.remove(key)
+                    }
+                    Log.w(TAG, "次日节目单取不到 pid=$pid date=$dateYmd: $t")
+                } finally {
+                    synchronized(dailyInFlight) { dailyInFlight.remove(key) }
                 }
-            } catch (t: Throwable) {
-                synchronized(dailyInFlight) { dailyFailedAt[key] = SystemClock.elapsedRealtime() }
-                Log.w(TAG, "次日节目单取不到 pid=$pid date=$dateYmd: $t")
-            } finally {
-                synchronized(dailyInFlight) { dailyInFlight.remove(key) }
+                if (updated) handler.post { onUpdated?.invoke() }
             }
+        } catch (t: Throwable) {
+            synchronized(dailyInFlight) {
+                dailyInFlight.remove(key)
+                dailyFailedAt[key] = SystemClock.elapsedRealtime()
+            }
+            Log.w(TAG, "启动次日节目单线程失败 pid=$pid date=$dateYmd", t)
         }
     }
 
@@ -239,34 +258,52 @@ object ProgramGuide {
             if (failedAt != null && nowMs - failedAt < DAILY_RETRY_BACKOFF_MS) return
             midnightInFlight.add(key)
         }
-        dailyExecutor.execute {
-            try {
-                val list = DailyProgramClient.fetch(pid, yesterday)
-                val carry = carryProgram(list.lastOrNull(), nextStartAt, DailyProgramClient.dayStartSec(nowSec))
-                if (carry != null) {
-                    midnightCarry[pid] = carry
-                    synchronized(midnightInFlight) {
-                        midnightFailedAt.remove(key)
-                        midnightNoCarry.remove(key)
+        try {
+            dailyExecutor.execute {
+                var updated = false
+                try {
+                    val list = DailyProgramClient.fetch(pid, yesterday)
+                    val carry = carryProgram(list.lastOrNull(), nextStartAt, DailyProgramClient.dayStartSec(nowSec))
+                    if (carry != null) {
+                        midnightCarry[pid] = carry
+                        synchronized(midnightInFlight) {
+                            midnightFailedAt.remove(key)
+                            midnightNoCarry.remove(key)
+                            midnightInFlight.remove(key)
+                        }
+                        Log.d(TAG, "跨日正在播 pid=$pid ${carry.title}（${carry.durationSec / 60} 分钟）")
+                        updated = true
+                    } else if (list.isNotEmpty()) {
+                        // 拿到了全天节目单、最后一档确实没跨到午夜：这是当晚的结论，别再反复拉
+                        synchronized(midnightInFlight) {
+                            midnightFailedAt.remove(key)
+                            midnightNoCarry.add(key)
+                            midnightInFlight.remove(key)
+                        }
+                    } else {
+                        // 空列表更像是一次没取到，按失败退避，下次再试
+                        synchronized(midnightInFlight) {
+                            midnightFailedAt[key] = SystemClock.elapsedRealtime()
+                            midnightInFlight.remove(key)
+                        }
                     }
-                    Log.d(TAG, "跨日正在播 pid=$pid ${carry.title}（${carry.durationSec / 60} 分钟）")
-                    handler.post { onUpdated?.invoke() }
-                } else if (list.isNotEmpty()) {
-                    // 拿到了全天节目单、最后一档确实没跨到午夜：这是当晚的结论，别再反复拉
+                } catch (t: Throwable) {
                     synchronized(midnightInFlight) {
-                        midnightFailedAt.remove(key)
-                        midnightNoCarry.add(key)
+                        midnightFailedAt[key] = SystemClock.elapsedRealtime()
+                        midnightInFlight.remove(key)
                     }
-                } else {
-                    // 空列表更像是一次没取到，按失败退避，下次再试
-                    synchronized(midnightInFlight) { midnightFailedAt[key] = SystemClock.elapsedRealtime() }
+                    Log.w(TAG, "跨日节目单取不到 pid=$pid date=$yesterday: $t")
+                } finally {
+                    synchronized(midnightInFlight) { midnightInFlight.remove(key) }
                 }
-            } catch (t: Throwable) {
-                synchronized(midnightInFlight) { midnightFailedAt[key] = SystemClock.elapsedRealtime() }
-                Log.w(TAG, "跨日节目单取不到 pid=$pid date=$yesterday: $t")
-            } finally {
-                synchronized(midnightInFlight) { midnightInFlight.remove(key) }
+                if (updated) handler.post { onUpdated?.invoke() }
             }
+        } catch (t: Throwable) {
+            synchronized(midnightInFlight) {
+                midnightInFlight.remove(key)
+                midnightFailedAt[key] = SystemClock.elapsedRealtime()
+            }
+            Log.w(TAG, "启动跨日节目单线程失败 pid=$pid date=$yesterday", t)
         }
     }
 
@@ -339,6 +376,7 @@ object ProgramGuide {
         val pidsSnapshot = pids.toList()
         try {
             refreshExecutor.execute {
+                var updated = false
                 try {
                     val guide = ProgramClient(guid(appCtx)).fetch(pidsSnapshot)
                     val nowSec = nowSec()
@@ -347,12 +385,14 @@ object ProgramGuide {
                         ttlSec = clampTtl(guide.intervalSec)
                         fetchedAtMs = SystemClock.elapsedRealtime()
                         failedAtMs = -1L
+                        fetching = false
                     }
                     pruneDailyCache(nowSec)
-                    handler.post { onUpdated?.invoke() }
+                    updated = true
                 } catch (t: Throwable) {
                     synchronized(this) {
                         failedAtMs = SystemClock.elapsedRealtime()
+                        fetching = false
                     }
                     // 自己抛的（带说明的 IllegalStateException）和网络错误（IOException）一行就够看，
                     // 别的都是没料到的，带上堆栈才查得下去
@@ -366,6 +406,7 @@ object ProgramGuide {
                         fetching = false
                     }
                 }
+                if (updated) handler.post { onUpdated?.invoke() }
             }
         } catch (t: Throwable) {
             fetching = false
@@ -383,17 +424,20 @@ object ProgramGuide {
      */
     private fun guid(appContext: Context): String {
         cachedGuid?.let { return it }
-        val prefs = appContext.getSharedPreferences(Channels.PREFS_NAME, Context.MODE_PRIVATE)
-        val stored = prefs.getString(KEY_GUID, null)
-        val resolved = if (stored != null && stored.length == GUID_LENGTH && stored.all { it.isHexDigit() }) {
-            stored
-        } else {
-            UUID.randomUUID().toString().replace("-", "").also {
-                prefs.edit().putString(KEY_GUID, it).apply()
+        synchronized(this) {
+            cachedGuid?.let { return it }
+            val prefs = appContext.getSharedPreferences(Channels.PREFS_NAME, Context.MODE_PRIVATE)
+            val stored = prefs.getString(KEY_GUID, null)
+            val resolved = if (stored != null && stored.length == GUID_LENGTH && stored.all { it.isHexDigit() }) {
+                stored
+            } else {
+                UUID.randomUUID().toString().replace("-", "").also {
+                    prefs.edit().putString(KEY_GUID, it).apply()
+                }
             }
+            cachedGuid = resolved
+            return resolved
         }
-        cachedGuid = resolved
-        return resolved
     }
 
     private fun Char.isHexDigit(): Boolean = this in '0'..'9' || this in 'a'..'f'
