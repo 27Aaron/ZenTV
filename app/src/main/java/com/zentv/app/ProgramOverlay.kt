@@ -195,8 +195,13 @@ class ProgramOverlay(private val context: Context) {
     /** 手机拖进度条用 */
     private var barTouchDownX: Float = 0f
     private var barDragging: Boolean = false
+    private var barGrabbedThumb: Boolean = false
+    private var barMoved: Boolean = false
     private var barAtLiveEdge: Boolean = false
+    private var barAtStart: Boolean = false
+    private var barLastTargetSec: Long = 0L
     private val barTouchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
+    private val barThumbGrabSlop: Float = context.dp(BAR_THUMB_GRAB_SLOP_DP).toFloat()
 
     /** 全面屏挖孔安全区，避免全屏或停靠态顶栏频道名/时钟与底栏节目信息被摄像头孔压住 */
     private var cutoutLeft: Int = 0
@@ -209,9 +214,6 @@ class ProgramOverlay(private val context: Context) {
 
     /** 进度模式被闲置看门狗或浮层收起取消：通知播放页同步清掉按键态 */
     var onSeekCanceled: (() -> Unit)? = null
-
-    /** 进度条上轻点（没拖动）：交由页面按轻点全屏处理 */
-    var onBarTapped: (() -> Unit)? = null
 
     /** 手机端左上角「☰ 频道名」被点击：打开选台侧边栏 */
     var onOpenDrawerTapped: (() -> Unit)? = null
@@ -544,29 +546,10 @@ class ProgramOverlay(private val context: Context) {
             }
         }
 
-        // 进度条只有 4dp 高，触摸热区朝上下放宽；向下留到副行之前，避免跟「回到直播」抢点
-        var lastBarL = Int.MIN_VALUE
-        var lastBarT = Int.MIN_VALUE
-        var lastBarR = Int.MIN_VALUE
-        var lastBarB = Int.MIN_VALUE
-        progressBar.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
-            if (l == lastBarL && t == lastBarT && r == lastBarR && b == lastBarB) {
-                return@addOnLayoutChangeListener
-            }
-            lastBarL = l
-            lastBarT = t
-            lastBarR = r
-            lastBarB = b
-            val topPad = context.dp(BAR_TOUCH_TOP_PAD_DP)
-            val bottomPad = context.dp(BAR_TOUCH_BOTTOM_PAD_DP)
-            val hitRect = Rect(l, t - topPad, r, b + bottomPad)
-            (progressBar.parent as? View)?.touchDelegate = TouchDelegate(hitRect, progressBar)
-        }
-
         bottomBar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = bottomScrim
-            // 圆球凸出细进度条上下：别把越界的圆球裁掉
+            // 圆球与进度条触控热区需要完整保留，不裁剪子视图
             clipChildren = false
             addView(
                 programRow,
@@ -575,13 +558,15 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
+            // 进度条视图本身保持 32dp 真实触控高度（4dp 细条居中绘制），用负边距精确还原 10dp/9dp 视觉间距；
+            // 避免用 TouchDelegate 扩大滑条热区——AOSP TouchDelegate 会把热区内的 event.x 改写为中点坐标导致无法拖动
             addView(
                 progressBar,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    context.dp(PROGRESS_HEIGHT_DP),
+                    context.dp(PROGRESS_TOUCH_HEIGHT_DP),
                 ).apply {
-                    topMargin = context.dp(10)
+                    topMargin = context.dp(PROGRESS_TOP_MARGIN_DP)
                 },
             )
             addView(
@@ -590,7 +575,7 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    topMargin = context.dp(9)
+                    topMargin = context.dp(SUB_BAR_TOP_MARGIN_DP)
                 },
             )
             visibility = View.GONE
@@ -886,72 +871,105 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 手机拖动进度条：按住进度条横向拖即预览，松手立刻从圆球位置生效；
-     * 没拖动的轻点原样上交（等价全屏轻点开侧边栏，保持浮层透明时的老手感）。
+     * 手机拖动/点选进度条：
+     * - 按在圆球附近时立刻放大给反馈、不瞬移，拖过阈值后 1:1 跟手预览，松手即跳（原地轻触松手不重播）；
+     * - 点在进度条其他位置时圆球平滑滑向指尖，可继续拖动微调或直接松手跳转；
+     * - 不可回看或停靠/隐藏态直接放行，不拦截全屏手势。
      */
     private fun handleBarTouch(v: View, ev: MotionEvent): Boolean {
-        // 停靠态（侧边栏展开）和常显时钟收起态都不接进度条手势，让轻点透传给侧边栏遮罩收起面板
         if (!isShown || docked || (clockPersistent && infoAlpha < 0.5f)) return false
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (!isSeekable || v.width <= 0) return false
+                val prog = displayedProgramCache ?: return false
+                if (prog.durationSec <= 0L) return false
+                val now = ProgramGuide.nowSec()
+                val maxSec = minOf(prog.startAt + prog.durationSec, now)
+                val originSec = (catchup?.positionSec() ?: now).coerceIn(prog.startAt, maxSec)
+                val originFraction = ((originSec - prog.startAt).toFloat() / prog.durationSec).coerceIn(0f, 1f)
+                val thumbX = originFraction * v.width.toFloat()
+                val grabbedThumb = abs(ev.x - thumbX) <= barThumbGrabSlop
                 barTouchDownX = ev.x
-                barDragging = false
+                barGrabbedThumb = grabbedThumb
+                barMoved = !grabbedThumb
+                val initialTarget = if (grabbedThumb) {
+                    originSec
+                } else {
+                    seekTargetForFraction((ev.x / v.width.toFloat()).coerceIn(0f, 1f))
+                }
+                barLastTargetSec = initialTarget
+                beginSeek(initialTarget, originSec = originSec, animate = !grabbedThumb)
+                if (!seekActive) {
+                    barGrabbedThumb = false
+                    barMoved = false
+                    return false
+                }
+                barDragging = true
+                barAtLiveEdge = isNearLiveEdge(initialTarget, now)
+                barAtStart = initialTarget <= seekStartAtSec
                 v.parent?.requestDisallowInterceptTouchEvent(true)
+                v.hapticTick()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (v.width <= 0) return true
-                if (!barDragging && abs(ev.x - barTouchDownX) > barTouchSlop) {
-                    if (!isSeekable) return true
-                    val prog = displayedProgramCache ?: return true
-                    if (prog.durationSec <= 0L) return true
-                    val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
-                    val target = seekTargetForFraction(fraction)
-                    beginSeek(target)
-                    if (!seekActive) return true
-                    barDragging = true
-                    barAtLiveEdge = isNearLiveEdge(target, ProgramGuide.nowSec())
-                    v.hapticTick()
+                if (!barDragging || v.width <= 0) return true
+                if (!barMoved && abs(ev.x - barTouchDownX) > barTouchSlop) {
+                    barMoved = true
                 }
-                if (barDragging) {
+                if (barMoved) {
                     val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
                     val target = seekTargetForFraction(fraction)
-                    val nearLive = isNearLiveEdge(target, ProgramGuide.nowSec())
+                    val now = ProgramGuide.nowSec()
+                    val nearLive = isNearLiveEdge(target, now)
+                    val atStart = target <= seekStartAtSec
                     if (nearLive != barAtLiveEdge) {
                         barAtLiveEdge = nearLive
                         v.hapticTick()
+                    } else if (atStart != barAtStart) {
+                        barAtStart = atStart
+                        if (atStart) v.hapticTick()
                     }
-                    previewSeek(target)
+                    barLastTargetSec = target
+                    previewSeek(target, animate = false)
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 v.parent?.requestDisallowInterceptTouchEvent(false)
-                if (barDragging && v.width > 0) {
-                    val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
-                    val target = seekTargetForFraction(fraction)
-                    barDragging = false
-                    barAtLiveEdge = false
-                    // 先结束 seek 态再立刻提交，进度条与圆球钉在松手位置并马上切流
-                    endSeek(committed = true)
-                    onSeekCommitted?.invoke(target)
-                } else {
-                    if (barDragging) endSeek(committed = false)
-                    barDragging = false
-                    barAtLiveEdge = false
-                    onBarTapped?.invoke()
+                if (barDragging) {
+                    val shouldCommit = barMoved || !barGrabbedThumb
+                    val target = if (barMoved && v.width > 0) {
+                        seekTargetForFraction((ev.x / v.width.toFloat()).coerceIn(0f, 1f))
+                    } else {
+                        barLastTargetSec
+                    }
+                    resetBarTouchState()
+                    if (shouldCommit) {
+                        // 先结束 seek 态再立刻提交，进度条与圆球钉在松手位置并马上切流
+                        endSeek(committed = true)
+                        onSeekCommitted?.invoke(target)
+                    } else {
+                        endSeek(committed = false)
+                    }
                 }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 v.parent?.requestDisallowInterceptTouchEvent(false)
                 if (barDragging) endSeek(committed = false)
-                barDragging = false
-                barAtLiveEdge = false
+                resetBarTouchState()
                 return true
             }
         }
         return true
+    }
+
+    private fun resetBarTouchState() {
+        barDragging = false
+        barGrabbedThumb = false
+        barMoved = false
+        barAtLiveEdge = false
+        barAtStart = false
     }
 
     /** 清除慢换台状态；若浮层正在显示，刷新并恢复自动隐藏 */
@@ -1563,7 +1581,7 @@ class ProgramOverlay(private val context: Context) {
         }
         bottomBar.visibility = View.VISIBLE
         (subBarSlot.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            val expectedTop = if (current != null) context.dp(9) else 0
+            val expectedTop = if (current != null) context.dp(SUB_BAR_TOP_MARGIN_DP) else 0
             if (lp.topMargin != expectedTop) {
                 lp.topMargin = expectedTop
                 subBarSlot.layoutParams = lp
@@ -1701,7 +1719,11 @@ class ProgramOverlay(private val context: Context) {
         private const val COMPACT_BOTTOM_HEAD_DP = 6
         private const val BOTTOM_PADDING_DP = 22
         private const val COMPACT_BOTTOM_PADDING_DP = 18
-        private const val PROGRESS_HEIGHT_DP = 4
+        private const val PROGRESS_TOUCH_HEIGHT_DP = 32
+        /** 32dp 触控视图内 4dp 细条居中（上下各 14dp），负边距还原 10dp/9dp 视觉间距 */
+        private const val PROGRESS_TOP_MARGIN_DP = -4
+        private const val SUB_BAR_TOP_MARGIN_DP = -5
+        private const val BAR_THUMB_GRAB_SLOP_DP = 24
 
         private const val CHANNEL_TEXT_SP = 21f
         private const val BAR_SLIDE_DP = 12
@@ -1753,8 +1775,6 @@ class ProgramOverlay(private val context: Context) {
         private const val TRACK_DOCKED_COLOR = 0xFF262626.toInt()
         private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
         private const val SEEK_HINT_TV = "左右调整 · 确定/停顿生效 · 返回取消"
-        private const val BAR_TOUCH_TOP_PAD_DP = 14
-        private const val BAR_TOUCH_BOTTOM_PAD_DP = 8
 
         /** 提交 seek 后圆球钉在提交处的最长时限（毫秒）：盖住旧流残值，首帧一到就由 [dropSeekPreview] 接管 */
         private const val SEEK_PREVIEW_MAX_MS = 5_000L
