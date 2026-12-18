@@ -216,8 +216,8 @@ class NativePlayer(
     /** 当前是不是被别的应用的瞬态音频焦点压着（此时 playWhenReady 仍然是 true，不会走暂停回调） */
     private var suppressedByFocus = false
 
-    /** 上一次接着放的时候跳到直播最新位置的时刻，uptimeMillis */
-    private var liveEdgeJumpAt = Long.MIN_VALUE / 4
+    /** 上一次主动跳转（回看窗口内 seekTo 或暂停恢复跳到直播最新位置）的时刻，uptimeMillis */
+    private var intentionalSeekAt = Long.MIN_VALUE / 4
 
     /** 当前这路流地址的 vkey 续期间隔（秒），每次取流成功时更新；0 = 不续期 */
     private var renewIntervalSec: Long = 0L
@@ -230,6 +230,17 @@ class NativePlayer(
 
     @Volatile
     private var released = false
+
+    /**
+     * 慢网提示防抖：短暂的分片缓冲（< 2.5 秒）或回看/直播边缘主动跳转后的常规加载（< 3.5 秒）
+     * 不打扰用户，只有持续卡顿超过阈值才提示「网络有点慢，正在加载…」。
+     */
+    private val stallHintRunnable = Runnable {
+        if (!isAppliedCurrent() || stallReported || !renderedSinceApply) return@Runnable
+        if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady || suppressedByFocus) return@Runnable
+        stallReported = true
+        listener.onStalled()
+    }
 
     /**
      * 缓冲看门狗：进了缓冲就排一个检查，到点还在缓冲就当断流。
@@ -362,21 +373,27 @@ class NativePlayer(
         override fun onPlaybackStateChanged(state: Int) {
             if (!isAppliedCurrent()) return
             when (state) {
-                Player.STATE_IDLE -> Unit
+                Player.STATE_IDLE -> {
+                    mainHandler.removeCallbacks(stallHintRunnable)
+                    mainHandler.removeCallbacks(stallCheckRunnable)
+                    if (stallReported) {
+                        stallReported = false
+                        listener.onBufferingRecovered()
+                    }
+                }
 
                 Player.STATE_BUFFERING -> {
                     Log.d(TAG, "buffering (gen=${generation.appliedGeneration})")
-                    val justJumped = SystemClock.uptimeMillis() - liveEdgeJumpAt < BUFFERING_AFTER_JUMP_MS
                     val active = player.playWhenReady && !suppressedByFocus
-                    if (renderedSinceApply && active && !justJumped) {
-                        stallReported = true
-                        listener.onStalled()
+                    if (active) {
+                        scheduleStallHintIfNeeded()
+                        scheduleStallCheck()
                     }
-                    if (active) scheduleStallCheck()
                 }
 
                 Player.STATE_READY -> {
                     Log.d(TAG, "ready (gen=${generation.appliedGeneration})")
+                    mainHandler.removeCallbacks(stallHintRunnable)
                     mainHandler.removeCallbacks(stallCheckRunnable)
                     if (stallReported) {
                         stallReported = false
@@ -386,6 +403,7 @@ class NativePlayer(
 
                 Player.STATE_ENDED -> {
                     cancelWatchdogs()
+                    stallReported = false
                     if (catchupStartAtSec != null) {
                         // 回看的改写列表播完了 = 追上了直播头，不是断流
                         Log.d(TAG, "catchup window ended (gen=${generation.appliedGeneration}), caught up to live")
@@ -402,8 +420,9 @@ class NativePlayer(
             val now = SystemClock.uptimeMillis()
             if (!playWhenReady) {
                 pausedAt = now
-                // 暂停时冻结首帧看门狗剩余时间、取消缓冲检查
+                // 暂停时冻结首帧看门狗剩余时间、取消缓冲检查与慢网提示
                 firstFrameTimer.pause(now)
+                mainHandler.removeCallbacks(stallHintRunnable)
                 mainHandler.removeCallbacks(stallCheckRunnable)
                 mainHandler.removeCallbacks(firstFrameRunnable)
                 if ((reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
@@ -421,8 +440,11 @@ class NativePlayer(
                 mainHandler.removeCallbacks(firstFrameRunnable)
                 mainHandler.postDelayed(firstFrameRunnable, remainingMs)
             }
-            if (player.playbackState == Player.STATE_BUFFERING) scheduleStallCheck()
             jumpToLiveEdgeIfNeeded(now - pausedAt)
+            if (player.playbackState == Player.STATE_BUFFERING) {
+                scheduleStallHintIfNeeded()
+                scheduleStallCheck()
+            }
         }
 
         /**
@@ -440,6 +462,7 @@ class NativePlayer(
             if (suppressed) {
                 pausedAt = now
                 firstFrameTimer.pause(now)
+                mainHandler.removeCallbacks(stallHintRunnable)
                 mainHandler.removeCallbacks(stallCheckRunnable)
                 mainHandler.removeCallbacks(firstFrameRunnable)
                 return
@@ -450,8 +473,11 @@ class NativePlayer(
                 mainHandler.removeCallbacks(firstFrameRunnable)
                 mainHandler.postDelayed(firstFrameRunnable, remainingMs)
             }
-            if (player.playbackState == Player.STATE_BUFFERING) scheduleStallCheck()
             jumpToLiveEdgeIfNeeded(now - pausedAt)
+            if (player.playbackState == Player.STATE_BUFFERING) {
+                scheduleStallHintIfNeeded()
+                scheduleStallCheck()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -636,6 +662,7 @@ class NativePlayer(
         if (durationMs == C.TIME_UNSET) return false
         val offsetMs = CatchupSeekWindow.inWindowOffsetMs(streamStart, targetSec, durationMs) ?: return false
         Log.d(TAG, "catchup in-window seekTo ${offsetMs}ms (start=$streamStart target=$targetSec dur=${durationMs}ms)")
+        intentionalSeekAt = SystemClock.uptimeMillis()
         player.seekTo(offsetMs)
         return true
     }
@@ -1102,7 +1129,10 @@ class NativePlayer(
         }
         when (player.playbackState) {
             Player.STATE_BUFFERING -> {
-                if (player.playWhenReady && !suppressedByFocus) scheduleStallCheck()
+                if (player.playWhenReady && !suppressedByFocus) {
+                    scheduleStallHintIfNeeded()
+                    scheduleStallCheck()
+                }
             }
 
             Player.STATE_ENDED -> {
@@ -1147,8 +1177,16 @@ class NativePlayer(
         if (pausedMs <= LIVE_EDGE_SEEK_AFTER_MS || !isAppliedCurrent()) return
         if (player.playbackState == Player.STATE_IDLE) return
         Log.d(TAG, "paused for $pausedMs ms, jump to live edge")
-        liveEdgeJumpAt = SystemClock.uptimeMillis()
+        intentionalSeekAt = SystemClock.uptimeMillis()
         player.seekToDefaultPosition()
+    }
+
+    private fun scheduleStallHintIfNeeded() {
+        if (!renderedSinceApply || stallReported) return
+        mainHandler.removeCallbacks(stallHintRunnable)
+        val justSought = SystemClock.uptimeMillis() - intentionalSeekAt < BUFFERING_AFTER_SEEK_MS
+        val delayMs = if (justSought) STALL_HINT_AFTER_SEEK_MS else STALL_HINT_DELAY_MS
+        mainHandler.postDelayed(stallHintRunnable, delayMs)
     }
 
     private fun scheduleStallCheck() {
@@ -1158,6 +1196,7 @@ class NativePlayer(
 
     private fun cancelWatchdogs() {
         firstFrameTimer.disarm()
+        mainHandler.removeCallbacks(stallHintRunnable)
         mainHandler.removeCallbacks(stallCheckRunnable)
         mainHandler.removeCallbacks(firstFrameRunnable)
     }
@@ -1169,8 +1208,12 @@ class NativePlayer(
         const val DEFAULT_DEFN = YspClient.DEFAULT_DEFN
 
         private const val WATCHDOG_TIMEOUT_MS = 15_000L
+        /** 连续缓冲超过 2.5 秒才弹出慢网提示，过滤正常分片衔接和瞬时网络抖动 */
+        private const val STALL_HINT_DELAY_MS = 2_500L
+        /** 主动跳转（回看 seekTo / 暂停恢复跳直播头）后的常规拉片宽限期，超过 3.5 秒未恢复再提示 */
+        private const val STALL_HINT_AFTER_SEEK_MS = 3_500L
         private const val LIVE_EDGE_SEEK_AFTER_MS = 5_000L
-        private const val BUFFERING_AFTER_JUMP_MS = 2_000L
+        private const val BUFFERING_AFTER_SEEK_MS = 2_000L
 
         /** 预取是尽力而为：liveinfo 和预热各给这么长，超时就放弃，不拖正常换台 */
         private const val PREFETCH_TIMEOUT_MS = 4_000
