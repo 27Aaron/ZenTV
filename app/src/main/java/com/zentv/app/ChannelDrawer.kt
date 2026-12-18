@@ -317,7 +317,8 @@ class ChannelDrawer(
                         tracker?.computeCurrentVelocity(1000)
                         val velocityX = tracker?.xVelocity ?: 0f
                         val draggedFar = -translationX >= width * CLOSE_DRAG_FRACTION
-                        if (draggedFar || velocityX <= -CLOSE_FLING_VELOCITY) {
+                        val flingThresholdPx = CLOSE_FLING_VELOCITY_DP * resources.displayMetrics.density
+                        if (draggedFar || velocityX <= -flingThresholdPx) {
                             close()
                         } else {
                             onDragCanceled()
@@ -347,10 +348,23 @@ class ChannelDrawer(
                 onDragProgress(progress)
             }
 
+            private val edgeDividerPaint = Paint().apply {
+                color = PANEL_EDGE_DIVIDER_COLOR
+            }
+
+            override fun dispatchDraw(canvas: Canvas) {
+                super.dispatchDraw(canvas)
+                // 暗场景/黑边下给纯黑面板内侧补一条 1px 极淡分隔线，保持视觉边界清晰
+                if (width > 0 && height > 0) {
+                    canvas.drawRect(width - 1f, 0f, width.toFloat(), height.toFloat(), edgeDividerPaint)
+                }
+            }
+
             private fun snapBack() {
+                val remaining = if (width > 0) (-translationX / width.toFloat()) else 1f
                 animate()
                     .translationX(0f)
-                    .setDuration(Motion.DRAWER_SNAP_BACK_MS)
+                    .setDuration(Motion.scaledDuration(Motion.DRAWER_SNAP_BACK_MS, remaining))
                     .setInterpolator(Motion.FLUID_OUT)
                     .withLayer()
                     .start()
@@ -754,9 +768,10 @@ class ChannelDrawer(
         panel.animate().cancel()
         if (commit) {
             isOpen = true
+            val remaining = if (panelWidth > 0) (-panel.translationX / panelWidth.toFloat()) else 1f
             panel.animate()
                 .translationX(0f)
-                .setDuration(Motion.DRAWER_OPEN_MS)
+                .setDuration(Motion.scaledDuration(Motion.DRAWER_OPEN_MS, remaining))
                 .setInterpolator(Motion.FLUID_OUT)
                 .withLayer()
                 .start()
@@ -765,9 +780,10 @@ class ChannelDrawer(
             stopProgressTicker()
             stopPlayingAnimations()
             settingsPanel.setVisible(false)
+            val remaining = if (panelWidth > 0) (1f + panel.translationX / panelWidth.toFloat()) else 1f
             panel.animate()
                 .translationX(-panelWidth.toFloat())
-                .setDuration(Motion.DRAWER_SNAP_BACK_MS)
+                .setDuration(Motion.scaledDuration(Motion.DRAWER_SNAP_BACK_MS, remaining))
                 .setInterpolator(Motion.FLUID_OUT)
                 .withLayer()
                 .withEndAction {
@@ -925,9 +941,10 @@ class ChannelDrawer(
             panel.translationX = -panelWidth.toFloat()
             root.visibility = View.GONE
         } else if (root.visibility == View.VISIBLE) {
+            val remaining = if (panelWidth > 0) (1f + panel.translationX / panelWidth.toFloat()) else 1f
             panel.animate()
                 .translationX(-panelWidth.toFloat())
-                .setDuration(Motion.DRAWER_CLOSE_MS)
+                .setDuration(Motion.scaledDuration(Motion.DRAWER_CLOSE_MS, remaining))
                 .setInterpolator(Motion.FLUID_OUT)
                 .withLayer()
                 .withEndAction {
@@ -1000,6 +1017,7 @@ class ChannelDrawer(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    cancelCenterLongPress()
                     if (event.repeatCount == 0) {
                         root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
                         moveSideways(-1)
@@ -1007,6 +1025,7 @@ class ChannelDrawer(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    cancelCenterLongPress()
                     if (event.repeatCount == 0) {
                         root.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
                         moveSideways(1)
@@ -1014,6 +1033,7 @@ class ChannelDrawer(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    cancelCenterLongPress()
                     root.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                     if (isSettingsTab) {
                         settingsPanel.step(-1)
@@ -1023,6 +1043,7 @@ class ChannelDrawer(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    cancelCenterLongPress()
                     root.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                     if (isSettingsTab) {
                         settingsPanel.step(1)
@@ -1069,6 +1090,12 @@ class ChannelDrawer(
             }
         }
         return false
+    }
+
+    private fun cancelCenterLongPress() {
+        handler.removeCallbacks(centerLongPressRunnable)
+        centerKeyDownInDrawer = false
+        centerLongPressConsumed = false
     }
 
     /** 按确定键：设置页第一下就生效；频道分组收起并换台 */
@@ -1879,7 +1906,6 @@ class ChannelDrawer(
     private class FavoriteStarView(context: Context) : View(context) {
         private val density = resources.displayMetrics.density
         private val starPath = Path()
-        private var lastSize = 0f
         private var starred = false
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = STAR_OUTLINE_COLOR
@@ -1910,15 +1936,18 @@ class ChannelDrawer(
             }
         }
 
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
             val outerR = (STAR_ICON_DP * density) / 2f
-            if (outerR <= 0f) return
-            if (lastSize != outerR || starPath.isEmpty) {
-                lastSize = outerR
-                buildStarPath(cx, cy, outerR, outerR * 0.44f)
+            if (w > 0 && h > 0 && outerR > 0f) {
+                buildStarPath(w / 2f, h / 2f, outerR, outerR * 0.44f)
+            } else {
+                starPath.reset()
             }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (starPath.isEmpty) return
             if (starred) {
                 canvas.drawPath(starPath, fillPaint)
             } else {
@@ -1977,7 +2006,9 @@ class ChannelDrawer(
         private const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */
         private const val CLOSE_DRAG_FRACTION = 0.25f
-        private const val CLOSE_FLING_VELOCITY = 700f
+        /** 甩手收起速度阈值（dp/s），按屏幕密度换算，避免高分屏手机比电视灵敏 3 倍 */
+        private const val CLOSE_FLING_VELOCITY_DP = 280f
+        private const val PANEL_EDGE_DIVIDER_COLOR = 0x1FFFFFFF
         private const val PROGRESS_TICK_MS = 15_000L
         private const val MINUTES_PER_DAY = 24 * 60L
 

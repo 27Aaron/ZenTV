@@ -40,5 +40,20 @@ class LevelGestureTest {
         assertEquals(LevelGesture.MIN_BRIGHTNESS, LevelGesture.brightnessFromSystem(0), 0.001f)
         assertEquals(0.5f, LevelGesture.brightnessFromSystem(128), 0.002f)
         assertEquals(1f, LevelGesture.brightnessFromSystem(255), 0.001f)
+        // 国产 OEM 1023 / 4095 档位按真实上限映射，不瞬间拉满 100%
+        assertEquals(0.5f, LevelGesture.brightnessFromSystem(512, 1023), 0.002f)
+        assertEquals(0.5f, LevelGesture.brightnessFromSystem(2048, 4095), 0.002f)
+        // 即使资源上限读不到（回落 255），超出 255 的原始值也按常见 OEM 档位推断
+        assertEquals(0.5f, LevelGesture.brightnessFromSystem(512, 255), 0.002f)
+        assertEquals(0.5f, LevelGesture.brightnessFromSystem(2048, 255), 0.002f)
+    }
+
+    @Test
+    fun motionScaledDurationClampsProportionally() {
+        assertEquals(260L, Motion.scaledDuration(260L, 1f))
+        assertEquals(130L, Motion.scaledDuration(260L, 0.5f))
+        assertEquals(100L, Motion.scaledDuration(260L, 0.1f))
+        assertEquals(100L, Motion.scaledDuration(260L, 0f))
+        assertEquals(80L, Motion.scaledDuration(80L, 0.2f))
     }
 }

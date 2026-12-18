@@ -624,7 +624,7 @@ internal class CatchupPanel(
         }
     }
 
-    /** 光标行完整可见就不动；被挡住时滚到视口中间 */
+    /** 光标行距离顶/底至少保留 1 行视野（避开 18dp 渐隐区），逼近边缘时滚到视口中间 */
     private fun scrollToFocused(smooth: Boolean) {
         if (!isVisible || focusedIndex !in entries.indices) return
         val viewportH = listView.height
@@ -633,7 +633,8 @@ internal class CatchupPanel(
         val childIndex = focusedIndex - first
         if (childIndex in 0 until listView.childCount) {
             val child = listView.getChildAt(childIndex)
-            if (child.top >= 0 && child.bottom <= viewportH) return
+            val lookahead = child.height.coerceAtLeast(context.dp(36))
+            if (child.top >= lookahead && child.bottom <= viewportH - lookahead) return
             val offset = ((viewportH - child.height) / 2).coerceAtLeast(0)
             if (smooth) {
                 listView.smoothScrollToPositionFromTop(focusedIndex, offset, FOCUS_SCROLL_MS)

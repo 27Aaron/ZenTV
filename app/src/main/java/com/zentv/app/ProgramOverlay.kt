@@ -202,7 +202,14 @@ class ProgramOverlay(private val context: Context) {
     /** 手机拖进度条用 */
     private var barTouchDownX: Float = 0f
     private var barDragging: Boolean = false
+    private var barAtLiveEdge: Boolean = false
     private val barTouchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
+
+    /** 全面屏挖孔安全区，避免全屏或停靠态顶栏频道名/时钟与底栏节目信息被摄像头孔压住 */
+    private var cutoutLeft: Int = 0
+    private var cutoutTop: Int = 0
+    private var cutoutRight: Int = 0
+    private var cutoutBottom: Int = 0
 
     /** 手机拖动松手：从圆球位置起播 */
     var onSeekCommitted: ((Long) -> Unit)? = null
@@ -653,6 +660,15 @@ class ProgramOverlay(private val context: Context) {
         scheduleAutoHide(durationMs)
     }
 
+    fun setCutoutInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        if (left == cutoutLeft && top == cutoutTop && right == cutoutRight && bottom == cutoutBottom) return
+        cutoutLeft = left
+        cutoutTop = top
+        cutoutRight = right
+        cutoutBottom = bottom
+        applyLayoutDensity(dockFraction)
+    }
+
     /**
      * 设置里的「时间显示」：开着时浮层收起后只把文字条淡掉，右上角那个时钟继续留着。
      *
@@ -661,8 +677,15 @@ class ProgramOverlay(private val context: Context) {
      */
     fun setClockPersistent(persistent: Boolean) {
         if (persistent == clockPersistent) return
-        clockPersistent = persistent
         cancelInfoAnimation()
+        // 切换常显前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
+        topBar.animate().cancel()
+        leftHeader.animate().cancel()
+        bottomBar.animate().cancel()
+        topBar.translationY = 0f
+        leftHeader.translationY = 0f
+        bottomBar.translationY = 0f
+        clockPersistent = persistent
         if (persistent) {
             renderClock()
             root.animate().cancel()
@@ -882,32 +905,45 @@ class ProgramOverlay(private val context: Context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (v.width <= 0) return true
                 if (!barDragging && abs(ev.x - barTouchDownX) > barTouchSlop) {
                     if (!isSeekable) return true
                     val prog = displayedProgramCache ?: return true
                     if (prog.durationSec <= 0L) return true
                     val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
-                    beginSeek(seekTargetForFraction(fraction))
+                    val target = seekTargetForFraction(fraction)
+                    beginSeek(target)
                     if (!seekActive) return true
                     barDragging = true
+                    barAtLiveEdge = isNearLiveEdge(target, ProgramGuide.nowSec())
+                    v.hapticTick()
                 }
                 if (barDragging) {
                     val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
-                    previewSeek(seekTargetForFraction(fraction))
+                    val target = seekTargetForFraction(fraction)
+                    val nearLive = isNearLiveEdge(target, ProgramGuide.nowSec())
+                    if (nearLive != barAtLiveEdge) {
+                        barAtLiveEdge = nearLive
+                        v.hapticTick()
+                    }
+                    previewSeek(target)
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 v.parent?.requestDisallowInterceptTouchEvent(false)
-                if (barDragging) {
+                if (barDragging && v.width > 0) {
                     val fraction = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
                     val target = seekTargetForFraction(fraction)
                     barDragging = false
+                    barAtLiveEdge = false
                     // 先结束 seek 态再立刻提交，进度条与圆球钉在松手位置并马上切流
                     endSeek(committed = true)
                     onSeekCommitted?.invoke(target)
                 } else {
+                    if (barDragging) endSeek(committed = false)
                     barDragging = false
+                    barAtLiveEdge = false
                     onBarTapped?.invoke()
                 }
                 return true
@@ -916,6 +952,7 @@ class ProgramOverlay(private val context: Context) {
                 v.parent?.requestDisallowInterceptTouchEvent(false)
                 if (barDragging) endSeek(committed = false)
                 barDragging = false
+                barAtLiveEdge = false
                 return true
             }
         }
@@ -1360,8 +1397,11 @@ class ProgramOverlay(private val context: Context) {
             icon.alpha = ((f - 0.5f) * 2f).coerceIn(0f, 1f)
         }
         progressBar.setIdleThumbVisible(f >= 0.5f)
-        topBar.setPadding(leftPad, topPad, rightPad, topTail)
-        bottomBar.setPadding(leftPad, bottomHead, rightPad, bottomPad)
+        // 停靠到某侧面板旁时该侧已由面板让开挖孔；展开回全屏时按进度平滑补齐两侧安全区
+        val extraLeft = if (dockedEdge == DockEdge.LEFT) (cutoutLeft * f).roundToInt() else cutoutLeft
+        val extraRight = if (dockedEdge == DockEdge.RIGHT) (cutoutRight * f).roundToInt() else cutoutRight
+        topBar.setPadding(leftPad + extraLeft, topPad + cutoutTop, rightPad + extraRight, topTail)
+        bottomBar.setPadding(leftPad + extraLeft, bottomHead, rightPad + extraRight, bottomPad + cutoutBottom)
     }
 
     private fun lerpDp(compact: Int, full: Int, fraction: Float): Int =
@@ -1716,7 +1756,10 @@ class ProgramOverlay(private val context: Context) {
             style = Paint.Style.STROKE
             strokeWidth = context.dp(1).toFloat()
         }
-        private val thumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
+        private val idleThumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
+        private val seekThumbRadius = SEEK_THUMB_RADIUS_DP * resources.displayMetrics.density
+        private var currentThumbRadius = idleThumbRadius
+        private var thumbAnimator: ValueAnimator? = null
 
         fun setTrackColor(color: Int) {
             if (trackPaint.color == color) return
@@ -1737,10 +1780,29 @@ class ProgramOverlay(private val context: Context) {
             invalidate()
         }
 
-        /** 非空：seek 中，圆球挪到 [fraction] 并放大；null：圆球弹回实际位置、恢复小号 */
+        /** 非空：seek 中，圆球挪到 [fraction] 并平滑放大；null：圆球弹回实际位置、恢复小号 */
         fun setSeekPreview(fraction: Float?) {
+            val wasPreview = seekThumbFraction != null
+            val isPreview = fraction != null
             seekThumbFraction = fraction
+            if (wasPreview != isPreview) {
+                animateThumbRadius(if (isPreview) seekThumbRadius else idleThumbRadius)
+            }
             invalidate()
+        }
+
+        private fun animateThumbRadius(target: Float) {
+            thumbAnimator?.cancel()
+            if (currentThumbRadius == target) return
+            thumbAnimator = ValueAnimator.ofFloat(currentThumbRadius, target).apply {
+                duration = Motion.INDICATOR_FADE_MS
+                interpolator = Motion.FLUID_SPRING
+                addUpdateListener { anim ->
+                    currentThumbRadius = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
         }
 
         /** 提交 seek 后圆球是否还钉在提交处（见 [setSeekPreview]） */
@@ -1771,6 +1833,9 @@ class ProgramOverlay(private val context: Context) {
         fun cancelAnimation() {
             animator?.cancel()
             animator = null
+            thumbAnimator?.cancel()
+            thumbAnimator = null
+            currentThumbRadius = if (seekThumbFraction != null) seekThumbRadius else idleThumbRadius
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -1786,15 +1851,16 @@ class ProgramOverlay(private val context: Context) {
                 rect.set(0f, 0f, fillWidth, h)
                 canvas.drawRoundRect(rect, radius, radius, fillPaint)
             }
-            // 仅支持回看的节目显示圆球（停靠预览态隐藏）；红心白圈+细暗描边，压在红条和亮暗画面上都醒目
+            // 仅支持回看的节目显示圆球（停靠预览态隐藏）；红心白圈+细暗描边，seek 时平滑放大至 7.5dp 更易定位
             val preview = seekThumbFraction
             if (preview != null || (seekable && idleThumbVisible)) {
                 val thumbFraction = preview ?: progress
+                val r = currentThumbRadius
                 val cy = h / 2f
-                val cx = (w * thumbFraction).coerceIn(thumbRadius, w - thumbRadius)
-                canvas.drawCircle(cx, cy, thumbRadius, thumbPaint)
-                canvas.drawCircle(cx, cy, thumbRadius - thumbRingPaint.strokeWidth / 2f, thumbRingPaint)
-                canvas.drawCircle(cx, cy, thumbRadius + thumbShadowPaint.strokeWidth / 2f, thumbShadowPaint)
+                val cx = (w * thumbFraction).coerceIn(r, (w - r).coerceAtLeast(r))
+                canvas.drawCircle(cx, cy, r, thumbPaint)
+                canvas.drawCircle(cx, cy, r - thumbRingPaint.strokeWidth / 2f, thumbRingPaint)
+                canvas.drawCircle(cx, cy, r + thumbShadowPaint.strokeWidth / 2f, thumbShadowPaint)
             }
         }
     }
@@ -1885,8 +1951,9 @@ class ProgramOverlay(private val context: Context) {
         private const val TRACK_DOCKED_COLOR = 0xFF262626.toInt()
         private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
 
-        /** 进度条圆球：恒定大小不跳变；红心白圈+外侧细暗描边，压在红条与亮色画面上都清晰 */
+        /** 进度条圆球：常态 5dp，拖动/快进态平滑放大至 7.5dp，红心白圈+外侧细暗描边，手指下和 3 米外都醒目 */
         private const val THUMB_RADIUS_DP = 5
+        private const val SEEK_THUMB_RADIUS_DP = 7.5f
         private const val THUMB_RING_DP = 2
         private const val THUMB_RING_COLOR = 0xFFFFFFFF.toInt()
         private const val THUMB_SHADOW_COLOR = 0x4D000000

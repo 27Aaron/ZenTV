@@ -86,6 +86,7 @@ internal class SettingsPanel(
         val action: Boolean = false,
     )
 
+    private val isTvDevice = context.isTv()
     private val measurePaint = Paint()
 
     private val content = LinearLayout(context).apply {
@@ -103,6 +104,8 @@ internal class SettingsPanel(
     private val scrollView = ScrollView(context).apply {
         isFillViewport = true
         isVerticalScrollBarEnabled = false
+        isVerticalFadingEdgeEnabled = true
+        setFadingEdgeLength(context.dp(18))
         overScrollMode = View.OVER_SCROLL_NEVER
         isFocusable = false
         addView(
@@ -588,13 +591,14 @@ internal class SettingsPanel(
 
     private fun selectRow(index: Int) {
         val entry = entries.getOrNull(index) ?: return
-        setFocus(index)
+        if (isTvDevice) setFocus(index)
         activate(entry)
     }
 
     private fun updateCellStates(animateCursor: Boolean = false) {
         val prevIndex = lastRenderedFocusedIndex
-        val nextIndex = if (cursorOnTab) -1 else focusedIndex
+        // 手机端纯触摸无遥控光标：不展示选项下的红色短底杠，保持「设置」标签指示一致
+        val nextIndex = if (cursorOnTab || !isTvDevice) -1 else focusedIndex
         lastRenderedFocusedIndex = nextIndex
         val sameRow = animateCursor &&
             prevIndex >= 0 &&
@@ -876,15 +880,21 @@ internal class SettingsPanel(
                 cellRoot.post { cellRoot.setPadding(inset, vPad, inset, vPad) }
             }
         }
-        // 短杠本来会落在最左边；等名字量出宽度后把它挪到名字正下方
+        // 短杠本来会落在最左边；等名字量出宽度后把它挪到名字正下方（用 barParams.width 避免首轮 layout 读到 0，post 避免同步改 LayoutParams 被吞）
         label.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
             val labelWidth = right - left
             val barParams = cursorBar.layoutParams as? LinearLayout.LayoutParams
                 ?: return@addOnLayoutChangeListener
-            val margin = ((labelWidth - cursorBar.width) / 2).coerceAtLeast(0)
+            val barWidth = barParams.width.takeIf { it > 0 } ?: cursorBar.width
+            val margin = ((labelWidth - barWidth) / 2).coerceAtLeast(0)
             if (barParams.leftMargin != margin) {
-                barParams.leftMargin = margin
-                cursorBar.layoutParams = barParams
+                cursorBar.post {
+                    val lp = cursorBar.layoutParams as? LinearLayout.LayoutParams ?: return@post
+                    if (lp.leftMargin != margin) {
+                        lp.leftMargin = margin
+                        cursorBar.layoutParams = lp
+                    }
+                }
             }
         }
         return OptionCell(cellRoot, label, detail, cursorBar, action = true)
