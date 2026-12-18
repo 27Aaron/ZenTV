@@ -177,6 +177,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         strokeWidth = context.dp(1).toFloat()
     }
     private val density = resources.displayMetrics.density
+    private val baseBarHalfHeight = BAR_HEIGHT_DP * density / 2f
     private val idleThumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
     private val seekThumbRadius = SEEK_THUMB_RADIUS_DP * density
     private val haloExpandPx = HALO_EXPAND_DP * density
@@ -353,7 +354,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
         val emphasis = seekEmphasis.coerceIn(0f, 1f)
         val cy = h / 2f
-        val halfH = cy * (1f + BAR_THICKEN_RATIO * emphasis)
+        val halfH = minOf(cy, baseBarHalfHeight * (1f + BAR_THICKEN_RATIO * emphasis))
         val barTop = cy - halfH
         val barBottom = cy + halfH
         val minFill = halfH * 2f
@@ -411,6 +412,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         const val GHOST_FILL_COLOR = 0x59FF4D4F
         const val FILL_COLOR = 0xFFFF4D4F.toInt()
         const val ORIGIN_TICK_COLOR = 0xCCFFFFFF.toInt()
+        const val BAR_HEIGHT_DP = 4f
         const val THUMB_RADIUS_DP = 5
         const val SEEK_THUMB_RADIUS_DP = 7.5f
         const val HALO_EXPAND_DP = 4f

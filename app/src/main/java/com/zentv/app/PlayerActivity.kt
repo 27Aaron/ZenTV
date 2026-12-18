@@ -295,8 +295,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 seekActive = false
                 seekHoldDirection = 0
             }
-            // 进度条上轻点（没拖动）：和轻点屏幕一样，收起/显示浮层
-            onBarTapped = { onSingleTapFullscreen() }
             // 手机端左上角「☰ 频道名」/ 画质标签 / 回看标签：直接展开对应页
             onOpenDrawerTapped = { openDrawerFromTap(ChannelDrawer.OpenTab.CHANNEL) }
             onOpenSettingsTapped = { openDrawerFromTap(ChannelDrawer.OpenTab.SETTINGS) }
