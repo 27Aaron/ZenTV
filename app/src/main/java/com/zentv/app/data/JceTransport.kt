@@ -130,7 +130,7 @@ internal class JceTransport(private val guid: String) {
             throw IllegalStateException("gzip 段起点越界：$start / ${resp.size}")
         }
         val plain = gunzip(resp, start, compressedLen)
-        if (plain.size <= JCE_OFFSET ||
+        if (plain.size <= JCE_OFFSET + 1 ||
             plain[0] != 0x26.toByte() ||
             plain[plain.size - 1] != 0x28.toByte() ||
             getInt(plain, 1) != plain.size

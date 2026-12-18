@@ -42,8 +42,13 @@ object CatchupGuides {
     /** 数据更新了，在主线程回调，界面自己刷新 */
     var onUpdated: (() -> Unit)? = null
 
-    /** 缓存里的节目单，没有就是 null */
+    /** 缓存里的节目单（含过期但在兜底期内的旧数据），没有就是 null */
     fun guide(pid: String): CatchupGuide? = client?.peek(pid)
+
+    /** 内存吃紧时释放已缓存的回看节目单 */
+    fun trim() {
+        client?.trim()
+    }
 
     /** 最近一次请求失败且还在退避期内（页面据此从「正在获取…」切到失败提示） */
     fun isFailed(pid: String): Boolean = synchronized(inFlight) {
@@ -59,7 +64,7 @@ object CatchupGuides {
     fun ensure(context: Context, pid: String) {
         if (pid.isEmpty()) return
         val c = client ?: CatchupClient(ProgramGuide.deviceGuid(context.applicationContext)).also { client = it }
-        if (c.peek(pid) != null) return
+        if (c.isFresh(pid)) return
         val nowMs = SystemClock.elapsedRealtime()
         synchronized(inFlight) {
             if (pid in inFlight) return
@@ -67,22 +72,37 @@ object CatchupGuides {
             if (failedAt != null && nowMs - failedAt < RETRY_BACKOFF_MS) return
             inFlight.add(pid)
         }
-        executor.execute {
-            try {
-                c.load(pid)
-                synchronized(inFlight) { failedAtMs.remove(pid) }
-                handler.post { onUpdated?.invoke() }
-            } catch (t: Throwable) {
-                synchronized(inFlight) { failedAtMs[pid] = SystemClock.elapsedRealtime() }
-                if (t is IllegalStateException || t is IOException) {
-                    Log.w(TAG, "回看节目单取不到 pid=$pid: $t")
-                } else {
-                    Log.w(TAG, "回看节目单取不到 pid=$pid", t)
+        try {
+            executor.execute {
+                try {
+                    c.load(pid, forceRefresh = true)
+                    synchronized(inFlight) {
+                        failedAtMs.remove(pid)
+                        inFlight.remove(pid)
+                    }
+                } catch (t: Throwable) {
+                    synchronized(inFlight) {
+                        failedAtMs[pid] = SystemClock.elapsedRealtime()
+                        inFlight.remove(pid)
+                    }
+                    if (t is IllegalStateException || t is IOException) {
+                        Log.w(TAG, "回看节目单取不到 pid=$pid: $t")
+                    } else {
+                        Log.w(TAG, "回看节目单取不到 pid=$pid", t)
+                    }
+                } finally {
+                    synchronized(inFlight) { inFlight.remove(pid) }
                 }
+                // 先清完 inFlight 再投递主线程回调，否则主线程调 isFailed(pid) 时还在 inFlight 里导致永久卡在加载态
                 handler.post { onUpdated?.invoke() }
-            } finally {
-                synchronized(inFlight) { inFlight.remove(pid) }
             }
+        } catch (t: Throwable) {
+            synchronized(inFlight) {
+                inFlight.remove(pid)
+                failedAtMs[pid] = SystemClock.elapsedRealtime()
+            }
+            Log.w(TAG, "启动回看节目单线程失败 pid=$pid", t)
+            handler.post { onUpdated?.invoke() }
         }
     }
 }

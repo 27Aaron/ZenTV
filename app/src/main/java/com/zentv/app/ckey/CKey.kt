@@ -86,6 +86,10 @@ object CKey {
 
     /** 同一个进程里只让一个线程去注册，防止重复起线程 */
     private val estStarted = AtomicBoolean(false)
+    private val prewarmStarted = AtomicBoolean(false)
+    private val contextLock = Any()
+    private val initLock = Any()
+    private val genLock = Any()
     private val estLock = Any()
 
     /** revoi 走 libckguard.so，单独一把锁不挡住 cKey 生成 */
@@ -96,64 +100,87 @@ object CKey {
     /** cKey 引擎用不了的原因；能用就是 null */
     fun unavailableReason(): String? = loadError
 
-    /** 轻量登记身份上下文：主线程可安全调用，不碰磁盘和 `.so`，避免冷启动卡顿/ANR。 */
-    @Synchronized
+    /** 轻量登记身份上下文：独立小锁，主线程调用不会被后台 JNI 或重试休眠阻塞。 */
     fun prepare(context: Context) {
-        if (appContext == null) {
-            appContext = IdentityContext(context.applicationContext ?: context)
+        if (appContext != null) return
+        synchronized(contextLock) {
+            if (appContext == null) {
+                appContext = IdentityContext(context.applicationContext ?: context)
+            }
+        }
+    }
+
+    /** 冷启动并行预热：在后台提前加载 `.so` 并完成引擎初始化，与 UI 和 ExoPlayer 构建重叠。 */
+    fun prewarmAsync() {
+        if (inited || loadError != null) return
+        if (!prewarmStarted.compareAndSet(false, true)) return
+        try {
+            Thread({
+                ensureReady()
+            }, "ysp-ckey-init").apply {
+                isDaemon = true
+                start()
+            }
+        } catch (t: Throwable) {
+            prewarmStarted.set(false)
+            Log.w(TAG, "start ysp-ckey-init failed", t)
         }
     }
 
     /** 确保引擎已初始化就位（含 guid 读取、.so 加载、BssIdentity 修正）；应在后台线程调用。 */
-    @Synchronized
     fun ensureReady(): Boolean {
         if (inited) {
             // 首次注册可能因为开机没网失败（estStarted 已经复位）。每次取流前补一次；
             // 注册线程自己会检查 est 文件，已有结果时不会真的跑。
-            if (currentEstId().isEmpty()) appContext?.let { registerEstAsync(it) }
+            if (cachedEstId == null && currentEstId().isEmpty()) {
+                appContext?.let { registerEstAsync(it) }
+            }
             return true
         }
         if (loadError != null) return false
-        val identity = appContext ?: return false
-        try {
-            if (!ensureLoaded()) return false
+        synchronized(initLock) {
+            if (inited) return true
+            if (loadError != null) return false
+            val identity = appContext ?: return false
+            try {
+                if (!ensureLoaded()) return false
 
-            val prefs = identity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            staGuid = prefs.getString(STA_GUID_KEY, null)?.takeIf { it.isNotBlank() }
-                ?: UUID.randomUUID().toString().replace("-", "").also {
-                    prefs.edit().putString(STA_GUID_KEY, it).apply()
-                }
-            deviceGuid = prefs.getString(DEVICE_GUID_KEY, null)?.takeIf { it.isNotBlank() }
-                ?: UUID.randomUUID().toString().also {
-                    prefs.edit().putString(DEVICE_GUID_KEY, it).apply()
-                }
+                val prefs = identity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                staGuid = prefs.getString(STA_GUID_KEY, null)?.takeIf { it.isNotBlank() }
+                    ?: UUID.randomUUID().toString().replace("-", "").also {
+                        prefs.edit().putString(STA_GUID_KEY, it).apply()
+                    }
+                deviceGuid = prefs.getString(DEVICE_GUID_KEY, null)?.takeIf { it.isNotBlank() }
+                    ?: UUID.randomUUID().toString().also {
+                        prefs.edit().putString(DEVICE_GUID_KEY, it).apply()
+                    }
 
-            CKeyFacade.mBsGuid = staGuid
-            CKeyFacade.mGuid = deviceGuid
-            CKeyFacade.mVsKey = VSKEY
-            CKeyFacade.mPlatform = PLATFORM.toString()
-            CKeyFacade.mSdtfrom = SDTFROM
-            CKeyFacade.mPkgName = IdentityContext.SERVICE_PKG
-            CKeyFacade.mBeaconID = staGuid
-            CKeyFacade.mContext = identity
+                CKeyFacade.mBsGuid = staGuid
+                CKeyFacade.mGuid = deviceGuid
+                CKeyFacade.mVsKey = VSKEY
+                CKeyFacade.mPlatform = PLATFORM.toString()
+                CKeyFacade.mSdtfrom = SDTFROM
+                CKeyFacade.mPkgName = IdentityContext.SERVICE_PKG
+                CKeyFacade.mBeaconID = staGuid
+                CKeyFacade.mContext = identity
 
-            CKeyGuard.init(identity, versionName())
-            CKeyFacade().CkeyMoudleInit(staGuid, deviceGuid, VSKEY, identity)
-            if (!BssIdentity.apply()) Log.w(TAG, "identity fields not in place after init")
-            val version = runCatching { CKeyFacade.getCKeyVersion() }.getOrNull() ?: ""
-            inited = true
-            Log.i(TAG, "CkeyMoudleInit ok, version=$version")
-            // sGuardInit 已完成，再拉起后台设备指纹注册，保证严格时序且不阻塞首帧
-            registerEstAsync(identity)
-            return true
-        } catch (t: Throwable) {
-            loadError = t.toString()
-            Log.e(TAG, "CkeyMoudleInit failed", t)
-            return false
+                CKeyGuard.init(identity, versionName())
+                CKeyFacade().CkeyMoudleInit(staGuid, deviceGuid, VSKEY, identity)
+                if (!BssIdentity.apply()) Log.w(TAG, "identity fields not in place after init")
+                val version = runCatching { CKeyFacade.getCKeyVersion() }.getOrNull() ?: ""
+                inited = true
+                Log.i(TAG, "CkeyMoudleInit ok, version=$version")
+                // sGuardInit 已完成，再拉起后台设备指纹注册，保证严格时序且不阻塞首帧
+                registerEstAsync(identity)
+                return true
+            } catch (t: Throwable) {
+                loadError = t.toString()
+                Log.e(TAG, "CkeyMoudleInit failed", t)
+                return false
+            }
         }
     }
 
-    @Synchronized
     private fun ensureLoaded(): Boolean {
         if (loaded) return true
         if (loadError != null) return false
@@ -205,13 +232,12 @@ object CKey {
         }
     }
 
-    /** 生成 cKey。重试等待期间检查 [isStale]，已被新换台顶掉就立刻退出，不占锁空等。 */
-    @Synchronized
+    /** 生成 cKey。仅 JNI 调用本身加锁，重试休眠在锁外执行，避免预取重试卡住前台换台。 */
     fun generate(fntick: Long, vid: String, isStale: () -> Boolean = { false }): String {
         if (!ensureReady()) return ""
         repeat(GENERATE_ATTEMPTS) { attempt ->
             if (isStale()) return ""
-            val ckey = call(fntick, vid)
+            val ckey = synchronized(genLock) { call(fntick, vid) }
             if (ckey.length >= MIN_CKEY_LENGTH) {
                 Log.i(TAG, "GenCKey length=" + ckey.length)
                 return ckey

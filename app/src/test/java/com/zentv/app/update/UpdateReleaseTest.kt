@@ -138,4 +138,21 @@ class UpdateReleaseTest {
             InstalledVariant.fromLibEntries(listOf(classes, arm64, arm32)),
         )
     }
+
+    @Test
+    fun dueCheckRespectsSuccessThrottleFailureBackoffAndClockJump() {
+        val sixHours = UpdateManager.RESUME_CHECK_INTERVAL_MS
+        val tenMinutes = UpdateManager.FAILED_CHECK_BACKOFF_MS
+
+        // 从未查过：立即放行
+        assertFalse(UpdateManager.shouldSkipDueCheck(0L, 1_000_000L, -1L, 10_000L))
+        // 成功检查 6 小时内跳过，满 6 小时放行
+        assertTrue(UpdateManager.shouldSkipDueCheck(1_000_000L, 1_000_000L + sixHours - 1L, -1L, 10_000L))
+        assertFalse(UpdateManager.shouldSkipDueCheck(1_000_000L, 1_000_000L + sixHours, -1L, 10_000L))
+        // 系统时钟往回校准（NTP 修正未来 RTC）：不应永久卡死跳过
+        assertFalse(UpdateManager.shouldSkipDueCheck(2_000_000L, 1_000_000L, -1L, 10_000L))
+        // 失败只走 10 分钟单调退避，不憋 6 小时
+        assertTrue(UpdateManager.shouldSkipDueCheck(0L, 1_000_000L, 50_000L, 50_000L + tenMinutes - 1L))
+        assertFalse(UpdateManager.shouldSkipDueCheck(0L, 1_000_000L, 50_000L, 50_000L + tenMinutes))
+    }
 }

@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.zentv.app.BuildConfig
 import com.zentv.app.data.Http
@@ -27,7 +28,8 @@ internal object UpdateManager {
     private const val TAG = "YspUpdate"
     private const val PREFS = "ysp_prefs"
     private const val KEY_LAST_CHECK_MS = "update_last_check_ms"
-    private const val RESUME_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+    internal const val RESUME_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+    internal const val FAILED_CHECK_BACKOFF_MS = 10 * 60 * 1000L
     private const val UPDATE_DIR = "update"
 
     /** 更新相关的界面状态 */
@@ -76,7 +78,11 @@ internal object UpdateManager {
 
     private val checking = AtomicBoolean(false)
     private val downloading = AtomicBoolean(false)
-    private var lastPercent = -1
+    private val installing = AtomicBoolean(false)
+
+    /** 上次检查失败的单调时钟读数：失败不写 6 小时持久化节流，仅在内存里短暂退避 */
+    @Volatile
+    private var lastCheckFailedAtMs: Long = -1L
 
     // ---------- 页面接入 ----------
 
@@ -98,18 +104,43 @@ internal object UpdateManager {
         check()
     }
 
-    /** 回前台顺手看一眼；6 小时内查过就跳过 */
+    /** 回前台顺手看一眼；6 小时内成功查过或刚失败不久就跳过 */
     fun checkIfDue() {
         val context = appContext ?: return
         if (isBusyWithInstall()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val last = prefs.getLong(KEY_LAST_CHECK_MS, 0L)
-        if (System.currentTimeMillis() - last < RESUME_CHECK_INTERVAL_MS) return
+        if (shouldSkipDueCheck(
+                lastSuccessWallMs = last,
+                nowWallMs = System.currentTimeMillis(),
+                lastFailedMonoMs = lastCheckFailedAtMs,
+                nowMonoMs = SystemClock.elapsedRealtime(),
+            )
+        ) {
+            return
+        }
         check()
     }
 
+    internal fun shouldSkipDueCheck(
+        lastSuccessWallMs: Long,
+        nowWallMs: Long,
+        lastFailedMonoMs: Long,
+        nowMonoMs: Long,
+    ): Boolean {
+        if (lastSuccessWallMs > 0L) {
+            val wallElapsed = nowWallMs - lastSuccessWallMs
+            if (wallElapsed in 0L until RESUME_CHECK_INTERVAL_MS) return true
+        }
+        if (lastFailedMonoMs >= 0L) {
+            val failElapsed = nowMonoMs - lastFailedMonoMs
+            if (failElapsed in 0L until FAILED_CHECK_BACKOFF_MS) return true
+        }
+        return false
+    }
+
     private fun isBusyWithInstall(): Boolean =
-        downloading.get() || state is State.ReadyToInstall || state == State.PermissionRequired
+        downloading.get() || installing.get() || state is State.ReadyToInstall || state == State.PermissionRequired
 
     /** 用户在设置页按了「检查更新」 */
     fun checkNow() {
@@ -118,7 +149,7 @@ internal object UpdateManager {
 
     private fun check() {
         val context = appContext ?: return
-        if (downloading.get()) return
+        if (isBusyWithInstall()) return
         if (!checking.compareAndSet(false, true)) return
         postState(State.Checking)
         Thread({
@@ -133,10 +164,13 @@ internal object UpdateManager {
                     ),
                 )
                 markChecked(context)
+                lastCheckFailedAtMs = -1L
                 val variant = InstalledVariant.detect(context)
                 val installed = installedVersion(context)
                 found = UpdateReleaseParser.parse(body, installed, variant)
                 nextState = if (found == null) {
+                    // 升级后自杀进程前可能来不及删旧包；确认已是最新版时顺手清掉更新缓存目录
+                    cleanupOldFiles(File(context.cacheDir, UPDATE_DIR), keep = emptySet())
                     State.UpToDate
                 } else {
                     State.Available(found.version)
@@ -144,14 +178,20 @@ internal object UpdateManager {
                 Log.d(TAG, "check: variant=$variant installed=$installed latest=${found?.version ?: "same"}")
             } catch (t: Throwable) {
                 Log.w(TAG, "check failed: ${t.message}")
-                markChecked(context)
+                lastCheckFailedAtMs = SystemClock.elapsedRealtime()
                 nextState = State.Failed("检查更新失败")
             } finally {
                 checking.set(false)
             }
             main.post {
+                if (isBusyWithInstall()) return@post
                 if (nextState !is State.Failed) {
+                    val prevVersion = release?.version
                     release = found
+                    // 发现已是最新或换了新目标版本时，丢弃旧版本的待安装 APK，防止后续失败时误装旧包
+                    if (found == null || found.version != prevVersion) {
+                        pendingApk = null
+                    }
                 }
                 setState(nextState)
             }
@@ -169,7 +209,7 @@ internal object UpdateManager {
             is State.Available -> downloadAndInstall()
             State.PermissionRequired -> retryInstall()
             is State.ReadyToInstall, is State.Failed -> {
-                if (pendingApk?.isFile == true) retryInstall() else checkNow()
+                if (pendingApk?.isFile == true && release != null) retryInstall() else checkNow()
             }
             is State.Downloading, State.Checking -> Unit
             State.Idle, State.UpToDate -> checkNow()
@@ -183,14 +223,15 @@ internal object UpdateManager {
             return
         }
         val target = release ?: return
+        if (checking.get() || installing.get()) return
         if (!downloading.compareAndSet(false, true)) return
-        lastPercent = -1
         postState(State.Downloading(0))
         Thread({
             val dir = File(context.cacheDir, UPDATE_DIR).apply { mkdirs() }
             val part = File(dir, "ZenTV-${target.version}.apk.part")
             val apk = File(dir, "ZenTV-${target.version}.apk")
             var failure: String? = null
+            var lastPercent = -1
             try {
                 cleanupOldFiles(dir, keep = setOf(part.name, apk.name))
                 Http.download(
@@ -263,15 +304,18 @@ internal object UpdateManager {
             postState(State.PermissionRequired)
             return
         }
+        if (!installing.compareAndSet(false, true)) return
         Thread({
+            val installer = context.packageManager.packageInstaller
+            var sessionId = -1
+            var committed = false
             try {
-                val installer = context.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL,
                 ).apply {
                     setAppPackageName(context.packageName)
                 }
-                val sessionId = installer.createSession(params)
+                sessionId = installer.createSession(params)
                 installer.openSession(sessionId).use { session ->
                     session.openWrite("base.apk", 0, apk.length()).use { out ->
                         apk.inputStream().use { input -> input.copyTo(out) }
@@ -289,11 +333,17 @@ internal object UpdateManager {
                         }
                     val pending = PendingIntent.getBroadcast(context, sessionId, result, flags)
                     session.commit(pending.intentSender)
+                    committed = true
                 }
                 postState(State.ReadyToInstall(release?.version.orEmpty()))
             } catch (t: Throwable) {
+                if (sessionId >= 0 && !committed) {
+                    runCatching { installer.abandonSession(sessionId) }
+                }
                 Log.w(TAG, "install failed: ${t.message}")
                 postState(State.Failed("安装没能开始"))
+            } finally {
+                installing.set(false)
             }
         }, "update-install").start()
     }
@@ -349,6 +399,10 @@ internal object UpdateManager {
 
     private fun verifyDigest(context: Context, apk: File, target: UpdateRelease) {
         val sums = target.sums ?: return
+        if (!BuildConfig.DEBUG && !sums.url.startsWith("https://")) {
+            Log.w(TAG, "sums skipped: non-HTTPS url")
+            return
+        }
         val body = try {
             Http.get(sums.url, headers = mapOf("User-Agent" to userAgent(context)))
         } catch (t: Throwable) {
