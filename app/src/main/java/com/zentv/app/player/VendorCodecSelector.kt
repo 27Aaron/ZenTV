@@ -249,6 +249,9 @@ class VendorCodecSelector(
             "c2.qti.hevc.decoder" to RANK_TESTED,
         )
 
+        /** 按解码器名字判断是否属于软解（用于运行期只有 decoderName 时的快速判断） */
+        internal fun isSoftwareName(codecName: String): Boolean = rankFor(codecName) == RANK_SOFTWARE
+
         /**
          * 已知表之后按厂商前缀兜底，规则和 ijkplayer 的 `IjkMediaCodecInfo` 一致。
          * 这些名字的软解在 API 21~28 上 Media3 认不出来（softwareOnly == false），

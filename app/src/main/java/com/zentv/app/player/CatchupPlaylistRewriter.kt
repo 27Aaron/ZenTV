@@ -1,6 +1,7 @@
 package com.zentv.app.player
 
 import android.util.Log
+import java.io.ByteArrayOutputStream
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -48,7 +49,6 @@ class CatchupPlaylistRewriter(
     private var anchorSeq = 0L
     private var anchorPdtMs = 0L
     private var avgSegmentMs = 0L
-    private var observedDurations = HashMap<Long, Double>()
 
     fun rewrite(upstream: ByteArray, playlistUri: String): Result {
         val parsed = parse(String(upstream, Charsets.UTF_8)) ?: return passthrough(upstream)
@@ -58,15 +58,20 @@ class CatchupPlaylistRewriter(
         }
         anchorSeq = anchor.sequence
         anchorPdtMs = anchor.pdtMs ?: return passthrough(upstream)
-        observedDurations = HashMap<Long, Double>(parsed.segments.size * 2)
-        val observedUris = HashMap<Long, String>(parsed.segments.size * 2)
+        val observedAbsUris = HashMap<Long, ByteArray>(parsed.segments.size * 2)
+        val observedExtInfs = HashMap<Long, ByteArray>(parsed.segments.size * 2)
+        var minObsSeq = Long.MAX_VALUE
+        var maxObsSeq = Long.MIN_VALUE
         var durationSum = 0.0
         for (segment in parsed.segments) {
-            observedDurations[segment.sequence] = segment.durationSec
-            observedUris[segment.sequence] = segment.uri
+            val seq = segment.sequence
+            if (seq < minObsSeq) minObsSeq = seq
+            if (seq > maxObsSeq) maxObsSeq = seq
+            observedExtInfs[seq] = formatExtInfLine(segment.durationSec)
+            observedAbsUris[seq] = (absolutize(segment.uri, playlistUri) + "\n").toByteArray(Charsets.UTF_8)
             durationSum += segment.durationSec
         }
-        avgSegmentMs = if (parsed.segments.isEmpty()) {
+        avgSegmentMs = if (durationSum <= 0.0) {
             FALLBACK_SEGMENT_MS
         } else {
             (durationSum / parsed.segments.size * 1000).toLong().coerceAtLeast(500L)
@@ -89,8 +94,24 @@ class CatchupPlaylistRewriter(
             Log.w(TAG, "catchup window capped: $requestedCount -> $MAX_PLAYLIST_SEGMENTS segments")
             seqEnd = seqStart + MAX_PLAYLIST_SEGMENTS - 1
         }
+        val template = parsed.segments.first().uri
+        val seqMatch = SEQ_PATTERN.find(template) ?: return passthrough(upstream)
+        val prefixBytes = (absolutize(template.substring(0, seqMatch.range.first), playlistUri) + "-")
+            .toByteArray(Charsets.UTF_8)
+        val suffixLineBytes = (".ts" + template.substring(seqMatch.range.last + 1) + "\n")
+            .toByteArray(Charsets.UTF_8)
         return Result(
-            bytes = synthesize(parsed, observedUris, seqStart, seqEnd, playlistUri).toByteArray(Charsets.UTF_8),
+            bytes = synthesizeBytes(
+                parsed = parsed,
+                observedExtInfs = observedExtInfs,
+                observedAbsUris = observedAbsUris,
+                minObsSeq = minObsSeq,
+                maxObsSeq = maxObsSeq,
+                prefixBytes = prefixBytes,
+                suffixLineBytes = suffixLineBytes,
+                seqStart = seqStart,
+                seqEnd = seqEnd,
+            ),
             firstSequence = seqStart,
             segmentCount = (seqEnd - seqStart + 1).toInt(),
             atLiveEdge = false,
@@ -107,34 +128,79 @@ class CatchupPlaylistRewriter(
 
     private fun passthrough(upstream: ByteArray) = Result(upstream, -1L, 0, atLiveEdge = true)
 
-    private fun synthesize(
+    private fun synthesizeBytes(
         parsed: Parsed,
-        observedUris: Map<Long, String>,
+        observedExtInfs: Map<Long, ByteArray>,
+        observedAbsUris: Map<Long, ByteArray>,
+        minObsSeq: Long,
+        maxObsSeq: Long,
+        prefixBytes: ByteArray,
+        suffixLineBytes: ByteArray,
         seqStart: Long,
         seqEnd: Long,
-        playlistUri: String,
-    ): String {
-        val template = parsed.segments.first().uri
+    ): ByteArray {
         val targetDuration = maxOf(
             parsed.targetDurationSec,
             ((avgSegmentMs + 999) / 1000).toInt(),
         ).coerceAtLeast(1)
-        val sb = StringBuilder((seqEnd - seqStart).toInt() * 160 + 256)
-        sb.append("#EXTM3U\n")
-            .append("#EXT-X-VERSION:3\n")
-            .append("#EXT-X-TARGETDURATION:").append(targetDuration).append('\n')
-            .append("#EXT-X-MEDIA-SEQUENCE:").append(seqStart).append('\n')
+        val defaultExtInf = formatExtInfLine(avgSegmentMs / 1000.0)
+        val segCount = (seqEnd - seqStart + 1).toInt()
+        val estPerSeg = defaultExtInf.size + prefixBytes.size + 12 + suffixLineBytes.size
+        val out = ByteArrayOutputStream(segCount * estPerSeg + 256)
+        val header = "#EXTM3U\n" +
+            "#EXT-X-VERSION:3\n" +
+            "#EXT-X-TARGETDURATION:$targetDuration\n" +
+            "#EXT-X-MEDIA-SEQUENCE:$seqStart\n"
+        out.write(header.toByteArray(Charsets.UTF_8))
+        val digitBuf = ByteArray(24)
         var sequence = seqStart
         while (sequence <= seqEnd) {
-            val duration = observedDurations[sequence] ?: (avgSegmentMs / 1000.0)
-            // 上游窗口里的分片用原样 URL；窗口外的按第一片的 URL 模板改序号
-            val uri = observedUris[sequence] ?: rewriteSequence(template, sequence)
-            sb.append("#EXTINF:").append(String.format(Locale.US, "%.3f", duration)).append(",\n")
-                .append(absolutize(uri, playlistUri)).append('\n')
+            val inObsRange = sequence in minObsSeq..maxObsSeq
+            val extInf = if (inObsRange) observedExtInfs[sequence] ?: defaultExtInf else defaultExtInf
+            out.write(extInf)
+            val obsUri = if (inObsRange) observedAbsUris[sequence] else null
+            if (obsUri != null) {
+                out.write(obsUri)
+            } else {
+                out.write(prefixBytes)
+                writeLongAscii(out, sequence, digitBuf)
+                out.write(suffixLineBytes)
+            }
             sequence++
         }
-        sb.append("#EXT-X-ENDLIST\n")
-        return sb.toString()
+        out.write(ENDLIST_BYTES)
+        return out.toByteArray()
+    }
+
+    private fun formatExtInfLine(durationSec: Double): ByteArray =
+        ("#EXTINF:" + String.format(Locale.US, "%.3f", durationSec) + ",\n").toByteArray(Charsets.UTF_8)
+
+    private fun writeLongAscii(out: ByteArrayOutputStream, value: Long, buf: ByteArray) {
+        if (value == 0L) {
+            out.write('0'.code)
+            return
+        }
+        var pos = buf.size
+        var v = value
+        val negative = v < 0L
+        if (negative) {
+            // 统一按负数取余，避免 Long.MIN_VALUE 溢出
+            while (v != 0L) {
+                val q = v / 10L
+                val r = (q * 10L - v).toInt()
+                buf[--pos] = ('0'.code + r).toByte()
+                v = q
+            }
+            buf[--pos] = '-'.code.toByte()
+        } else {
+            while (v > 0L) {
+                val q = v / 10L
+                val r = (v - q * 10L).toInt()
+                buf[--pos] = ('0'.code + r).toByte()
+                v = q
+            }
+        }
+        out.write(buf, pos, buf.size - pos)
     }
 
     private fun parse(text: String): Parsed? {
@@ -209,6 +275,8 @@ class CatchupPlaylistRewriter(
          */
         internal const val MAX_PLAYLIST_SEGMENTS = 16384
 
+        private val ENDLIST_BYTES = "#EXT-X-ENDLIST\n".toByteArray(Charsets.UTF_8)
+
         private val SEQ_PATTERN = Regex("-\\d+\\.ts")
 
         /** 把分片 URL 里的序号换成 [sequence]（模板是同一片源的路径，只有序号在变） */
@@ -218,17 +286,19 @@ class CatchupPlaylistRewriter(
         /** 相对分片地址按播放列表地址补全成绝对地址，查询串原样保留 */
         internal fun absolutize(uri: String, playlistUri: String): String {
             if (uri.startsWith("http://") || uri.startsWith("https://")) return uri
+            val base = playlistUri.substringBefore('#').substringBefore('?')
             if (uri.startsWith("/")) {
-                val originEnd = playlistUri.indexOf('/', playlistUri.indexOf("//") + 2)
-                return if (originEnd < 0) playlistUri + uri else playlistUri.substring(0, originEnd) + uri
+                val schemeEnd = base.indexOf("://")
+                val originEnd = if (schemeEnd >= 0) base.indexOf('/', schemeEnd + 3) else -1
+                return if (originEnd < 0) base + uri else base.substring(0, originEnd) + uri
             }
-            val dirEnd = playlistUri.lastIndexOf('/')
-            return if (dirEnd < 0) uri else playlistUri.substring(0, dirEnd + 1) + uri
+            val dirEnd = base.lastIndexOf('/')
+            return if (dirEnd < 0) uri else base.substring(0, dirEnd + 1) + uri
         }
 
         /**
          * 解析 EXT-X-PROGRAM-DATE-TIME（ISO 8601）成 epoch 毫秒。
-         * minSdk 21 没有 java.time，手拆固定格式：`yyyy-MM-dd'T'HH:mm:ss[.fff][Z|±HH:MM]`。
+         * minSdk 21 没有 java.time，手拆固定格式：`yyyy-MM-dd'T'HH:mm:ss[.fff...][Z|±HH[:]MM]`。
          */
         internal fun parseProgramDateTime(text: String): Long? {
             val m = PDT_PATTERN.matchEntire(text) ?: return null
@@ -237,13 +307,19 @@ class CatchupPlaylistRewriter(
                 clear()
                 set(year.toInt(), month.toInt() - 1, day.toInt(), hour.toInt(), minute.toInt(), second.toInt())
             }.timeInMillis
-            val fracMs = ((frac.ifEmpty { "0" }.padEnd(3, '0')).toInt()).coerceAtMost(999)
+            val fracMs = if (frac.isEmpty()) {
+                0
+            } else {
+                frac.take(3).padEnd(3, '0').toInt().coerceAtMost(999)
+            }
             val offsetSec = when (zone) {
                 "", "Z" -> 0L
                 else -> {
                     val sign = if (zone[0] == '-') -1L else 1L
                     val h = zone.substring(1, 3).toIntOrNull() ?: return null
-                    val min = zone.substring(4, 6).toIntOrNull() ?: return null
+                    val minStart = if (zone[3] == ':') 4 else 3
+                    val min = zone.substring(minStart, minStart + 2).toIntOrNull() ?: return null
+                    if (h > 23 || min > 59) return null
                     sign * (h * 3600L + min * 60L)
                 }
             }
@@ -251,7 +327,7 @@ class CatchupPlaylistRewriter(
         }
 
         private val PDT_PATTERN = Regex(
-            "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{1,3}))?(Z|[+-]\\d{2}:\\d{2})?",
+            "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(Z|[+-]\\d{2}:?\\d{2})?",
         )
     }
 }

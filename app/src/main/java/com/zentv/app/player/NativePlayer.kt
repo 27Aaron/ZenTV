@@ -14,6 +14,7 @@ import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -21,6 +22,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -28,6 +32,8 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.zentv.app.data.Channel
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.Http
@@ -147,14 +153,16 @@ class NativePlayer(
     /** 当前给渲染器的缩放方式。默认拉满 Surface；「适应屏幕」时 Surface 本身已经是视频比例 */
     private var videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
 
+    private val catchupDataSourceFactory: CatchupDataSourceFactory
+
     private val player: ExoPlayer
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** 最多 2 条后台取流线程且空闲 30 秒回收，避免连按换台无限起线程和并发连接 */
+    /** 最多 4 条后台取流线程且空闲 30 秒回收：连按换台时旧请求慢也不挤占最新一次切台 */
     private val resolveExecutor = ThreadPoolExecutor(
-        2,
-        2,
+        4,
+        4,
         30L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue(),
@@ -214,6 +222,9 @@ class NativePlayer(
     /** 当前这路流地址的 vkey 续期间隔（秒），每次取流成功时更新；0 = 不续期 */
     private var renewIntervalSec: Long = 0L
 
+    /** 下一次 vkey 续期的目标时刻（uptimeMillis）；<= 0 表示未安排 */
+    private var renewAtUptimeMs: Long = -1L
+
     @Volatile
     private var currentChannel: Channel? = null
 
@@ -261,13 +272,16 @@ class NativePlayer(
             channel = channel,
             targetDefn = defn,
             gen = generation.beginSwitch(),
-            resetSurface = false,
             catchupStartAtSec = catchupStartAtSec?.plus(VkeyRenewal.catchupAdvanceSec(renewIntervalSec)),
             renewing = true,
         )
     }
 
-    /** 记下这一路用的视频解码器。用 MediaItem tag 校验代数，丢弃上一代迟到的异步回调。 */
+    /**
+     * 记下这一路用的视频解码器与 MIME。
+     * 无缝换台复用解码器时不会重新触发 onVideoDecoderInitialized，所以不在 applyUrl 清空，
+     * 改在解码器释放/停用/player.stop 时清，并在格式变化时同步更新 MIME。
+     */
     private val decoderListener = object : AnalyticsListener {
         override fun onVideoDecoderInitialized(
             eventTime: AnalyticsListener.EventTime,
@@ -281,6 +295,33 @@ class NativePlayer(
             videoDecoder = decoderName
             videoMimeType = player.videoFormat?.sampleMimeType
             Log.i(TAG, "video decoder $decoderName initialised in $initializationDurationMs ms")
+        }
+
+        override fun onVideoDecoderReleased(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+        ) {
+            if (videoDecoder == decoderName) {
+                videoDecoder = null
+            }
+        }
+
+        override fun onVideoDisabled(
+            eventTime: AnalyticsListener.EventTime,
+            decoderCounters: DecoderCounters,
+        ) {
+            if (!isAppliedCurrent()) return
+            videoDecoder = null
+            videoMimeType = null
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            if (!isAppliedCurrent()) return
+            videoMimeType = format.sampleMimeType
         }
     }
 
@@ -298,13 +339,14 @@ class NativePlayer(
             lastVideoHeight = videoSize.height
             lastPixelRatio = videoSize.pixelWidthHeightRatio.takeIf { it > 0f } ?: 1f
             listener.onVideoAspectChanged(videoAspectRatio)
-            // 换台时如果新频道分辨率比旧频道小，复用硬解可能残留旧帧；按代数最多重建一次 Surface 与解码器
-            if (shrank && surfaceResetForGen != gen) {
+            // 换台/降画质时如果新流分辨率比旧流小，复用硬解可能残留旧帧；软解不复现此问题。按代数最多重建一次
+            if (shrank && surfaceResetForGen != gen && !isSoftwareDecoderActive()) {
                 val url = appliedUrl ?: return
                 surfaceResetForGen = gen
-                Log.w(TAG, "resolution shrank on reused codec, recreating surface and decoder")
+                val catchupAt = currentCatchupPosition()
+                Log.w(TAG, "resolution shrank on reused hw codec, recreating surface and decoder")
                 resetSurfaceAndCodec()
-                applyUrl(url, gen, catchupStartAtSec)
+                applyUrl(url, gen, catchupAt)
             }
         }
 
@@ -364,8 +406,11 @@ class NativePlayer(
                 firstFrameTimer.pause(now)
                 mainHandler.removeCallbacks(stallCheckRunnable)
                 mainHandler.removeCallbacks(firstFrameRunnable)
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS && isAppliedCurrent()) {
-                    Log.w(TAG, "audio focus taken by another app, playback paused")
+                if ((reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) &&
+                    isAppliedCurrent()
+                ) {
+                    Log.w(TAG, "playback paused by audio event (reason=$reason)")
                     listener.onPausedByOtherApp()
                 }
                 return
@@ -386,10 +431,11 @@ class NativePlayer(
          * 否则别的应用一直占着焦点时，15 秒看门狗会把正常起播误判成断流或「就绪却不出帧」。
          */
         override fun onPlaybackSuppressionReasonChanged(suppressionReason: Int) {
-            if (!isAppliedCurrent()) return
             val suppressed = suppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
             if (suppressed == suppressedByFocus) return
+            // 即使在途切换尚未 apply 也要保持标志同步，避免切换取消后标志滞留导致看门狗永久失效
             suppressedByFocus = suppressed
+            if (!isAppliedCurrent()) return
             val now = SystemClock.uptimeMillis()
             if (suppressed) {
                 pausedAt = now
@@ -400,8 +446,6 @@ class NativePlayer(
             }
             // 焦点回来了；如果页面同时也把播放器暂停了，交给 onPlayWhenReadyChanged 那条路径
             if (!player.playWhenReady) return
-            // 瞬态焦点还压着时先不恢复，等 onPlaybackSuppressionReasonChanged 放行
-            if (suppressedByFocus) return
             firstFrameTimer.resume(now)?.let { remainingMs ->
                 mainHandler.removeCallbacks(firstFrameRunnable)
                 mainHandler.postDelayed(firstFrameRunnable, remainingMs)
@@ -433,6 +477,19 @@ class NativePlayer(
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(Http.UA)
             .setAllowCrossProtocolRedirects(true)
+        catchupDataSourceFactory = CatchupDataSourceFactory(httpFactory)
+        // vkey 过期或陈旧预取收到 CDN 403/410 时立刻失败让页面重新取流，不白等默认 6~15 秒重试退避
+        val fastFailAuthPolicy = object : DefaultLoadErrorHandlingPolicy() {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val ex = loadErrorInfo.exception
+                if (ex is HttpDataSource.InvalidResponseCodeException &&
+                    (ex.responseCode == 403 || ex.responseCode == 410)
+                ) {
+                    return C.TIME_UNSET
+                }
+                return super.getRetryDelayMsFor(loadErrorInfo)
+            }
+        }
         // 只拉 HLS(m3u8)，用 HlsMediaSource.Factory 省去 DefaultMediaSourceFactory 的反射探测；
         // 调小直播起播和最大缓冲，加快换台出画，也降低老盒子内存占用
         // 数据源带回看拦截：普通直播时纯透传，回看时改写播放列表（见 CatchupDataSource）
@@ -446,8 +503,12 @@ class NativePlayer(
             .build()
         player = ExoPlayer.Builder(appContext, renderersFactory)
             .setLooper(Looper.getMainLooper())
-            .setMediaSourceFactory(HlsMediaSource.Factory(CatchupDataSourceFactory(httpFactory)))
+            .setMediaSourceFactory(
+                HlsMediaSource.Factory(catchupDataSourceFactory)
+                    .setLoadErrorHandlingPolicy(fastFailAuthPolicy),
+            )
             .setLoadControl(loadControl)
+            .setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -499,6 +560,7 @@ class NativePlayer(
     /** 重建 SurfaceView + 释放解码器：解决部分硬解在分辨率缩小（1080p→720p→540p）时残留旧尺寸画面在底下的问题 */
     private fun resetSurfaceAndCodec() {
         player.stop()
+        clearCodecAndVideoSize()
         player.clearVideoSurfaceView(surfaceView)
         videoContainer.removeView(surfaceView)
         surfaceView = createSurfaceView(videoContainer.context)
@@ -510,10 +572,18 @@ class NativePlayer(
             ),
         )
         player.setVideoSurfaceView(surfaceView)
+    }
+
+    private fun clearCodecAndVideoSize() {
         lastVideoWidth = 0
         lastVideoHeight = 0
         lastPixelRatio = 1f
+        videoDecoder = null
+        videoMimeType = null
     }
+
+    private fun isSoftwareDecoderActive(): Boolean =
+        videoDecoder?.let { VendorCodecSelector.isSoftwareName(it) } == true
 
     /**
      * 起播。调用方此时已用遮罩盖住画面，所以先把当前这路停掉：
@@ -526,7 +596,8 @@ class NativePlayer(
         val gen = generation.beginLoad()
         cancelWatchdogs()
         player.stop()
-        resolveAsync(channel, defn, gen, resetSurface = false, catchupStartAtSec)
+        clearCodecAndVideoSize()
+        resolveAsync(channel, defn, gen, catchupStartAtSec)
     }
 
     /**
@@ -537,25 +608,46 @@ class NativePlayer(
         generation.stop()
         cancelWatchdogs()
         cancelPrefetch()
-        mainHandler.removeCallbacks(renewRunnable)
+        clearVkeyRenewal()
         suppressedByFocus = false
         catchupStartAtSec = null
-        CatchupSessions.clearAll()
+        catchupDataSourceFactory.clearSession()
         player.stop()
+        clearCodecAndVideoSize()
     }
 
     /** 换台：复用同一个播放器实例，当前这路一直放到新流出画面为止 */
     fun switch(channel: Channel, catchupStartAtSec: Long? = null) {
         currentChannel = channel
-        resolveAsync(channel, defn, generation.beginSwitch(), resetSurface = false, catchupStartAtSec)
+        resolveAsync(channel, defn, generation.beginSwitch(), catchupStartAtSec)
+    }
+
+    /**
+     * 尝试在当前已加载的回看 VOD 播放列表内直接跳转，免去重新走 liveinfo + 列表改写。
+     * 目标落在已加载窗口内时直接 seekTo 并返回 true；否则返回 false，由调用方回落到 [switch]。
+     */
+    fun seekCatchup(targetSec: Long): Boolean {
+        if (!isAppliedCurrent()) return false
+        val streamStart = catchupStartAtSec ?: return false
+        val state = player.playbackState
+        if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) return false
+        if (!player.isCurrentMediaItemSeekable) return false
+        val durationMs = player.duration
+        if (durationMs == C.TIME_UNSET) return false
+        val offsetMs = CatchupSeekWindow.inWindowOffsetMs(streamStart, targetSec, durationMs) ?: return false
+        Log.d(TAG, "catchup in-window seekTo ${offsetMs}ms (start=$streamStart target=$targetSec dur=${durationMs}ms)")
+        player.seekTo(offsetMs)
+        return true
     }
 
     /**
      * 取消尚未落到播放器上的无缝换台/换画质：作废在途取流，
-     * 保留当前仍在播放的那路流为活跃流（看门狗和断流监听继续生效）。
+     * 保留当前仍在播放的那路流为活跃流（看门狗、vkey 续期和断流监听继续生效）。
      */
     fun cancelPendingSwitch() {
         generation.cancelPendingSwitch()
+        rescheduleExistingVkeyRenewal()
+        reconcileActiveStreamState()
     }
 
     /**
@@ -588,14 +680,15 @@ class NativePlayer(
     /** 去抖结束：滚动停下来了，开始取当前槽位这一路 */
     private val prefetchLaunchRunnable = Runnable {
         val slot = synchronized(prefetchLock) { prefetchSlot } ?: return@Runnable
-        if (slot.canceled || slot.started) return@Runnable
-        slot.started = true
+        if (slot.canceled || slot.submitted) return@Runnable
+        slot.submitted = true
         launchPrefetch(slot)
     }
 
     private fun launchPrefetch(slot: Prefetch) {
         prefetchExecutor.execute {
             if (released || slot.canceled || prefetchSlot !== slot) return@execute
+            slot.running = true
             Log.d(TAG, "prefetch ${slot.channel.name} defn=${slot.defn}")
             try {
                 val info = YspClient.resolve(
@@ -605,8 +698,8 @@ class NativePlayer(
                 ) { released || slot.canceled || prefetchSlot !== slot }
                 slot.complete(info)
                 // 地址到手后再摸一下 CDN：DNS、TLS、首个 m3u8 都热起来，换台时首片能早一点。
-                // 失败不要紧，正常起播会自己再请求一次
-                if (!slot.canceled) {
+                // 若换台线程已认领此槽位（prefetchSlot !== slot），跳过热身避免与 ExoPlayer 并发抢同一个 m3u8
+                if (!released && !slot.canceled && prefetchSlot === slot) {
                     runCatching {
                         Http.getBytes(info.url, PREFETCH_WARM_TIMEOUT_MS, PREFETCH_WARM_MAX_BYTES)
                     }.onFailure {
@@ -622,26 +715,30 @@ class NativePlayer(
         }
     }
 
-    /** 一次预取。`started == false` 说明任务还排在队里，换台不用等它，自己取更快。 */
+    private class PrefetchResult(
+        val info: YspClient.PlayInfo,
+        val readyAtMs: Long,
+    )
+
+    /** 一次预取。`running == false` 说明任务还在队列里没开始跑，换台不用等它，自己取更快。 */
     private class Prefetch(val channel: Channel, val defn: String) {
         private val latch = CountDownLatch(1)
 
+        /** 仅主线程读写：防重复提交到线程池 */
+        var submitted = false
+
         @Volatile
-        var started = false
+        var running = false
 
         @Volatile
         var canceled = false
 
         @Volatile
-        var readyAtMs = 0L
-
-        @Volatile
-        var info: YspClient.PlayInfo? = null
+        var result: PrefetchResult? = null
 
         fun complete(value: YspClient.PlayInfo) {
             if (canceled) return
-            info = value
-            readyAtMs = SystemClock.elapsedRealtime()
+            result = PrefetchResult(value, SystemClock.elapsedRealtime())
             latch.countDown()
         }
 
@@ -650,14 +747,16 @@ class NativePlayer(
             latch.countDown()
         }
 
-        /** 等结果；超时或 [isStale] 变真就返回 null */
-        fun await(timeoutMs: Long, isStale: () -> Boolean): YspClient.PlayInfo? {
+        /** 等结果；超时、被取消或 [isStale] 变真就返回 null */
+        fun await(timeoutMs: Long, isStale: () -> Boolean): PrefetchResult? {
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
             while (true) {
-                if (isStale()) return null
+                if (isStale() || canceled) return null
                 val left = deadline - SystemClock.elapsedRealtime()
                 if (left <= 0L) return null
-                if (latch.await(minOf(left, POLL_MS), TimeUnit.MILLISECONDS)) return info
+                if (latch.await(minOf(left, POLL_MS), TimeUnit.MILLISECONDS)) {
+                    return if (canceled) null else result
+                }
             }
         }
 
@@ -713,12 +812,12 @@ class NativePlayer(
             if (current.channel != channel || current.defn != targetDefn) return null
             current
         }
-        if (!slot.started) {
+        if (!slot.running) {
             synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
             slot.cancel()
             return null
         }
-        val info = slot.await(PrefetchPolicy.JOIN_TIMEOUT_MS) {
+        val prefetched = slot.await(PrefetchPolicy.JOIN_TIMEOUT_MS) {
             released || !generation.isResolveCurrent(gen)
         }
         synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
@@ -726,12 +825,13 @@ class NativePlayer(
             slot.cancel()
             throw CancellationException("superseded")
         }
-        if (info == null) {
+        if (prefetched == null) {
             slot.cancel()
             Log.d(TAG, "prefetch for ${channel.name} not ready in time or failed, resolve again")
             return null
         }
-        val ageMs = (SystemClock.elapsedRealtime() - slot.readyAtMs).coerceAtLeast(0L)
+        val info = prefetched.info
+        val ageMs = (SystemClock.elapsedRealtime() - prefetched.readyAtMs).coerceAtLeast(0L)
         if (!PrefetchPolicy.isFresh(ageMs, info.renewIntervalSec)) {
             Log.d(TAG, "prefetch for ${channel.name} too old (${ageMs}ms), resolve again")
             return null
@@ -756,7 +856,6 @@ class NativePlayer(
         channel: Channel,
         targetDefn: String,
         gen: Int,
-        resetSurface: Boolean,
         catchupStartAtSec: Long?,
         renewing: Boolean = false,
     ) {
@@ -792,9 +891,8 @@ class NativePlayer(
                             "catchup for ${channel.name} is DRM protected, keep current stream and fall back to live",
                         )
                         generation.cancelPendingSwitch()
-                        if (renewIntervalSec > 0L) {
-                            scheduleVkeyRenewal(VkeyRenewal.delayMs(renewIntervalSec))
-                        }
+                        rescheduleExistingVkeyRenewal()
+                        reconcileActiveStreamState()
                         listener.onCatchupDrmProtected()
                         return@post
                     }
@@ -802,7 +900,6 @@ class NativePlayer(
                     listener.onDefinitions(info.definitions, info.defn)
                     // 页面可能在 onDefinitions 里当场又起了一路（这一档放不出来，退回默认档），这一路就作废了
                     if (released || !generation.isResolveCurrent(gen)) return@post
-                    if (resetSurface) resetSurfaceAndCodec()
                     applyUrl(info.url, gen, catchupStartAtSec)
                     // 每次成功取到新的 net video info 都按新间隔重排续期（官方 TVK 也在 onNetVideoInfo 里重排）。
                     // 预取来的地址已经放了一会儿，续期点要相应提前
@@ -830,8 +927,8 @@ class NativePlayer(
                         // 刚好卡住，期间的状态回调都被丢掉了，按当前状态补一次检查，
                         // 不然 15 秒看门狗不会重新武装。真到期了由它按断流处理，页面照常重连
                         generation.cancelPendingSwitch()
-                        if (player.playbackState == Player.STATE_BUFFERING) scheduleStallCheck()
                         Log.w(TAG, "vkey renew failed for ${channel.name}: ${t.message}")
+                        reconcileActiveStreamState()
                         return@post
                     }
                     cancelWatchdogs()
@@ -846,13 +943,11 @@ class NativePlayer(
         appliedUrl = url
         renderedSinceApply = false
         stallReported = false
-        videoDecoder = null
-        videoMimeType = null
         cancelWatchdogs()
         this.catchupStartAtSec = catchupStartAtSec
         if (catchupStartAtSec != null) {
-            CatchupSessions.activate(
-                CatchupSessions.Session(
+            catchupDataSourceFactory.activateSession(
+                CatchupDataSourceFactory.Session(
                     playlistUrl = url,
                     startAtSec = catchupStartAtSec,
                     rewriter = CatchupPlaylistRewriter(catchupStartAtSec) { YspClient.serverNowSec() },
@@ -860,7 +955,7 @@ class NativePlayer(
             )
             listener.onCatchupStreamApplied(catchupStartAtSec)
         } else {
-            CatchupSessions.clearAll()
+            catchupDataSourceFactory.clearSession()
         }
         player.setMediaItem(
             MediaItem.Builder()
@@ -906,8 +1001,9 @@ class NativePlayer(
         suppressedByFocus = false
         generation.stop()
         cancelPrefetch()
+        clearVkeyRenewal()
         catchupStartAtSec = null
-        CatchupSessions.clearAll()
+        catchupDataSourceFactory.clearSession()
         mainHandler.removeCallbacksAndMessages(null)
         resolveExecutor.shutdownNow()
         prefetchExecutor.shutdownNow()
@@ -948,8 +1044,11 @@ class NativePlayer(
         return null
     }
 
-    /** 换画质：重新取流；切换分辨率时重置解码器与 Surface，避免硬解缩小分辨率残留旧画面。
-     *  回看中换档按当前播放位置折算回看时刻，接着看，不从头来。 */
+    /**
+     * 换画质：走无缝切换（升档或软解无黑闪）；
+     * 若硬解发生分辨率缩小导致残留旧帧，由 [playerListener] 的 `onVideoSizeChanged` 自动重建 Surface 与解码器。
+     * 回看中换档按当前播放位置折算回看时刻，接着看，不从头来。
+     */
     fun switchQuality(fn: String) {
         defn = fn
         val channel = currentChannel ?: return
@@ -957,7 +1056,6 @@ class NativePlayer(
             channel = channel,
             targetDefn = fn,
             gen = generation.beginSwitch(),
-            resetSurface = true,
             catchupStartAtSec = currentCatchupPosition(),
         )
     }
@@ -970,7 +1068,52 @@ class NativePlayer(
     /** 排下一次 vkey 续期；[delayMs] < 0 表示不续期 */
     private fun scheduleVkeyRenewal(delayMs: Long) {
         mainHandler.removeCallbacks(renewRunnable)
-        if (delayMs >= 0L) mainHandler.postDelayed(renewRunnable, delayMs)
+        if (delayMs >= 0L) {
+            renewAtUptimeMs = SystemClock.uptimeMillis() + delayMs
+            mainHandler.postDelayed(renewRunnable, delayMs)
+        } else {
+            renewAtUptimeMs = -1L
+        }
+    }
+
+    private fun clearVkeyRenewal() {
+        mainHandler.removeCallbacks(renewRunnable)
+        renewAtUptimeMs = -1L
+    }
+
+    /** 取消在途切换 / 回退旧流时，按原续期截止点恢复剩余续期定时 */
+    private fun rescheduleExistingVkeyRenewal() {
+        val remaining = VkeyRenewal.remainingDelayMs(renewAtUptimeMs, SystemClock.uptimeMillis())
+        if (remaining >= 0L) scheduleVkeyRenewal(remaining)
+    }
+
+    /**
+     * 在途切换被取消或静默续期失败、旧流重新成为活跃流后，按播放器当前真实状态补齐看门狗与终止/出错事件，
+     * 防止在切换窗口内发生的缓冲、结束或报错被代数过滤丢掉后播放永久卡死。
+     */
+    private fun reconcileActiveStreamState() {
+        if (!isAppliedCurrent()) return
+        suppressedByFocus = player.playbackSuppressionReason ==
+            Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+        player.playerError?.let { err ->
+            cancelWatchdogs()
+            listener.onError(err.errorCodeName)
+            return
+        }
+        when (player.playbackState) {
+            Player.STATE_BUFFERING -> {
+                if (player.playWhenReady && !suppressedByFocus) scheduleStallCheck()
+            }
+
+            Player.STATE_ENDED -> {
+                cancelWatchdogs()
+                if (catchupStartAtSec != null) {
+                    listener.onCatchupWindowEnded()
+                } else {
+                    listener.onStreamLost()
+                }
+            }
+        }
     }
 
     /** 播放器上挂着的那一路，是不是最新要播的 */
@@ -994,6 +1137,7 @@ class NativePlayer(
         if (decoderName == null || url == null || !codecSelector.demote(decoderName, mimeType)) return false
         Log.w(TAG, "decoder $decoderName did not work out, restart this stream with another one")
         player.stop()
+        clearCodecAndVideoSize()
         applyUrl(url, generation.appliedGeneration, catchupStartAtSec)
         return true
     }
@@ -1039,7 +1183,7 @@ class NativePlayer(
         // 直播缓冲参数：比默认 50s/2.5s 更贴合直播换台，减少起播等待和老设备内存压力
         private const val LIVE_MIN_BUFFER_MS = 15_000
         private const val LIVE_MAX_BUFFER_MS = 30_000
-        private const val LIVE_PLAYBACK_BUFFER_MS = 1_500
+        private const val LIVE_PLAYBACK_BUFFER_MS = 800
         private const val LIVE_REBUFFER_MS = 3_000
     }
 }
