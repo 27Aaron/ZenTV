@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/27Aaron/ZenTV?color=FF4D4F&label=Release)](https://github.com/27Aaron/ZenTV/releases)
 [![Platform](https://img.shields.io/badge/Android-5.0%2B%20(TV%20%26%20Phone)-3DDC84)](https://github.com/27Aaron/ZenTV/releases)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 Android TV 与安卓手机上的轻量直播电视应用。免登录、低内存、丝滑换台，老旧电视盒子也能流畅运行。
 
@@ -69,4 +69,4 @@ Android TV 与安卓手机上的轻量直播电视应用。免登录、低内存
 ## 更多
 
 - 更新记录：[CHANGELOG.md](CHANGELOG.md)
-- 协议：[MIT License](LICENSE)
+- 协议：[GNU General Public License v3.0](LICENSE)

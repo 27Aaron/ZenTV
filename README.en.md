@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/27Aaron/ZenTV?color=FF4D4F&label=Release)](https://github.com/27Aaron/ZenTV/releases)
 [![Platform](https://img.shields.io/badge/Android-5.0%2B%20(TV%20%26%20Phone)-3DDC84)](https://github.com/27Aaron/ZenTV/releases)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 A lightweight live TV player for Android TV and Android phones. No sign-in required, low memory footprint, fast channel zapping, and tuned to run smoothly even on older TV boxes.
 
@@ -69,4 +69,4 @@ A lightweight live TV player for Android TV and Android phones. No sign-in requi
 ## More
 
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
-- License: [MIT License](LICENSE)
+- License: [GNU General Public License v3.0](LICENSE)
