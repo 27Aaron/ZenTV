@@ -1943,7 +1943,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     override fun onStalled() {
-        if (isFinishing || isDestroyed || !isPlaying || switching) return
+        if (isFinishing || isDestroyed || !isPlaying || switching || seekActive) return
         showChannelCard(STALLED_TEXT, CardKind.STALLED, 0)
     }
 
