@@ -123,6 +123,12 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     /** seek 逻辑目标位置（0f..1f）；null = 已退出 seek 预览 */
     private var seekThumbFraction: Float? = null
 
+    /**
+     * 正在播出的节目处于回看态时的真实直播进度（0f..1f）；null = 普通直播或已播完的往期节目。
+     * 常驻保留半透明浅红与白色竖线，让用户随时看清节目真实直播进度。
+     */
+    private var liveProgress: Float? = null
+
     /** seek 绘制位置：按键/取消时通过 [seekPosAnimator] 平滑插值，触摸拖动时 1:1 瞬时跟随 */
     private var displayedSeekFraction: Float = 0f
     private var seekReturning: Boolean = false
@@ -192,6 +198,14 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     fun setSeekable(value: Boolean) {
         if (seekable == value) return
         seekable = value
+        invalidate()
+    }
+
+    /** 正在播出的节目处于回看态时标出真实直播进度；普通直播或已播完节目传 null */
+    fun setLiveProgress(value: Float?) {
+        val clamped = value?.coerceIn(0f, 1f)
+        if (liveProgress == clamped) return
+        liveProgress = clamped
         invalidate()
     }
 
@@ -348,36 +362,40 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         canvas.drawRoundRect(rect, halfH, halfH, trackPaint)
 
         val activePreview = seekThumbFraction != null || seekReturning
-        if (activePreview) {
-            // 定位态：半透明浅红保留当前真实播放进度，鲜红条丝滑跟随目标圆球
-            if (progress > 0f) {
-                val realWidth = (w * progress).coerceAtLeast(minFill).coerceAtMost(w)
-                rect.set(0f, barTop, realWidth, barBottom)
-                canvas.drawRoundRect(rect, halfH, halfH, ghostFillPaint)
-            }
-            if (displayedSeekFraction > 0f) {
-                val targetWidth = (w * displayedSeekFraction).coerceAtLeast(minFill).coerceAtMost(w)
-                rect.set(0f, barTop, targetWidth, barBottom)
-                canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
-            }
-            // 原播放位置细白刻线：直观锚定「刚才看到哪」
-            if (abs(displayedSeekFraction - progress) > ORIGIN_TICK_THRESHOLD) {
-                val tickX = (w * progress).coerceIn(originTickHalfWidth, (w - originTickHalfWidth).coerceAtLeast(originTickHalfWidth))
-                val tickHalfH = halfH * ORIGIN_TICK_HEIGHT_RATIO
-                rect.set(tickX - originTickHalfWidth, cy - tickHalfH, tickX + originTickHalfWidth, cy + tickHalfH)
-                canvas.drawRoundRect(rect, originTickHalfWidth, originTickHalfWidth, originTickPaint)
-            }
-        } else if (progress > 0f) {
-            val fillWidth = (w * progress).coerceAtLeast(minFill).coerceAtMost(w)
+        val activeFill = if (activePreview) displayedSeekFraction else progress
+        val reference = liveProgress ?: if (activePreview) progress else null
+
+        // 半透明浅红保留真实直播进度（或往期回看定位时的原播放点）
+        if (reference != null && reference > activeFill + ORIGIN_TICK_THRESHOLD) {
+            val refWidth = (w * reference).coerceAtLeast(minFill).coerceAtMost(w)
+            rect.set(0f, barTop, refWidth, barBottom)
+            canvas.drawRoundRect(rect, halfH, halfH, ghostFillPaint)
+        }
+        if (activeFill > 0f) {
+            val fillWidth = (w * activeFill).coerceAtLeast(minFill).coerceAtMost(w)
             rect.set(0f, barTop, fillWidth, barBottom)
             canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
+        }
+        // 细白竖线常驻标出真实直播进度（定位往期节目时标出起跳前的播放位置）
+        val showRefTick = reference != null && if (activePreview) {
+            abs(activeFill - reference) > ORIGIN_TICK_THRESHOLD
+        } else {
+            reference > activeFill + ORIGIN_TICK_THRESHOLD
+        }
+        if (showRefTick) {
+            val tickX = (w * reference).coerceIn(
+                originTickHalfWidth,
+                (w - originTickHalfWidth).coerceAtLeast(originTickHalfWidth),
+            )
+            val tickHalfH = halfH * ORIGIN_TICK_HEIGHT_RATIO
+            rect.set(tickX - originTickHalfWidth, cy - tickHalfH, tickX + originTickHalfWidth, cy + tickHalfH)
+            canvas.drawRoundRect(rect, originTickHalfWidth, originTickHalfWidth, originTickPaint)
         }
 
         // 仅支持回看的节目显示圆球（停靠预览态隐藏）；定位态放大带柔和光晕更易瞄准
         if (activePreview || (seekable && idleThumbVisible)) {
-            val thumbFraction = if (activePreview) displayedSeekFraction else progress
             val r = idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis
-            val cx = (w * thumbFraction).coerceIn(r, (w - r).coerceAtLeast(r))
+            val cx = (w * activeFill).coerceIn(r, (w - r).coerceAtLeast(r))
             if (emphasis > 0.02f) {
                 haloPaint.alpha = (HALO_MAX_ALPHA * emphasis).roundToInt()
                 canvas.drawCircle(cx, cy, r + haloExpandPx * emphasis, haloPaint)
