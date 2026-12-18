@@ -1,24 +1,15 @@
 package com.zentv.app
 
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.view.Gravity
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.SoundEffectConstants
-import android.view.VelocityTracker
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.zentv.app.data.CatchupGuides
 import com.zentv.app.data.CatchupPolicy
 import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
-import kotlin.math.abs
 
 /**
  * 播放页右侧的「节目单」面板：
@@ -34,8 +25,8 @@ internal class GuidePanel(
     private val onProgramSelected: (String, CatchupProgram) -> Unit,
     private val onLiveSelected: () -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit = {},
-    private val onDragProgress: (Float) -> Unit = {},
-    private val onDragCanceled: () -> Unit = {},
+    onDragProgress: (Float) -> Unit = {},
+    onDragCanceled: () -> Unit = {},
 ) {
     private val selectOnTap = !context.isTv()
 
@@ -48,198 +39,13 @@ internal class GuidePanel(
     private var boundChannel: Channel? = null
     private var watchingStartAtSec: Long? = null
 
-    private val root: FrameLayout = object : FrameLayout(context) {
-        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            if (!isOpen) return false
-            return super.dispatchTouchEvent(ev)
-        }
-    }.apply {
-        setBackgroundColor(Color.TRANSPARENT)
-        visibility = View.GONE
-        isClickable = true
-        setOnClickListener { close() }
-    }
-
-    private val viewConfig = ViewConfiguration.get(context)
-    private val touchSlop = viewConfig.scaledTouchSlop
-
-    private var resetSwipeGesture: () -> Unit = {}
-
-    private val panel: LinearLayout = object : LinearLayout(context) {
-        /**
-         * 面板上向右滑收起。主方向判为纵向时一律不拦，列表照常滚动。
-         * 坐标一律用屏幕坐标（rawX/rawY）：面板自己会跟着手指横向移动，
-         * 相对面板的 ev.x 每帧都被自己的位移抵消一部分，拿它算会把手势算两遍。
-         */
-        private var downX = 0f
-        private var downY = 0f
-        private var startTranslation = 0f
-        private var decided = false
-        private var swiping = false
-        private var crossedCloseThreshold = false
-        private var tracker: VelocityTracker? = null
-
-        init {
-            resetSwipeGesture = { endGesture() }
-        }
-
-        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-            if (!isOpen) return false
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX
-                    downY = ev.rawY
-                    startTranslation = translationX
-                    decided = false
-                    swiping = false
-                    crossedCloseThreshold = false
-                    animate().cancel()
-                    recycleTracker()
-                    tracker = VelocityTracker.obtain()
-                    track(ev)
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    track(ev)
-                    if (!decided) {
-                        val dx = ev.rawX - downX
-                        val dy = ev.rawY - downY
-                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
-                            decided = true
-                            swiping = dx > 0 && abs(dx) > abs(dy) * SWIPE_DOMINANCE
-                            if (swiping) {
-                                translationX = (startTranslation + dx).coerceIn(0f, width.toFloat())
-                                reportDrag()
-                                return true
-                            }
-                        }
-                    }
-                    if (swiping) return true
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!swiping) {
-                        recycleTracker()
-                        // 滑入/回弹动画可能在 ACTION_DOWN 时被取消在半路：没进入横向滑动的手势
-                        // （点击、纵向滚动）结束时把面板送回展开位，别让它一直歪着
-                        if (translationX != 0f) snapBack()
-                    }
-                }
-            }
-            return false
-        }
-
-        override fun onTouchEvent(ev: MotionEvent): Boolean {
-            if (!swiping) return super.onTouchEvent(ev)
-            track(ev)
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_MOVE -> {
-                    translationX = (startTranslation + (ev.rawX - downX)).coerceIn(0f, width.toFloat())
-                    reportDrag()
-                }
-
-                MotionEvent.ACTION_UP -> {
-                    tracker?.computeCurrentVelocity(1000)
-                    val velocityX = tracker?.xVelocity ?: 0f
-                    val draggedFar = translationX >= width * CLOSE_DRAG_FRACTION
-                    val flingThresholdPx = CLOSE_FLING_VELOCITY_DP * resources.displayMetrics.density
-                    if (draggedFar || velocityX >= flingThresholdPx) {
-                        close()
-                    } else {
-                        onDragCanceled()
-                        snapBack()
-                    }
-                    endGesture()
-                }
-
-                MotionEvent.ACTION_CANCEL -> {
-                    onDragCanceled()
-                    snapBack()
-                    endGesture()
-                }
-            }
-            return true
-        }
-
-        private fun reportDrag() {
-            val w = width
-            if (w <= 0) return
-            val progress = (translationX / w).coerceIn(0f, 1f)
-            val crossed = progress >= CLOSE_DRAG_FRACTION
-            if (crossed != crossedCloseThreshold) {
-                crossedCloseThreshold = crossed
-                if (crossed) hapticTick()
-            }
-            onDragProgress(progress)
-        }
-
-        private val edgeDividerPaint = Paint().apply {
-            color = PANEL_EDGE_DIVIDER_COLOR
-        }
-
-        override fun dispatchDraw(canvas: Canvas) {
-            super.dispatchDraw(canvas)
-            // 暗场景/黑边下给纯黑面板内侧补一条 1px 极淡分隔线，保持视觉边界清晰
-            if (width > 0 && height > 0) {
-                canvas.drawRect(0f, 0f, 1f, height.toFloat(), edgeDividerPaint)
-            }
-        }
-
-        private fun snapBack() {
-            val remaining = if (width > 0) (translationX / width.toFloat()) else 1f
-            animate()
-                .translationX(0f)
-                .setDuration(Motion.scaledDuration(Motion.DRAWER_SNAP_BACK_MS, remaining))
-                .setInterpolator(Motion.FLUID_OUT)
-                .withLayer()
-                .start()
-        }
-
-        private fun endGesture() {
-            swiping = false
-            decided = false
-            crossedCloseThreshold = false
-            recycleTracker()
-        }
-
-        private fun recycleTracker() {
-            tracker?.recycle()
-            tracker = null
-        }
-
-        /**
-         * 速度也要按屏幕坐标喂给 VelocityTracker：手指在面板内的相对位置整段手势几乎不变，
-         * 用相对坐标算出来的速度接近 0，「甩一下就收起」就失效了。
-         */
-        private fun track(ev: MotionEvent) {
-            val tracker = tracker ?: return
-            val copy = MotionEvent.obtain(ev)
-            copy.setLocation(ev.rawX, ev.rawY)
-            tracker.addMovement(copy)
-            copy.recycle()
-        }
-    }.apply {
-        orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Color.BLACK)
-        isClickable = true
-        setPadding(
-            context.dp(PANEL_INNER_PADDING_DP),
-            context.dp(PANEL_TOP_PADDING_DP),
-            context.dp(PANEL_OUTER_PADDING_DP),
-            context.dp(PANEL_BOTTOM_PADDING_DP),
-        )
-        addView(
-            catchupPanel.view,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f,
-            ),
-        )
-    }
-
-    private var containerWidthPx = context.resources.displayMetrics.widthPixels
-    private var lastScreenWidth = -1
+    private val edgePanel = EdgeDrawerPanel(
+        context = context,
+        edge = EdgeDrawerPanel.Edge.END,
+        onRequestClose = { close() },
+        onDragProgress = onDragProgress,
+        onDragCanceled = onDragCanceled,
+    )
 
     /** 屏幕右侧的挖孔安全区（px），由播放页按窗口的 displayCutout 传进来 */
     private var cutoutRight = 0
@@ -247,21 +53,22 @@ internal class GuidePanel(
     private var cutoutBottom = 0
 
     val view: View
-        get() = root
+        get() = edgePanel.root
 
     val panelWidth: Int
-        get() = computePanelWidth()
+        get() = edgePanel.panelWidth
 
-    var isOpen: Boolean = false
-        private set
+    val isOpen: Boolean
+        get() = edgePanel.isOpen
 
     init {
-        root.addView(
-            panel,
-            FrameLayout.LayoutParams(
-                computePanelWidth(),
+        applyPanelPadding()
+        edgePanel.panel.addView(
+            catchupPanel.view,
+            LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.END,
+                0,
+                1f,
             ),
         )
         updateLayoutForScreenWidth()
@@ -273,18 +80,7 @@ internal class GuidePanel(
             return
         }
         prepare(channel, watchingStartAtSec)
-        isOpen = true
-        panel.animate().cancel()
-        if (root.visibility != View.VISIBLE) {
-            panel.translationX = panelWidth.toFloat()
-            root.visibility = View.VISIBLE
-        }
-        panel.animate()
-            .translationX(0f)
-            .setDuration(Motion.DRAWER_OPEN_MS)
-            .setInterpolator(Motion.FLUID_OUT)
-            .withLayer()
-            .start()
+        edgePanel.animateOpen()
         onVisibilityChanged(true)
     }
 
@@ -292,76 +88,36 @@ internal class GuidePanel(
     fun beginPullOpen(channel: Channel?, watchingStartAtSec: Long?) {
         if (isOpen) return
         prepare(channel, watchingStartAtSec)
-        panel.animate().cancel()
-        panel.translationX = panelWidth.toFloat()
-        root.visibility = View.VISIBLE
+        edgePanel.beginPullOpen()
     }
 
     /** 跟手向左拉出进度：[openFraction] 0 = 完全收起，1 = 完全展开 */
     fun updatePullOpen(openFraction: Float) {
-        if (isOpen || root.visibility != View.VISIBLE) return
-        val clamped = openFraction.coerceIn(0f, 1f)
-        panel.translationX = panelWidth * (1f - clamped)
+        edgePanel.updatePullOpen(openFraction)
     }
 
     /** 松手决定是否完成拉出；[commit] 为真从当前位置滑到展开，否则弹回屏幕外隐藏 */
     fun finishPullOpen(commit: Boolean) {
-        if (isOpen || root.visibility != View.VISIBLE) return
-        panel.animate().cancel()
-        if (commit) {
-            isOpen = true
-            val remaining = if (panelWidth > 0) (panel.translationX / panelWidth.toFloat()) else 1f
-            panel.animate()
-                .translationX(0f)
-                .setDuration(Motion.scaledDuration(Motion.DRAWER_OPEN_MS, remaining))
-                .setInterpolator(Motion.FLUID_OUT)
-                .withLayer()
-                .start()
-            onVisibilityChanged(true)
-        } else {
+        if (isOpen || edgePanel.root.visibility != View.VISIBLE) return
+        if (!commit) {
             catchupPanel.setVisible(false)
-            val remaining = if (panelWidth > 0) (1f - panel.translationX / panelWidth.toFloat()) else 1f
-            panel.animate()
-                .translationX(panelWidth.toFloat())
-                .setDuration(Motion.scaledDuration(Motion.DRAWER_SNAP_BACK_MS, remaining))
-                .setInterpolator(Motion.FLUID_OUT)
-                .withLayer()
-                .withEndAction {
-                    if (!isOpen) root.visibility = View.GONE
-                }
-                .start()
+        }
+        edgePanel.finishPullOpen(commit)
+        if (commit) {
+            onVisibilityChanged(true)
         }
     }
 
     fun close(immediate: Boolean = false) {
         val wasOpen = isOpen
-        isOpen = false
-        resetSwipeGesture()
         catchupPanel.setVisible(false)
-        panel.animate().cancel()
-        if (immediate) {
-            panel.translationX = panelWidth.toFloat()
-            root.visibility = View.GONE
-        } else if (root.visibility == View.VISIBLE) {
-            val remaining = if (panelWidth > 0) (1f - panel.translationX / panelWidth.toFloat()) else 1f
-            panel.animate()
-                .translationX(panelWidth.toFloat())
-                .setDuration(Motion.scaledDuration(Motion.DRAWER_CLOSE_MS, remaining))
-                .setInterpolator(Motion.FLUID_OUT)
-                .withLayer()
-                .withEndAction {
-                    if (!isOpen) root.visibility = View.GONE
-                }
-                .start()
-        }
+        edgePanel.animateClose(immediate)
         if (wasOpen) onVisibilityChanged(false)
     }
 
     fun destroy() {
-        resetSwipeGesture()
-        panel.animate().cancel()
+        edgePanel.destroy()
         catchupPanel.destroy()
-        isOpen = false
     }
 
     /**
@@ -390,41 +146,45 @@ internal class GuidePanel(
     fun handleKeyEvent(event: KeyEvent): Boolean {
         if (!isOpen) return false
         if (event.action != KeyEvent.ACTION_DOWN) return false
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_GUIDE -> {
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_ESCAPE,
+            KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_GUIDE,
+            -> {
                 if (event.repeatCount == 0) {
-                    root.playTvSound(SoundEffectConstants.CLICK)
+                    edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
                     close()
                 }
-                return true
+                true
             }
 
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                root.playTvSound(SoundEffectConstants.NAVIGATION_UP)
+                edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                 catchupPanel.step(-1)
-                return true
+                true
             }
 
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                root.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
+                edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                 catchupPanel.step(1)
-                return true
+                true
             }
 
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.repeatCount == 0) {
-                    root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                    edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
                     catchupPanel.stepDay(-1)
                 }
-                return true
+                true
             }
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (event.repeatCount == 0) {
-                    root.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
+                    edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
                     catchupPanel.stepDay(1)
                 }
-                return true
+                true
             }
 
             KeyEvent.KEYCODE_DPAD_CENTER,
@@ -432,20 +192,19 @@ internal class GuidePanel(
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             -> {
                 if (event.repeatCount == 0) {
-                    root.playTvSound(SoundEffectConstants.CLICK)
+                    edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
                     catchupPanel.selectFocused()
                 }
-                return true
+                true
             }
+
+            else -> false
         }
-        return false
     }
 
     /**
-     * 屏幕边缘的挖孔/刘海安全区。
-     *
-     * 面板贴着屏幕右边缘，横屏时挖孔可能压在上面；面板宽度不变，只把内边距往里让，
-     * 左侧缩小预览和节目浮层都是按 [panelWidth] 从屏幕边缘算的，面板本身不能挪。
+     * 屏幕右侧的挖孔/刘海安全区：面板宽度不变，把右、上、下内边距往里让，
+     * 左侧缩小预览和停靠浮层都是按 [panelWidth] 定位的，面板本身不能挪。
      */
     fun setCutoutInsets(right: Int, top: Int, bottom: Int) {
         if (right == cutoutRight && top == cutoutTop && bottom == cutoutBottom) return
@@ -456,7 +215,7 @@ internal class GuidePanel(
     }
 
     private fun applyPanelPadding() {
-        panel.setPadding(
+        edgePanel.panel.setPadding(
             context.dp(PANEL_INNER_PADDING_DP),
             context.dp(PANEL_TOP_PADDING_DP) + cutoutTop,
             context.dp(PANEL_OUTER_PADDING_DP) + cutoutRight,
@@ -466,18 +225,8 @@ internal class GuidePanel(
 
     /** 窗口尺寸变化（分屏、折叠屏展开、投屏分辨率切换）时按实际容器宽度重算面板和列表密度 */
     fun updateLayoutForScreenWidth(availableWidthPx: Int = 0) {
-        val screenWidth = resolveContainerWidth(availableWidthPx)
-        if (screenWidth == lastScreenWidth) return
-        lastScreenWidth = screenWidth
-        containerWidthPx = screenWidth
-        val width = computePanelWidth()
-        (panel.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            if (lp.width != width) {
-                lp.width = width
-                panel.layoutParams = lp
-            }
-        }
-        catchupPanel.setCompact(isCompactPanel())
+        if (!edgePanel.updateLayoutForScreenWidth(availableWidthPx)) return
+        catchupPanel.setCompact(edgePanel.isCompactPanel())
     }
 
     private fun prepare(channel: Channel?, watching: Long?) {
@@ -533,31 +282,10 @@ internal class GuidePanel(
         }
     }
 
-    private fun resolveContainerWidth(availableWidthPx: Int = 0): Int =
-        availableWidthPx.takeIf { it > 0 }
-            ?: (root.parent as? View)?.width?.takeIf { it > 0 }
-            ?: containerWidthPx.takeIf { it > 0 }
-            ?: context.resources.displayMetrics.widthPixels
-
-    private fun computePanelWidth(): Int =
-        (containerWidthPx * PANEL_WIDTH_RATIO).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
-
-    private fun isCompactPanel(): Boolean = computePanelWidth() < context.dp(COMPACT_PANEL_THRESHOLD_DP)
-
     private companion object {
-        /** 和左侧选台栏同宽（约 35.5%），画面缩到另一侧时两边对称 */
-        private const val PANEL_WIDTH_RATIO = 0.355f
-        private const val MIN_PANEL_WIDTH_DP = 216
-        private const val COMPACT_PANEL_THRESHOLD_DP = 310
-        private const val PANEL_OUTER_PADDING_DP = 18
-        private const val PANEL_INNER_PADDING_DP = 6
-        private const val PANEL_TOP_PADDING_DP = 18
-        private const val PANEL_BOTTOM_PADDING_DP = 10
-
-        private const val SWIPE_DOMINANCE = 1.5f
-        private const val CLOSE_DRAG_FRACTION = 0.25f
-        /** 甩手收起速度阈值（dp/s），按屏幕密度换算 */
-        private const val CLOSE_FLING_VELOCITY_DP = 280f
-        private const val PANEL_EDGE_DIVIDER_COLOR = 0x1FFFFFFF
+        const val PANEL_OUTER_PADDING_DP = 18
+        const val PANEL_INNER_PADDING_DP = 6
+        const val PANEL_TOP_PADDING_DP = 18
+        const val PANEL_BOTTOM_PADDING_DP = 10
     }
 }
