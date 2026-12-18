@@ -227,6 +227,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var seekTargetSec: Long = 0
     private var seekStartSec: Long = 0
     private var seekEndSec: Long = 0
+    private var seekOriginSec: Long = 0
+    private var seekHoldDirection: Int = 0
+    private var seekHoldStartMs: Long = 0L
+    private var seekLastRepeatStepMs: Long = 0L
 
     private val retryBackoff = RetryBackoff()
     private lateinit var qualityState: QualityState
@@ -289,6 +293,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onSeekCanceled = {
                 handler.removeCallbacks(seekCommitRunnable)
                 seekActive = false
+                seekHoldDirection = 0
             }
             // 进度条上轻点（没拖动）：和轻点屏幕一样，收起/显示浮层
             onBarTapped = { onSingleTapFullscreen() }
@@ -835,6 +840,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return guidePanel!!.handleKeyEvent(event) || super.dispatchKeyEvent(event)
         }
 
+        if (event.action == KeyEvent.ACTION_UP) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                if (seekHoldDirection == direction) seekHoldDirection = 0
+                if (seekActive) {
+                    scheduleSeekAutoCommit()
+                    return true
+                }
+            }
+        }
+
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
@@ -857,12 +873,32 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         SoundEffectConstants.NAVIGATION_RIGHT
                     }
                     if (seekActive) {
-                        // 进度模式里左右键持续回退/快进，长按自动加大步长，松手停顿后自动生效
-                        if (event.repeatCount == 0) rootView.playTvSound(navSound)
-                        moveSeek(direction, event.repeatCount)
+                        // 进度模式里单按 ±10 秒；长按按 100ms 固定节拍随按住时长平缓加速，摆脱遥控器连发差异
+                        val nowMs = SystemClock.uptimeMillis()
+                        if (event.repeatCount == 0) {
+                            rootView.playTvSound(navSound)
+                            seekHoldDirection = direction
+                            seekHoldStartMs = nowMs
+                            seekLastRepeatStepMs = nowMs
+                            moveSeek(direction, SeekSteps.TAP_STEP_SEC)
+                        } else {
+                            if (seekHoldDirection != direction) {
+                                seekHoldDirection = direction
+                                seekHoldStartMs = nowMs
+                                seekLastRepeatStepMs = nowMs - SeekSteps.REPEAT_INTERVAL_MS
+                            }
+                            if (nowMs - seekLastRepeatStepMs >= SeekSteps.REPEAT_INTERVAL_MS) {
+                                seekLastRepeatStepMs = nowMs
+                                val progDurationSec = programOverlay.displayedProgram()?.durationSec ?: 0L
+                                val step = SeekSteps.holdStepSec(nowMs - seekHoldStartMs, progDurationSec)
+                                moveSeek(direction, step)
+                            } else {
+                                scheduleSeekAutoCommit()
+                            }
+                        }
                         return true
                     }
-                    // 按左直接进入回看并往回退；回看中按右直接快进（快进到直播边自动回正常直播）；
+                    // 按左直接进入回看并落到最近可回看点（落后 1 分钟）；回看中按右快进（推到直播边自动回正常直播）；
                     // 直播态按右打开右侧节目单
                     val wasOverlayShown = programOverlay.isShown
                     val canStartSeek = isPlaying && !drawerOpen &&
@@ -874,7 +910,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                                 showProgramOverlay(channel, ProgramOverlay.MANUAL_DURATION_MS)
                             }
                         }
-                        if (enterSeekMode(direction, event.repeatCount)) {
+                        if (enterSeekMode(direction)) {
+                            val nowMs = SystemClock.uptimeMillis()
+                            seekHoldDirection = direction
+                            seekHoldStartMs = nowMs
+                            seekLastRepeatStepMs = nowMs
                             if (event.repeatCount == 0) rootView.playTvSound(navSound)
                             return true
                         }
@@ -1498,7 +1538,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     // ---------- 回看进度模式（遥控器左右键、手机拖进度条圆球） ----------
 
-    private fun enterSeekMode(direction: Int, repeatCount: Int): Boolean {
+    private fun enterSeekMode(direction: Int): Boolean {
         val channel = channels.getOrNull(channelIndex) ?: return false
         if (!CatchupPolicy.canSeek(channel.pid)) {
             Log.d(TAG, "seek ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
@@ -1511,40 +1551,45 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         seekStartSec = prog.startAt
         seekEndSec = minOf(prog.startAt + prog.durationSec, now)
         if (seekEndSec <= seekStartSec) return false
-        val step = SeekSteps.stepSec(repeatCount)
         val initial = if (catchupStreamStartAtSec != null) {
             val currentPos = (player.catchupStartAtSec ?: catchupStreamStartAtSec!!) + player.currentPositionSec
-            currentPos + direction * step
+            seekOriginSec = currentPos.coerceIn(seekStartSec, seekEndSec)
+            val next = currentPos + direction * SeekSteps.TAP_STEP_SEC
+            if (direction < 0 && ProgramOverlay.isNearLiveEdge(next, now)) {
+                now - IntentSanitizer.CATCHUP_MIN_LAG_SEC
+            } else {
+                next
+            }
         } else {
-            // 直播态按左直接落入有效回看区间（跳过距直播不足 60 秒的缓冲带），按一下就生效
+            // 直播态按左直接落到服务端允许的最近回看点（落后 1 分钟），不再额外多减 10 秒
             val maxCatchupSec = now - IntentSanitizer.CATCHUP_MIN_LAG_SEC
             if (maxCatchupSec <= seekStartSec) return false
-            maxCatchupSec - step
+            seekOriginSec = now
+            maxCatchupSec
         }
         val clamped = initial.coerceIn(seekStartSec, seekEndSec)
         seekTargetSec = if (ProgramOverlay.isNearLiveEdge(clamped, now)) seekEndSec else clamped
         seekActive = true
-        programOverlay.beginSeek(seekTargetSec)
+        programOverlay.beginSeek(seekTargetSec, originSec = seekOriginSec, animate = true)
         scheduleSeekAutoCommit()
         return true
     }
 
-    private fun moveSeek(direction: Int, repeatCount: Int) {
+    private fun moveSeek(direction: Int, stepSec: Long) {
         if (!seekActive) return
         val now = YspClient.serverNowSec()
         val prog = programOverlay.displayedProgram()
         if (prog != null) {
             seekEndSec = minOf(prog.startAt + prog.durationSec, now)
         }
-        val step = SeekSteps.stepSec(repeatCount)
         val next = if (direction < 0 && ProgramOverlay.isNearLiveEdge(seekTargetSec, now)) {
-            // 从直播边缘往回退：直接跨过 60 秒缓冲带进入回看，不必连按 6 下
-            (now - IntentSanitizer.CATCHUP_MIN_LAG_SEC - step).coerceIn(seekStartSec, seekEndSec)
+            // 从直播边缘往回退：先落到「落后直播 1 分钟」的最近可回看点
+            (now - IntentSanitizer.CATCHUP_MIN_LAG_SEC).coerceIn(seekStartSec, seekEndSec)
         } else {
-            (seekTargetSec + direction * step).coerceIn(seekStartSec, seekEndSec)
+            (seekTargetSec + direction * stepSec).coerceIn(seekStartSec, seekEndSec)
         }
         seekTargetSec = if (direction > 0 && ProgramOverlay.isNearLiveEdge(next, now)) seekEndSec else next
-        programOverlay.previewSeek(seekTargetSec)
+        programOverlay.previewSeek(seekTargetSec, animate = true)
         scheduleSeekAutoCommit()
     }
 
@@ -1553,9 +1598,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.postDelayed(seekCommitRunnable, SEEK_AUTO_COMMIT_MS)
     }
 
-    /** 确定键/松手自动生效：从圆球位置起播 */
+    /** 确定键/停顿自动生效：从圆球位置起播 */
     private fun commitSeekMode() {
         handler.removeCallbacks(seekCommitRunnable)
+        seekHoldDirection = 0
         if (!seekActive) return
         val target = seekTargetSec
         seekActive = false
@@ -1563,9 +1609,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         seekCatchupTo(target)
     }
 
-    /** 返回键/上下键/菜单键退出进度模式：圆球弹回实际位置，什么也不起播 */
+    /** 返回键/上下键/菜单键退出进度模式：圆球平滑弹回实际位置，什么也不起播 */
     private fun cancelSeekMode() {
         handler.removeCallbacks(seekCommitRunnable)
+        seekHoldDirection = 0
         if (!seekActive) return
         seekActive = false
         programOverlay.endSeek(committed = false)
@@ -2419,6 +2466,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cancelPendingDrawerSwitch()
         handler.removeCallbacks(seekCommitRunnable)
         seekActive = false
+        seekHoldDirection = 0
         handler.removeCallbacks(singleTapFullscreenRunnable)
         handler.removeCallbacks(drawerPrewarmRunnable)
         drawerPrewarmScheduled = false
@@ -2450,7 +2498,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val SLOW_SWITCH_HINT_MS = 1200L
         private const val SEEK_SWITCH_HINT_MS = 450L
         /** 遥控器左右键停手后多久自动起播（按确定键可不等延迟立刻起播） */
-        private const val SEEK_AUTO_COMMIT_MS = 700L
+        private const val SEEK_AUTO_COMMIT_MS = 1_400L
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f

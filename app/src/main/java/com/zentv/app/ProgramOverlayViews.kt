@@ -1,5 +1,7 @@
 package com.zentv.app
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -13,6 +15,8 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.view.View
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 多段缓动羽化遮罩：只在纵向高度变化时重建 [LinearGradient]，绘制期零分配，
@@ -108,15 +112,27 @@ internal class MenuIconView(context: Context) : View(context) {
 
 /**
  * 极简央视红圆角细进度条 + 白圈红圆球（onDraw 零分配）。
- * 圆球平时 5dp 标在当前实际位置；seek（回看进度）模式里平滑放大至 7.5dp 并挪到目标时刻。
+ * 圆球平时 5dp 标在当前实际位置；seek（回看进度）模式里轨道轻微加粗、圆球放大带柔和光晕并丝滑跟随，
+ * 鲜红进度跟随目标位置，半透明浅红与细白刻线保留真实播放点，一眼看清偏移距离。
  */
 internal class ProgramProgressBar(context: Context) : View(context) {
     private var progress: Float = 0f
     private var targetProgress: Float = 0f
     private var animator: ValueAnimator? = null
 
-    /** seek 中圆球的位置（0f..1f）；null = 跟着实际进度走 */
+    /** seek 逻辑目标位置（0f..1f）；null = 已退出 seek 预览 */
     private var seekThumbFraction: Float? = null
+
+    /** seek 绘制位置：按键/取消时通过 [seekPosAnimator] 平滑插值，触摸拖动时 1:1 瞬时跟随 */
+    private var displayedSeekFraction: Float = 0f
+    private var seekReturning: Boolean = false
+    private var seekPosAnimator: ValueAnimator? = null
+
+    /** seek 强调度（0 = 静息态，1 = 定位态）：同步驱动圆球放大、光晕显现与轨道轻微加粗 */
+    private var seekEmphasis: Float = 0f
+    private var targetSeekEmphasis: Float = 0f
+    private var emphasisAnimator: ValueAnimator? = null
+
     private var idleThumbVisible: Boolean = true
     private var seekable: Boolean = false
     private val rect = RectF()
@@ -124,7 +140,19 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         color = TRACK_COLOR
         style = Paint.Style.FILL
     }
+    private val ghostFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = GHOST_FILL_COLOR
+        style = Paint.Style.FILL
+    }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = FILL_COLOR
+        style = Paint.Style.FILL
+    }
+    private val originTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ORIGIN_TICK_COLOR
+        style = Paint.Style.FILL
+    }
+    private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = FILL_COLOR
         style = Paint.Style.FILL
     }
@@ -142,10 +170,11 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = context.dp(1).toFloat()
     }
+    private val density = resources.displayMetrics.density
     private val idleThumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
-    private val seekThumbRadius = SEEK_THUMB_RADIUS_DP * resources.displayMetrics.density
-    private var currentThumbRadius = idleThumbRadius
-    private var thumbAnimator: ValueAnimator? = null
+    private val seekThumbRadius = SEEK_THUMB_RADIUS_DP * density
+    private val haloExpandPx = HALO_EXPAND_DP * density
+    private val originTickHalfWidth = ORIGIN_TICK_WIDTH_DP * density / 2f
 
     fun setTrackColor(color: Int) {
         if (trackPaint.color == color) return
@@ -166,25 +195,94 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         invalidate()
     }
 
-    /** 非空：seek 中，圆球挪到 [fraction] 并平滑放大；null：圆球弹回实际位置、恢复小号 */
-    fun setSeekPreview(fraction: Float?) {
-        val wasPreview = seekThumbFraction != null
-        val isPreview = fraction != null
-        seekThumbFraction = fraction
-        if (wasPreview != isPreview) {
-            animateThumbRadius(if (isPreview) seekThumbRadius else idleThumbRadius)
+    /**
+     * 非空：seek 中，圆球与鲜红条移到 [fraction] 并柔和放大（[animate] 为真时走短缓动，按键连按更丝滑）；
+     * null：恢复实际进度（取消时可平滑弹回，首帧接管时直接落位）。
+     */
+    fun setSeekPreview(fraction: Float?, animate: Boolean = false) {
+        if (fraction != null) {
+            val entering = seekThumbFraction == null && !seekReturning
+            val clamped = fraction.coerceIn(0f, 1f)
+            val startFrom = if (entering) progress else displayedSeekFraction
+            seekReturning = false
+            seekThumbFraction = clamped
+            animateSeekEmphasis(1f)
+            if (animate && abs(clamped - startFrom) > EPSILON) {
+                animateSeekPosition(
+                    from = startFrom,
+                    to = clamped,
+                    durationMs = if (entering) SEEK_ENTER_MS else SEEK_STEP_MS,
+                    returning = false,
+                )
+            } else {
+                seekPosAnimator?.cancel()
+                seekPosAnimator = null
+                displayedSeekFraction = clamped
+                invalidate()
+            }
+            return
         }
-        invalidate()
+        val wasActive = seekThumbFraction != null || seekReturning
+        val startFrom = displayedSeekFraction
+        seekThumbFraction = null
+        animateSeekEmphasis(0f)
+        if (animate && wasActive && abs(progress - startFrom) > EPSILON) {
+            seekReturning = true
+            animateSeekPosition(
+                from = startFrom,
+                to = progress,
+                durationMs = SEEK_RETURN_MS,
+                returning = true,
+            )
+        } else {
+            seekPosAnimator?.cancel()
+            seekPosAnimator = null
+            seekReturning = false
+            invalidate()
+        }
     }
 
-    private fun animateThumbRadius(target: Float) {
-        thumbAnimator?.cancel()
-        if (currentThumbRadius == target) return
-        thumbAnimator = ValueAnimator.ofFloat(currentThumbRadius, target).apply {
+    private fun animateSeekPosition(
+        from: Float,
+        to: Float,
+        durationMs: Long,
+        returning: Boolean,
+    ) {
+        seekPosAnimator?.cancel()
+        displayedSeekFraction = from
+        val anim = ValueAnimator.ofFloat(from, to).apply {
+            duration = durationMs
+            interpolator = Motion.FLUID_OUT
+            addUpdateListener { a ->
+                displayedSeekFraction = a.animatedValue as Float
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (seekPosAnimator === animation) {
+                        seekPosAnimator = null
+                        if (returning) {
+                            seekReturning = false
+                            invalidate()
+                        }
+                    }
+                }
+            })
+        }
+        seekPosAnimator = anim
+        anim.start()
+    }
+
+    private fun animateSeekEmphasis(target: Float) {
+        if (target == targetSeekEmphasis && emphasisAnimator?.isRunning == true) return
+        targetSeekEmphasis = target
+        emphasisAnimator?.cancel()
+        if (seekEmphasis == target) return
+        emphasisAnimator = ValueAnimator.ofFloat(seekEmphasis, target).apply {
             duration = Motion.INDICATOR_FADE_MS
-            interpolator = Motion.FLUID_SPRING
+            interpolator = if (target > seekEmphasis) Motion.FLUID_SPRING else Motion.FLUID_OUT
             addUpdateListener { anim ->
-                currentThumbRadius = anim.animatedValue as Float
+                seekEmphasis = anim.animatedValue as Float
                 invalidate()
             }
             start()
@@ -219,31 +317,71 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     fun cancelAnimation() {
         animator?.cancel()
         animator = null
-        thumbAnimator?.cancel()
-        thumbAnimator = null
-        currentThumbRadius = if (seekThumbFraction != null) seekThumbRadius else idleThumbRadius
+        seekPosAnimator?.cancel()
+        seekPosAnimator = null
+        emphasisAnimator?.cancel()
+        emphasisAnimator = null
+        seekReturning = false
+        val target = seekThumbFraction
+        if (target != null) {
+            displayedSeekFraction = target
+            seekEmphasis = 1f
+            targetSeekEmphasis = 1f
+        } else {
+            seekEmphasis = 0f
+            targetSeekEmphasis = 0f
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val radius = h / 2f
-        rect.set(0f, 0f, w, h)
-        canvas.drawRoundRect(rect, radius, radius, trackPaint)
-        // 红色进度条始终保留当前真实播放进度；拖动/快进时只移动圆球，一眼看清相对直播的偏移
-        if (progress > 0f) {
-            val fillWidth = (w * progress).coerceAtLeast(h).coerceAtMost(w)
-            rect.set(0f, 0f, fillWidth, h)
-            canvas.drawRoundRect(rect, radius, radius, fillPaint)
+        val emphasis = seekEmphasis.coerceIn(0f, 1f)
+        val cy = h / 2f
+        val halfH = cy * (1f + BAR_THICKEN_RATIO * emphasis)
+        val barTop = cy - halfH
+        val barBottom = cy + halfH
+        val minFill = halfH * 2f
+
+        rect.set(0f, barTop, w, barBottom)
+        canvas.drawRoundRect(rect, halfH, halfH, trackPaint)
+
+        val activePreview = seekThumbFraction != null || seekReturning
+        if (activePreview) {
+            // 定位态：半透明浅红保留当前真实播放进度，鲜红条丝滑跟随目标圆球
+            if (progress > 0f) {
+                val realWidth = (w * progress).coerceAtLeast(minFill).coerceAtMost(w)
+                rect.set(0f, barTop, realWidth, barBottom)
+                canvas.drawRoundRect(rect, halfH, halfH, ghostFillPaint)
+            }
+            if (displayedSeekFraction > 0f) {
+                val targetWidth = (w * displayedSeekFraction).coerceAtLeast(minFill).coerceAtMost(w)
+                rect.set(0f, barTop, targetWidth, barBottom)
+                canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
+            }
+            // 原播放位置细白刻线：直观锚定「刚才看到哪」
+            if (abs(displayedSeekFraction - progress) > ORIGIN_TICK_THRESHOLD) {
+                val tickX = (w * progress).coerceIn(originTickHalfWidth, (w - originTickHalfWidth).coerceAtLeast(originTickHalfWidth))
+                val tickHalfH = halfH * ORIGIN_TICK_HEIGHT_RATIO
+                rect.set(tickX - originTickHalfWidth, cy - tickHalfH, tickX + originTickHalfWidth, cy + tickHalfH)
+                canvas.drawRoundRect(rect, originTickHalfWidth, originTickHalfWidth, originTickPaint)
+            }
+        } else if (progress > 0f) {
+            val fillWidth = (w * progress).coerceAtLeast(minFill).coerceAtMost(w)
+            rect.set(0f, barTop, fillWidth, barBottom)
+            canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
         }
-        // 仅支持回看的节目显示圆球（停靠预览态隐藏）；红心白圈+细暗描边，seek 时平滑放大至 7.5dp 更易定位
-        val preview = seekThumbFraction
-        if (preview != null || (seekable && idleThumbVisible)) {
-            val thumbFraction = preview ?: progress
-            val r = currentThumbRadius
-            val cy = h / 2f
+
+        // 仅支持回看的节目显示圆球（停靠预览态隐藏）；定位态放大带柔和光晕更易瞄准
+        if (activePreview || (seekable && idleThumbVisible)) {
+            val thumbFraction = if (activePreview) displayedSeekFraction else progress
+            val r = idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis
             val cx = (w * thumbFraction).coerceIn(r, (w - r).coerceAtLeast(r))
+            if (emphasis > 0.02f) {
+                haloPaint.alpha = (HALO_MAX_ALPHA * emphasis).roundToInt()
+                canvas.drawCircle(cx, cy, r + haloExpandPx * emphasis, haloPaint)
+            }
             canvas.drawCircle(cx, cy, r, thumbPaint)
             canvas.drawCircle(cx, cy, r - thumbRingPaint.strokeWidth / 2f, thumbRingPaint)
             canvas.drawCircle(cx, cy, r + thumbShadowPaint.strokeWidth / 2f, thumbShadowPaint)
@@ -252,11 +390,23 @@ internal class ProgramProgressBar(context: Context) : View(context) {
 
     private companion object {
         const val TRACK_COLOR = 0x4DFFFFFF
+        const val GHOST_FILL_COLOR = 0x59FF4D4F
         const val FILL_COLOR = 0xFFFF4D4F.toInt()
+        const val ORIGIN_TICK_COLOR = 0xCCFFFFFF.toInt()
         const val THUMB_RADIUS_DP = 5
         const val SEEK_THUMB_RADIUS_DP = 7.5f
+        const val HALO_EXPAND_DP = 4f
+        const val HALO_MAX_ALPHA = 0x38
         const val THUMB_RING_DP = 2
         const val THUMB_RING_COLOR = 0xFFFFFFFF.toInt()
         const val THUMB_SHADOW_COLOR = 0x4D000000
+        const val BAR_THICKEN_RATIO = 0.45f
+        const val ORIGIN_TICK_WIDTH_DP = 2f
+        const val ORIGIN_TICK_HEIGHT_RATIO = 1.6f
+        const val ORIGIN_TICK_THRESHOLD = 0.008f
+        const val EPSILON = 0.0005f
+        const val SEEK_ENTER_MS = 130L
+        const val SEEK_STEP_MS = 95L
+        const val SEEK_RETURN_MS = 150L
     }
 }

@@ -150,13 +150,21 @@ class ProgramOverlayTest {
     fun seekLiveEdgeDetectionAndClockWithSeconds() {
         val now = 1_796_700_000L
         assertTrue(ProgramOverlay.isNearLiveEdge(now, now))
-        assertTrue(ProgramOverlay.isNearLiveEdge(now - 60L, now))
-        assertFalse(ProgramOverlay.isNearLiveEdge(now - 61L, now))
+        assertTrue(ProgramOverlay.isNearLiveEdge(now - 59L, now))
+        // 恰好落后 60 秒即为服务端允许的最近回看点，不再被吸附回直播
+        assertFalse(ProgramOverlay.isNearLiveEdge(now - 60L, now))
         assertFalse(ProgramOverlay.isNearLiveEdge(now - 600L, now))
 
         val utcPlus8 = 8 * 3600 * 1000
         assertEquals("08:00:05", ProgramOverlay.formatClockWithSeconds(5L, utcPlus8))
         assertEquals("23:59:59", ProgramOverlay.formatClockWithSeconds(16 * 3600L - 1L, utcPlus8))
+
+        assertEquals("10 秒", ProgramOverlay.formatRelativeDuration(10L))
+        assertEquals("1 分钟", ProgramOverlay.formatRelativeDuration(60L))
+        assertEquals("1 分 10 秒", ProgramOverlay.formatRelativeDuration(70L))
+        assertEquals("1 小时", ProgramOverlay.formatRelativeDuration(3600L))
+        assertEquals("1 小时 5 分钟", ProgramOverlay.formatRelativeDuration(3900L))
+        assertEquals("1 小时 5 分 20 秒", ProgramOverlay.formatRelativeDuration(3920L))
     }
 
     @Test

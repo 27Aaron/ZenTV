@@ -292,14 +292,28 @@ internal enum class CardKind {
 }
 
 /**
- * 回看进度模式的遥控器步长：按下 ±10 秒，按住 ±30 秒，按更久 ±60 秒。
- * 连发事件的 repeatCount 随按住时长递增，同一次按住步长只升不降，松手回到 10 秒。
+ * 回看进度模式的遥控器步长：
+ * - 单次点按固定 ±10 秒（微调精准）；
+ * - 长按按固定节拍（100ms / 次，10 步/秒）依按住时长平缓提速（1 / 3 / 6 / 10 分钟/秒），
+ *   摆脱不同遥控器 30~80ms 连发频率差异；
+ * - 同时按当前节目总时长做上限约束（再快也不超过 ~10 秒扫完全档），短节目不会半秒撞墙。
  */
 internal object SeekSteps {
-    fun stepSec(repeatCount: Int): Long = when {
-        repeatCount >= 6 -> 60L
-        repeatCount > 0 -> 30L
-        else -> 10L
+    const val TAP_STEP_SEC = 10L
+    const val REPEAT_INTERVAL_MS = 100L
+    private const val MIN_HOLD_STEP_SEC = 5L
+    private const val FULL_SWEEP_STEPS = 100L
+
+    fun holdStepSec(holdDurationMs: Long, programDurationSec: Long): Long {
+        val base = when {
+            holdDurationMs >= 4_000L -> 60L
+            holdDurationMs >= 2_500L -> 36L
+            holdDurationMs >= 1_000L -> 18L
+            else -> 6L
+        }
+        if (programDurationSec <= 0L) return base
+        val cap = (programDurationSec / FULL_SWEEP_STEPS).coerceAtLeast(MIN_HOLD_STEP_SEC)
+        return minOf(base, cap)
     }
 }
 
