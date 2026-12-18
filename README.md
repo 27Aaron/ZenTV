@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="design/zentv-logo.png" width="220" alt="ZenTV" />
-
-<br />
+<p><img src="design/zentv-logo.png" width="220" alt="ZenTV" /></p>
 
 **Android TV 与安卓手机上的轻量直播电视应用**
 
@@ -17,8 +15,6 @@
 [界面预览](#界面预览) &nbsp;·&nbsp; [核心特性](#核心特性) &nbsp;·&nbsp; [操作指南](#操作指南) &nbsp;·&nbsp; [安装下载](#安装与更新) &nbsp;·&nbsp; [更新记录](CHANGELOG.md)
 
 </div>
-
----
 
 ## 界面预览
 
