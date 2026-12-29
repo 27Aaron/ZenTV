@@ -4,8 +4,11 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
@@ -79,7 +82,7 @@ internal class SettingsPanel(
         FocusPillView(
             context,
             cornerRadiusPx = context.dp(TV_FOCUS_RADIUS_DP).toFloat(),
-            strokeWidthPx = context.dp(1).coerceAtLeast(1).toFloat(),
+            strokeWidthPx = 1f,
         )
     } else {
         null
@@ -896,7 +899,20 @@ internal class SettingsPanel(
         private val cornerRadiusPx: Float,
         private val strokeWidthPx: Float,
     ) : View(context) {
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val fillShader = LinearGradient(
+            0f,
+            0f,
+            0f,
+            1f,
+            TV_FOCUS_TOP,
+            TV_FOCUS_BOTTOM,
+            Shader.TileMode.CLAMP,
+        )
+        private val shaderMatrix = Matrix()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = fillShader
+        }
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = strokeWidthPx
@@ -1043,7 +1059,10 @@ internal class SettingsPanel(
                 cx + halfW - halfStroke,
                 cy + halfH - halfStroke,
             )
-            fillPaint.color = scaleAlpha(TV_FOCUS_BG, visibilityAlpha)
+            shaderMatrix.setScale(1f, drawRect.height())
+            shaderMatrix.postTranslate(0f, drawRect.top)
+            fillShader.setLocalMatrix(shaderMatrix)
+            fillPaint.alpha = (visibilityAlpha * 255f).roundToInt().coerceIn(0, 255)
             canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, fillPaint)
             strokePaint.color = scaleAlpha(TV_FOCUS_STROKE, visibilityAlpha)
             canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, strokePaint)
@@ -1113,8 +1132,8 @@ internal class SettingsPanel(
         private const val COMPACT_COLUMN_WIDTH_DP = 84
         private const val DETAIL_TEXT_SP = 11f
         private const val CELL_H_PADDING_DP = 4
-        private const val CELL_VERTICAL_PADDING_DP = 6
-        private const val CELL_DETAIL_VERTICAL_PADDING_DP = 5
+        private const val CELL_VERTICAL_PADDING_DP = 7
+        private const val CELL_DETAIL_VERTICAL_PADDING_DP = 6
         private const val DETAIL_ROW_HEIGHT_DP = 15
         private const val DETAIL_TOP_MARGIN_DP = 2
         private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
@@ -1122,7 +1141,7 @@ internal class SettingsPanel(
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
         private const val FIRST_SECTION_TOP_PADDING_DP = 2
-        private const val SECTION_TOP_PADDING_DP = 6
+        private const val SECTION_TOP_PADDING_DP = 7
         private const val SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_H_PADDING_DP = 4
         private const val CONTENT_TOP_PADDING_DP = 2

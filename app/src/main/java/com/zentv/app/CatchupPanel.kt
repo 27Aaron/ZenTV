@@ -40,7 +40,6 @@ internal class CatchupPanel(
 ) {
 
     private val selectOnTap = !context.isTv()
-    private val focusStrokePx = context.dp(1).coerceAtLeast(1)
     private val liveRowTitle: CharSequence = SpannableStringBuilder("● 回到直播").apply {
         setSpan(ForegroundColorSpan(BRAND_RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }.let(::SpannedString)
@@ -613,15 +612,7 @@ internal class CatchupPanel(
      * - 手机：没有遥控光标，正在看的行红字加粗 + 音浪，其余白字 / 暗灰。
      */
     private fun applyRowStyle(holder: RowHolder, row: Entry.ProgramRow, focused: Boolean) {
-        holder.focusBg?.let { bg ->
-            if (focused) {
-                bg.setColor(TV_FOCUS_BG)
-                bg.setStroke(focusStrokePx, TV_FOCUS_STROKE)
-            } else {
-                bg.setColor(Color.TRANSPARENT)
-                bg.setStroke(0, Color.TRANSPARENT)
-            }
-        }
+        holder.focusBg?.alpha = if (focused) 255 else 0
 
         val bold = if (selectOnTap) row.active || row.isLiveRow else focused || row.isLiveRow
         val titleColor = when {
@@ -779,7 +770,7 @@ internal class CatchupPanel(
         val statusView = context.singleLineText(statusTextSp(), BRAND_RED_SUB)
         val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
         val timeWidth = context.dp(timeColWidthDp())
-        val focusBg = if (selectOnTap) null else roundedFill(Color.TRANSPARENT, context.dp(TV_FOCUS_RADIUS_DP).toFloat())
+        val focusBg = if (selectOnTap) null else tvFocusCardDrawable(context).apply { alpha = 0 }
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -872,7 +863,7 @@ internal class CatchupPanel(
         private const val TV_STATUS_TEXT_SP = 12.5f
         private const val COMPACT_STATUS_TEXT_SP = 11f
         private const val HEADER_TOP_PADDING_DP = 4
-        private const val ROW_H_PADDING_DP = 8
+        private const val ROW_H_PADDING_DP = 10
         private const val ROW_VERTICAL_PADDING_DP = 10
         private const val COMPACT_ROW_VERTICAL_PADDING_DP = 9
         private const val TIME_COL_WIDTH_DP = 44

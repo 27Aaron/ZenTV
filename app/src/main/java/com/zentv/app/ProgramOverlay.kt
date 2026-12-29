@@ -1828,11 +1828,11 @@ class ProgramOverlay(private val context: Context) {
         private const val TV_FULL_H_PADDING_DP = 40
         private const val COMPACT_INNER_PADDING_DP = 18
         private const val COMPACT_OUTER_PADDING_DP = 22
-        private const val TV_COMPACT_OUTER_PADDING_DP = 32
+        private const val TV_COMPACT_OUTER_PADDING_DP = 24
         private const val TOP_PADDING_DP = 20
         private const val TV_TOP_PADDING_DP = 28
         private const val COMPACT_TOP_PADDING_DP = 18
-        private const val TV_COMPACT_TOP_PADDING_DP = 26
+        private const val TV_COMPACT_TOP_PADDING_DP = 20
         private const val FULL_TOP_TAIL_DP = 56
         private const val COMPACT_TOP_TAIL_DP = 6
         private const val FULL_BOTTOM_HEAD_DP = 72
@@ -1840,7 +1840,7 @@ class ProgramOverlay(private val context: Context) {
         private const val BOTTOM_PADDING_DP = 22
         private const val TV_BOTTOM_PADDING_DP = 28
         private const val COMPACT_BOTTOM_PADDING_DP = 18
-        private const val TV_COMPACT_BOTTOM_PADDING_DP = 26
+        private const val TV_COMPACT_BOTTOM_PADDING_DP = 16
         private const val PROGRESS_TOUCH_HEIGHT_DP = 32
         /** 32dp 触控视图内 4dp 细条居中（上下各 14dp），负边距还原 10dp/9dp 视觉间距 */
         private const val PROGRESS_TOP_MARGIN_DP = -4

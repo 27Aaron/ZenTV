@@ -481,18 +481,18 @@ internal class EdgeDrawerPanel(
     }
 
     private companion object {
-        /** 面板宽度占比：手机 35.5%，电视 37%（抵消 5% Overscan 外边距增量不挤台名），左右两侧栏对称 */
+        /** 面板宽度占比：手机与电视统一 35.5%，左右两侧栏对称 */
         const val PANEL_WIDTH_RATIO = 0.355f
-        const val TV_PANEL_WIDTH_RATIO = 0.37f
+        const val TV_PANEL_WIDTH_RATIO = 0.355f
         const val MIN_PANEL_WIDTH_DP = 216
         const val COMPACT_PANEL_THRESHOLD_DP = 310
-        const val PANEL_OUTER_PADDING_DP = 18
-        const val TV_PANEL_OUTER_PADDING_DP = 28
-        const val PANEL_INNER_PADDING_DP = 6
+        const val PANEL_OUTER_PADDING_DP = 14
+        const val TV_PANEL_OUTER_PADDING_DP = 14
+        const val PANEL_INNER_PADDING_DP = 12
         const val PANEL_TOP_PADDING_DP = 18
-        const val TV_PANEL_TOP_PADDING_DP = 26
+        const val TV_PANEL_TOP_PADDING_DP = 20
         const val PANEL_BOTTOM_PADDING_DP = 10
-        const val TV_PANEL_BOTTOM_PADDING_DP = 22
+        const val TV_PANEL_BOTTOM_PADDING_DP = 16
         /** 横滑收起：纵向位移是横向的 1.5 倍以上就归内部滚轮/列表，不拦 */
         const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */

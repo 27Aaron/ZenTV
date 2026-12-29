@@ -127,9 +127,7 @@ class ChannelDrawer(
         null
     } else {
         View(context).apply {
-            background = roundedFill(TV_FOCUS_BG, context.dp(TV_FOCUS_RADIUS_DP).toFloat()).apply {
-                setStroke(context.dp(1).coerceAtLeast(1), TV_FOCUS_STROKE)
-            }
+            background = tvFocusCardDrawable(context)
             visibility = View.GONE
         }
     }
@@ -314,7 +312,7 @@ class ChannelDrawer(
                     frame,
                     FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        (rowHeightPx() - context.dp(4)).coerceAtLeast(1),
+                        (rowHeightPx() - context.dp(FOCUS_CARD_V_INSET_DP)).coerceAtLeast(1),
                         Gravity.CENTER_VERTICAL,
                     ),
                 )
@@ -1083,6 +1081,9 @@ class ChannelDrawer(
 
     private fun rowHeightPx(): Int = context.dp(if (isCompactPanel()) ROW_COMPACT_H_DP else ROW_H_DP)
 
+    private fun rowHorizontalPaddingPx(): Int =
+        context.dp(if (selectOnTap) ROW_TOUCH_H_PADDING_DP else ROW_TV_H_PADDING_DP)
+
     private fun titleMaxWidth(isPlaying: Boolean, hasStar: Boolean): Int {
         var width = titleTextWidthNoStar
         if (hasStar) width -= context.dp(STAR_SLOT_W_DP)
@@ -1121,7 +1122,7 @@ class ChannelDrawer(
         val thumbH = context.dp(if (compact) THUMB_COMPACT_H_DP else THUMB_H_DP)
         val rowH = rowHeightPx()
         centerFocusFrame?.let { frame ->
-            val targetH = (rowH - context.dp(4)).coerceAtLeast(1)
+            val targetH = (rowH - context.dp(FOCUS_CARD_V_INSET_DP)).coerceAtLeast(1)
             (frame.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 if (lp.height != targetH) {
                     lp.height = targetH
@@ -1132,7 +1133,7 @@ class ChannelDrawer(
         titleTextWidthNoStar = (
             pw -
                 edgePanel.horizontalPaddingPx -
-                context.dp(ROW_H_PADDING_DP * 2) -
+                rowHorizontalPaddingPx() * 2 -
                 thumbW -
                 context.dp(NAME_MARGIN_START_DP)
             ).coerceAtLeast(context.dp(48))
@@ -1210,9 +1211,6 @@ class ChannelDrawer(
             val distSteps = abs(top - focusTop) / rowH
             val proximity = (1f - distSteps).coerceIn(0f, 1f)
             slot.root.alpha = TV_OUTER_ROW_ALPHA + (1f - TV_OUTER_ROW_ALPHA) * proximity
-            val thumbScale = 1f + (TV_CENTER_THUMB_SCALE - 1f) * proximity
-            slot.thumbContainer.scaleX = thumbScale
-            slot.thumbContainer.scaleY = thumbScale
         }
     }
 
@@ -1500,7 +1498,8 @@ class ChannelDrawer(
             clipChildren = false
             isClickable = true
             isFocusable = false
-            setPadding(context.dp(ROW_H_PADDING_DP), 0, context.dp(ROW_H_PADDING_DP), 0)
+            val hPad = rowHorizontalPaddingPx()
+            setPadding(hPad, 0, hPad, 0)
             if (selectOnTap) background = context.getDrawable(R.drawable.channel_bg)
             attachTouchPressScale()
         }
@@ -1891,20 +1890,22 @@ class ChannelDrawer(
         private const val MIN_CIRCULAR_ITEMS = 5
         private const val MAX_TV_FOCUS_OFFSET = 1
         private const val MIN_FLOATING_FOCUS_ROWS = 4
-        /** 电视端景深层级：聚焦行缩略图微放大、非聚焦行轻降透明度，随焦点与滚动连续插值 */
+        /** 电视端景深层级：非聚焦行轻降透明度，随焦点与滚动连续插值，同时保持缩略图左缘严格齐平 */
         private const val TV_OUTER_ROW_ALPHA = 0.72f
-        private const val TV_CENTER_THUMB_SCALE = 1.05f
         private const val EDGE_FADE_DP = 28
         private const val THUMB_PLACEHOLDER_COLOR = 0xFF181818.toInt()
 
         private const val ROW_H_DP = 84
         private const val ROW_COMPACT_H_DP = 66
-        private const val ROW_H_PADDING_DP = 4
+        /** 电视焦点卡片内上下各留约 9.5dp、左右各留 10dp，与 7dp 缩略图圆角形成 12dp 同心圆角比例 */
+        private const val FOCUS_CARD_V_INSET_DP = 10
+        private const val ROW_TV_H_PADDING_DP = 10
+        private const val ROW_TOUCH_H_PADDING_DP = 4
         private const val THUMB_W_DP = 98
         private const val THUMB_H_DP = 55
         private const val THUMB_COMPACT_W_DP = 80
         private const val THUMB_COMPACT_H_DP = 45
-        private const val THUMB_RADIUS_DP = 8
+        private const val THUMB_RADIUS_DP = 7
         private const val NAME_MARGIN_START_DP = 12
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x38FFFFFF

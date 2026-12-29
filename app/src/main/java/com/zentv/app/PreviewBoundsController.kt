@@ -330,11 +330,11 @@ internal class PreviewBoundsController(
         const val SHRUNK_VIDEO_RADIUS_DP = 10
         const val SHRUNK_VIDEO_INNER_PAD_DP = 18
         const val SHRUNK_VIDEO_OUTER_PAD_DP = 22
-        const val TV_SHRUNK_VIDEO_OUTER_PAD_DP = 32
+        const val TV_SHRUNK_VIDEO_OUTER_PAD_DP = 24
         const val SHRUNK_VIDEO_TOP_RESERVE_DP = 52
-        const val TV_SHRUNK_VIDEO_TOP_RESERVE_DP = 60
+        const val TV_SHRUNK_VIDEO_TOP_RESERVE_DP = 54
         const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 94
-        const val TV_SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 102
+        const val TV_SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 96
         const val COVER_SHRUNK_SCALE = 0.80f
     }
 }

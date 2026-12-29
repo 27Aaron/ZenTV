@@ -32,10 +32,11 @@ internal const val GRAY_MUTED = 0xFF9A9A9A.toInt()
 internal const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
 internal const val DISABLED_COLOR = 0xFF757575.toInt()
 
-/** 电视端统一焦点胶囊（选台滚轮 / 设置页 / 节目单共用）：始终使用中性透白圆角框，品牌红专用于当前生效/播放项 */
-internal const val TV_FOCUS_RADIUS_DP = 10
-internal const val TV_FOCUS_BG = 0x22FFFFFF
-internal const val TV_FOCUS_STROKE = 0x4DFFFFFF
+/** 电视端统一暗场微玻璃焦点卡片（选台滚轮 / 设置页 / 节目单共用）：自上而下柔和微光渐变 + 1px 暗银细边 */
+internal const val TV_FOCUS_RADIUS_DP = 12
+internal const val TV_FOCUS_TOP = 0x24FFFFFF
+internal const val TV_FOCUS_BOTTOM = 0x14FFFFFF
+internal const val TV_FOCUS_STROKE = 0x26FFFFFF
 
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
@@ -172,6 +173,15 @@ internal fun roundedFill(color: Int, radiusPx: Float): GradientDrawable = Gradie
     setColor(color)
     cornerRadius = radiusPx
 }
+
+internal fun tvFocusCardDrawable(context: Context, radiusDp: Int = TV_FOCUS_RADIUS_DP): GradientDrawable =
+    GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(TV_FOCUS_TOP, TV_FOCUS_BOTTOM),
+    ).apply {
+        cornerRadius = context.dp(radiusDp).toFloat()
+        setStroke(1, TV_FOCUS_STROKE)
+    }
 
 /**
  * 纯黑面板上的上下渐隐遮罩绘制器：用 SRC_OVER 直绘两条渐变矩形替代系统 `isVerticalFadingEdgeEnabled`
