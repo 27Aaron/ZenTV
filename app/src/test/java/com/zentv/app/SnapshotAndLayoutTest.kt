@@ -326,4 +326,14 @@ class SnapshotAndLayoutTest {
         assertFalse(PlayerActivity.isCopyrightRestricted("ERROR_CODE_IO_BAD_HTTP_STATUS"))
         assertFalse(PlayerActivity.isCopyrightRestricted("SocketTimeoutException"))
     }
+
+    @Test
+    fun compactPanelCheckAccountsForOuterCutoutInset() {
+        val threshold = 310
+        assertFalse(EdgeDrawerPanel.isCompactWidth(panelWidthPx = 324, outerCutoutPx = 0, thresholdPx = threshold))
+        // 打孔屏扣掉 42dp 挖孔后可用宽跌破阈值，需切到紧凑密度
+        assertTrue(EdgeDrawerPanel.isCompactWidth(panelWidthPx = 324, outerCutoutPx = 42, thresholdPx = threshold))
+        // 平板/大屏扣完挖孔仍宽于阈值，维持常规密度
+        assertFalse(EdgeDrawerPanel.isCompactWidth(panelWidthPx = 390, outerCutoutPx = 42, thresholdPx = threshold))
+    }
 }

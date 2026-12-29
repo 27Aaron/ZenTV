@@ -65,6 +65,23 @@ internal class PreviewBoundsController(
     private var dragFullRect: VideoRect? = null
     private var dragPanelInset: Int = 0
     private var dragProgress: Float = -1f
+    private var cutoutLeft = 0
+    private var cutoutTop = 0
+    private var cutoutRight = 0
+    private var cutoutBottom = 0
+
+    /** 全面屏挖孔安全区：停靠缩小预览与停靠浮层同步避让外缘与上下挖孔，全屏铺满仍不避让 */
+    fun setCutoutInsets(left: Int, top: Int, right: Int, bottom: Int): Boolean {
+        if (left == cutoutLeft && top == cutoutTop && right == cutoutRight && bottom == cutoutBottom) {
+            return false
+        }
+        cutoutLeft = left
+        cutoutTop = top
+        cutoutRight = right
+        cutoutBottom = bottom
+        clearDragRectCache()
+        return true
+    }
 
     /**
      * 面板打开时把视频和不可播/加载遮罩一起等比缩到另一侧中央，关掉时按画面比例复原全屏。
@@ -130,7 +147,16 @@ internal class PreviewBoundsController(
         cancelAnimation()
         dragProgress = fraction
         applyInterpolatedPreviewRect(shrunkRect, fullRect, fraction)
-        setPreviewCornerRadius(shrunkRadiusPx * (1f - fraction))
+        val radius = shrunkRadiusPx * (1f - fraction)
+        setPreviewCornerRadius(radius)
+        if (cover.visibility == View.VISIBLE) {
+            if (radius > 0f) {
+                shrunkCoverBackground.cornerRadius = radius
+                if (cover.background !== shrunkCoverBackground) cover.background = shrunkCoverBackground
+            } else {
+                applyCoverBackground(false)
+            }
+        }
         setCoverContentScale(COVER_SHRUNK_SCALE + (1f - COVER_SHRUNK_SCALE) * fraction)
         return true
     }
@@ -229,16 +255,17 @@ internal class PreviewBoundsController(
         val panelW = abs(inset)
         val innerPad = context.dp(SHRUNK_VIDEO_INNER_PAD_DP)
         val outerPad = context.dp(if (isTvDevice) TV_SHRUNK_VIDEO_OUTER_PAD_DP else SHRUNK_VIDEO_OUTER_PAD_DP)
-        val topReserve = context.dp(if (isTvDevice) TV_SHRUNK_VIDEO_TOP_RESERVE_DP else SHRUNK_VIDEO_TOP_RESERVE_DP)
+        val topReserve = context.dp(if (isTvDevice) TV_SHRUNK_VIDEO_TOP_RESERVE_DP else SHRUNK_VIDEO_TOP_RESERVE_DP) +
+            cutoutTop
         val bottomReserve = context.dp(
             if (isTvDevice) TV_SHRUNK_VIDEO_BOTTOM_RESERVE_DP else SHRUNK_VIDEO_BOTTOM_RESERVE_DP,
-        )
+        ) + cutoutBottom
         return PlayerActivity.computeShrunkVideoRect(
             totalWidth = totalW,
             totalHeight = totalH,
             leftInset = if (onRight) 0 else panelW,
-            leftPadding = if (onRight) outerPad else innerPad,
-            rightPadding = if (onRight) panelW + innerPad else outerPad,
+            leftPadding = if (onRight) outerPad + cutoutLeft else innerPad,
+            rightPadding = if (onRight) panelW + innerPad else outerPad + cutoutRight,
             topReserved = topReserve,
             bottomReserved = bottomReserve,
             aspectRatio = player.videoAspectRatio,

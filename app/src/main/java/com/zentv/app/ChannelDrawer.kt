@@ -1102,10 +1102,12 @@ class ChannelDrawer(
         if (maxWidth != px) maxWidth = px
     }
 
-    /** 屏幕左边缘的挖孔/刘海安全区：面板宽度不变，把左、上、下内边距往里让 */
+    /** 屏幕左边缘的挖孔/刘海安全区：面板宽度不变，把左、上、下内边距往里让，并同步滚轮密度 */
     fun setCutoutInsets(left: Int, top: Int, bottom: Int) {
         if (edgePanel.setEdgeCutoutInsets(left, top, bottom)) {
+            val prevCompact = lastDensityCompact
             applyWheelDensity()
+            if (prevCompact != lastDensityCompact) positionWheelSlots()
         }
     }
 

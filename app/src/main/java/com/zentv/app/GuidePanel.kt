@@ -212,9 +212,11 @@ internal class GuidePanel(
         }
     }
 
-    /** 屏幕右侧的挖孔/刘海安全区：面板宽度不变，把右、上、下内边距往里让 */
+    /** 屏幕右侧的挖孔/刘海安全区：面板宽度不变，把右、上、下内边距往里让，并同步窄屏密度 */
     fun setCutoutInsets(right: Int, top: Int, bottom: Int) {
-        edgePanel.setEdgeCutoutInsets(right, top, bottom)
+        if (edgePanel.setEdgeCutoutInsets(right, top, bottom)) {
+            catchupPanel.setCompact(edgePanel.isCompactPanel())
+        }
     }
 
     /** 窗口尺寸变化（分屏、折叠屏展开、投屏分辨率切换）时按实际容器宽度重算面板和列表密度 */

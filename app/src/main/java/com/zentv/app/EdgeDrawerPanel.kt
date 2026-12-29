@@ -99,7 +99,8 @@ internal class EdgeDrawerPanel(
         return super.dispatchTouchEvent(ev)
     }
 
-    fun isCompactPanel(): Boolean = computePanelWidth() < context.dp(COMPACT_PANEL_THRESHOLD_DP)
+    fun isCompactPanel(): Boolean =
+        isCompactWidth(computePanelWidth(), outerCutoutPx, context.dp(COMPACT_PANEL_THRESHOLD_DP))
 
     /** 贴屏幕外缘的挖孔/刘海安全区（不改 [panelWidth]，避免影响停靠预览与浮层定位）；变化时返回 true */
     fun setEdgeCutoutInsets(outer: Int, top: Int, bottom: Int): Boolean {
@@ -480,33 +481,36 @@ internal class EdgeDrawerPanel(
         }
     }
 
-    private companion object {
+    internal companion object {
+        fun isCompactWidth(panelWidthPx: Int, outerCutoutPx: Int, thresholdPx: Int): Boolean =
+            panelWidthPx - outerCutoutPx < thresholdPx
+
         /** 面板宽度占比：手机与电视统一 35.5%，左右两侧栏对称 */
-        const val PANEL_WIDTH_RATIO = 0.355f
-        const val TV_PANEL_WIDTH_RATIO = 0.355f
-        const val MIN_PANEL_WIDTH_DP = 216
-        const val COMPACT_PANEL_THRESHOLD_DP = 310
-        const val PANEL_OUTER_PADDING_DP = 14
-        const val TV_PANEL_OUTER_PADDING_DP = 14
-        const val PANEL_INNER_PADDING_DP = 12
-        const val PANEL_TOP_PADDING_DP = 14
-        const val TV_PANEL_TOP_PADDING_DP = 20
-        const val PANEL_BOTTOM_PADDING_DP = 8
-        const val TV_PANEL_BOTTOM_PADDING_DP = 16
+        private const val PANEL_WIDTH_RATIO = 0.355f
+        private const val TV_PANEL_WIDTH_RATIO = 0.355f
+        private const val MIN_PANEL_WIDTH_DP = 216
+        private const val COMPACT_PANEL_THRESHOLD_DP = 310
+        private const val PANEL_OUTER_PADDING_DP = 14
+        private const val TV_PANEL_OUTER_PADDING_DP = 14
+        private const val PANEL_INNER_PADDING_DP = 12
+        private const val PANEL_TOP_PADDING_DP = 14
+        private const val TV_PANEL_TOP_PADDING_DP = 20
+        private const val PANEL_BOTTOM_PADDING_DP = 8
+        private const val TV_PANEL_BOTTOM_PADDING_DP = 16
         /** 横滑收起：纵向位移是横向的 1.5 倍以上就归内部滚轮/列表，不拦 */
-        const val SWIPE_DOMINANCE = 1.5f
+        private const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */
-        const val CLOSE_DRAG_FRACTION = 0.25f
+        private const val CLOSE_DRAG_FRACTION = 0.25f
         /** 甩手收起速度阈值（dp/s），按屏幕密度换算 */
-        const val CLOSE_FLING_VELOCITY_DP = 280f
+        private const val CLOSE_FLING_VELOCITY_DP = 280f
         /** 面板展开时内部内容的微视差位移与拖尾时长 */
-        const val CONTENT_PARALLAX_DP = 12
-        const val PARALLAX_TAIL_MS = 50L
+        private const val CONTENT_PARALLAX_DP = 12
+        private const val PARALLAX_TAIL_MS = 50L
         /** 侧栏内侧 1px 纵向羽化分隔线：满白渐变 + 画笔 alpha 调亮，脉冲期零 Shader 重建 */
-        const val EDGE_DIVIDER_BASE_ALPHA = 0x26
-        const val EDGE_DIVIDER_PEAK_ALPHA = 0x78
-        const val DIVIDER_PULSE_MS = 180L
-        val EDGE_DIVIDER_COLORS = intArrayOf(0x00FFFFFF, 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF)
-        val EDGE_DIVIDER_STOPS = floatArrayOf(0f, 0.12f, 0.88f, 1f)
+        private const val EDGE_DIVIDER_BASE_ALPHA = 0x26
+        private const val EDGE_DIVIDER_PEAK_ALPHA = 0x78
+        private const val DIVIDER_PULSE_MS = 180L
+        private val EDGE_DIVIDER_COLORS = intArrayOf(0x00FFFFFF, 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF)
+        private val EDGE_DIVIDER_STOPS = floatArrayOf(0f, 0.12f, 0.88f, 1f)
     }
 }

@@ -346,6 +346,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelDrawer?.setCutoutInsets(left, top, bottom)
         guidePanel?.setCutoutInsets(right, top, bottom)
         programOverlay.setCutoutInsets(left, top, right, bottom)
+        if (previewBounds.setCutoutInsets(left, top, right, bottom) &&
+            (drawerOpen || guideOpen) &&
+            !drawerDragging &&
+            !guideDragging
+        ) {
+            updatePreviewBounds(shrunk = true)
+        }
         (levelIndicator.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             val targetTop = dp(LEVEL_INDICATOR_TOP_DP) + top
             if (lp.topMargin != targetTop) {
