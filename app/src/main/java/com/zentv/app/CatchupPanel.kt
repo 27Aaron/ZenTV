@@ -117,7 +117,7 @@ internal class CatchupPanel(
         letterSpacing = 0.04f
     }
 
-    /** 手机端回看态展示可点「回到直播」；电视端节目单有数据时复用为静谧暗灰「◀▶ 按天」提示（零新增 View） */
+    /** 手机端回看态展示可点「回到直播」（带独立触控内边距）；电视端节目单有数据时复用为静谧暗灰「◀▶ 按天」提示 */
     private val headerLiveAction = context.singleLineText(
         if (selectOnTap) SECTION_TEXT_SP else TV_DAY_HINT_SP,
         if (selectOnTap) BRAND_RED else TV_DAY_HINT_COLOR,
@@ -127,6 +127,12 @@ internal class CatchupPanel(
         visibility = View.GONE
         isFocusable = false
         if (selectOnTap) {
+            setPadding(
+                context.dp(HEADER_ACTION_H_PAD_DP),
+                context.dp(HEADER_ACTION_V_PAD_DP),
+                context.dp(HEADER_ACTION_H_PAD_DP),
+                context.dp(HEADER_ACTION_V_PAD_DP),
+            )
             isClickable = true
             attachTouchPressScale(0.92f)
             setOnClickListener { onLiveSelected() }
@@ -136,17 +142,32 @@ internal class CatchupPanel(
     private val headerView = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(
-            context.dp(ROW_H_PADDING_DP),
-            context.dp(HEADER_TOP_PADDING_DP),
-            context.dp(ROW_H_PADDING_DP),
-            context.dp(6),
-        )
+        if (selectOnTap) {
+            setPadding(
+                context.dp(ROW_H_PADDING_DP),
+                0,
+                context.dp((ROW_H_PADDING_DP - HEADER_ACTION_H_PAD_DP).coerceAtLeast(0)),
+                0,
+            )
+            headerTitleView.setPadding(
+                0,
+                context.dp(HEADER_ACTION_V_PAD_DP),
+                context.dp(HEADER_ACTION_H_PAD_DP),
+                context.dp(HEADER_ACTION_V_PAD_DP),
+            )
+        } else {
+            setPadding(
+                context.dp(ROW_H_PADDING_DP),
+                context.dp(HEADER_TOP_PADDING_DP),
+                context.dp(ROW_H_PADDING_DP),
+                context.dp(6),
+            )
+        }
         addView(headerTitleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(
             headerLiveAction,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = context.dp(10)
+                if (!selectOnTap) marginStart = context.dp(10)
             },
         )
     }
@@ -877,6 +898,8 @@ internal class CatchupPanel(
         private const val TV_STATUS_TEXT_SP = 12.5f
         private const val COMPACT_STATUS_TEXT_SP = 11f
         private const val HEADER_TOP_PADDING_DP = 4
+        private const val HEADER_ACTION_H_PAD_DP = 6
+        private const val HEADER_ACTION_V_PAD_DP = 8
         private const val ROW_H_PADDING_DP = 10
         private const val ROW_VERTICAL_PADDING_DP = 10
         private const val COMPACT_ROW_VERTICAL_PADDING_DP = 9

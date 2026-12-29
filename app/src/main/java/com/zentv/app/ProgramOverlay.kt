@@ -449,6 +449,35 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
+        // 手机端全屏顶栏「☰ 频道名 / 画质 / 节目单」视觉高 22~25dp，挂多目标 TouchDelegate 扩到 ~44dp 触控区
+        if (!isTvDevice) {
+            val topDelegate = MultiTouchDelegate(topBar, arrayOf(channelTrigger, qualityBadgeView, statusBadgeView))
+            topBar.touchDelegate = topDelegate
+            val topExpandH = context.dp(4)
+            val topExpandTop = context.dp(10)
+            val topExpandBottom = context.dp(12)
+            topBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                fun sync(slot: Int, target: View) {
+                    if (target.visibility != View.VISIBLE || target.width <= 0 || target.height <= 0) {
+                        topDelegate.clearSlot(slot)
+                        return
+                    }
+                    val l = leftHeader.left + target.left
+                    val t = leftHeader.top + target.top
+                    topDelegate.updateSlot(
+                        slot,
+                        l - topExpandH,
+                        t - topExpandTop,
+                        l + target.width + topExpandH,
+                        t + target.height + topExpandBottom,
+                    )
+                }
+                sync(0, channelTrigger)
+                sync(1, qualityBadgeView)
+                sync(2, statusBadgeView)
+            }
+        }
+
         // ---- 底部柔和羽化遮罩：当前节目 + 起止时间、进度条、下一档 ----
         programTitleView = context.singleLineText(PROGRAM_TEXT_SP, Color.WHITE, bold = true, ellipsizeEnd = true).apply {
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
@@ -613,7 +642,8 @@ class ProgramOverlay(private val context: Context) {
                 lastLiveB = b
                 if (visible) {
                     val hPad = context.dp(12)
-                    val vPadTop = context.dp(10)
+                    // 仅向下/左右扩出热区，上方只扩 2dp 避让进度条 32dp 触控区，防止误触拖进度条
+                    val vPadTop = context.dp(2)
                     val vPadBottom = context.dp(18)
                     bottomBar.touchDelegate = TouchDelegate(
                         Rect(l - hPad, t - vPadTop, r + hPad, b + vPadBottom),
@@ -1942,6 +1972,70 @@ class ProgramOverlay(private val context: Context) {
         sb.setSpan(ForegroundColorSpan(NEXT_TAG_COLOR), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         sb.append(clock).append(' ').append(Typography.format(title))
         return sb
+    }
+
+    /** 轻量多目标 TouchDelegate：让手机顶栏三个相邻短按钮共享同一父容器的扩展点击区，仅在坐标变化时刷新避免打断按压 */
+    private class MultiTouchDelegate(
+        host: View,
+        private val targets: Array<View>,
+    ) : TouchDelegate(Rect(), host) {
+        private val bounds = Array(targets.size) { Rect() }
+        private val delegates = arrayOfNulls<TouchDelegate>(targets.size)
+        private var activeSlot = -1
+
+        fun clearSlot(slot: Int) {
+            if (delegates[slot] == null) return
+            delegates[slot] = null
+            bounds[slot].setEmpty()
+            if (activeSlot == slot) activeSlot = -1
+        }
+
+        fun updateSlot(slot: Int, left: Int, top: Int, right: Int, bottom: Int) {
+            val rect = bounds[slot]
+            if (delegates[slot] != null &&
+                rect.left == left &&
+                rect.top == top &&
+                rect.right == right &&
+                rect.bottom == bottom
+            ) {
+                return
+            }
+            rect.set(left, top, right, bottom)
+            delegates[slot] = TouchDelegate(Rect(rect), targets[slot])
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            return when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    activeSlot = -1
+                    for (i in targets.indices) {
+                        val target = targets[i]
+                        val delegate = delegates[i] ?: continue
+                        if (target.visibility == View.VISIBLE &&
+                            target.isClickable &&
+                            delegate.onTouchEvent(event)
+                        ) {
+                            activeSlot = i
+                            return true
+                        }
+                    }
+                    false
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val slot = activeSlot
+                    slot >= 0 && delegates[slot]?.onTouchEvent(event) == true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val slot = activeSlot
+                    activeSlot = -1
+                    slot >= 0 && delegates[slot]?.onTouchEvent(event) == true
+                }
+
+                else -> false
+            }
+        }
     }
 
     /**

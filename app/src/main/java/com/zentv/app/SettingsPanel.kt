@@ -97,11 +97,12 @@ internal class SettingsPanel(
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.TOP
         clipChildren = false
+        val hPad = context.dp(if (isTvDevice) TV_CONTENT_H_PADDING_DP else 0)
         setPadding(
-            0,
-            context.dp(CONTENT_TOP_PADDING_DP),
-            0,
-            context.dp(CONTENT_BOTTOM_PADDING_DP),
+            hPad,
+            context.dp(if (isTvDevice) TV_CONTENT_TOP_PADDING_DP else PHONE_CONTENT_TOP_PADDING_DP),
+            hPad,
+            context.dp(if (isTvDevice) TV_CONTENT_BOTTOM_PADDING_DP else PHONE_CONTENT_BOTTOM_PADDING_DP),
         )
     }
 
@@ -538,13 +539,17 @@ internal class SettingsPanel(
         content.removeAllViews()
         var index = 0
         val sectionTopDp = if (isTvDevice) TV_SECTION_TOP_PADDING_DP else PHONE_SECTION_TOP_PADDING_DP
-        val dividerInsetPx = context.dp(HEADER_H_PADDING_DP)
+        val sectionBottomDp = if (isTvDevice) TV_SECTION_BOTTOM_PADDING_DP else PHONE_SECTION_BOTTOM_PADDING_DP
+        val dividerTopPx = context.dp(if (isTvDevice) TV_DIVIDER_TOP_MARGIN_DP else PHONE_DIVIDER_TOP_MARGIN_DP)
+        val headerHPadDp = headerHorizontalPaddingDp()
+        val dividerInsetPx = context.dp(headerHPadDp)
         for ((sectionIndex, section) in sections.withIndex()) {
             if (sectionIndex > 0) {
                 content.addView(
                     View(context).apply {
                         setBackgroundColor(SECTION_DIVIDER_COLOR)
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                            topMargin = dividerTopPx
                             marginStart = dividerInsetPx
                             marginEnd = dividerInsetPx
                         }
@@ -552,9 +557,9 @@ internal class SettingsPanel(
                 )
             }
             val headerView = context.panelSectionHeader(
-                HEADER_H_PADDING_DP,
+                headerHPadDp,
                 if (sectionIndex == 0) FIRST_SECTION_TOP_PADDING_DP else sectionTopDp,
-                SECTION_BOTTOM_PADDING_DP,
+                sectionBottomDp,
                 includePad = false,
             ).apply {
                 text = section.title
@@ -564,7 +569,7 @@ internal class SettingsPanel(
             content.addView(headerView)
             if (section.entries.isEmpty()) {
                 section.emptyText?.let { tip ->
-                    content.addView(context.panelTipText(HEADER_H_PADDING_DP, 8, 12, includePad = false).apply { text = tip })
+                    content.addView(context.panelTipText(headerHPadDp, 8, 12, includePad = false).apply { text = tip })
                 }
                 continue
             }
@@ -748,6 +753,9 @@ internal class SettingsPanel(
         cells.clear()
     }
 
+    private fun headerHorizontalPaddingDp(): Int =
+        if (isTvDevice) HEADER_H_PADDING_DP - TV_CONTENT_H_PADDING_DP else HEADER_H_PADDING_DP
+
     private fun obtainCell(): OptionCell =
         if (cellPool.isNotEmpty()) cellPool.removeAt(cellPool.lastIndex) else createCell()
 
@@ -798,7 +806,7 @@ internal class SettingsPanel(
             )
         }
         val vPad = context.dp(if (isTvDevice) TV_UPDATE_V_PAD_DP else PHONE_UPDATE_V_PAD_DP)
-        val minHPad = context.dp(HEADER_H_PADDING_DP)
+        val minHPad = context.dp(headerHorizontalPaddingDp())
         val gapPx = context.dp(UPDATE_GAP_DP)
         val cellRoot = object : LinearLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -1188,22 +1196,28 @@ internal class SettingsPanel(
         private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11f
         private const val HEADER_H_PADDING_DP = 10
         private const val CELL_H_PADDING_DP = 4
-        private const val TV_CELL_V_PAD_DP = 6
-        private const val PHONE_CELL_V_PAD_DP = 4
-        private const val TV_UPDATE_V_PAD_DP = 6
-        private const val PHONE_UPDATE_V_PAD_DP = 4
+        private const val TV_CELL_V_PAD_DP = 5
+        private const val PHONE_CELL_V_PAD_DP = 5
+        private const val TV_UPDATE_V_PAD_DP = 5
+        private const val PHONE_UPDATE_V_PAD_DP = 5
         private const val UPDATE_GAP_DP = 12
         private const val COMPACT_COLUMN_WIDTH_DP = 80
         private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
-        private const val BOUNDARY_BUMP_DP = 5
+        private const val BOUNDARY_BUMP_DP = 4
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
         private const val FIRST_SECTION_TOP_PADDING_DP = 1
-        private const val TV_SECTION_TOP_PADDING_DP = 4
+        private const val TV_SECTION_TOP_PADDING_DP = 3
         private const val PHONE_SECTION_TOP_PADDING_DP = 3
-        private const val SECTION_BOTTOM_PADDING_DP = 0
-        private const val CONTENT_TOP_PADDING_DP = 1
-        private const val CONTENT_BOTTOM_PADDING_DP = 1
+        private const val TV_SECTION_BOTTOM_PADDING_DP = 2
+        private const val PHONE_SECTION_BOTTOM_PADDING_DP = 0
+        private const val TV_DIVIDER_TOP_MARGIN_DP = 2
+        private const val PHONE_DIVIDER_TOP_MARGIN_DP = 1
+        private const val TV_CONTENT_H_PADDING_DP = 4
+        private const val TV_CONTENT_TOP_PADDING_DP = 2
+        private const val TV_CONTENT_BOTTOM_PADDING_DP = 4
+        private const val PHONE_CONTENT_TOP_PADDING_DP = 1
+        private const val PHONE_CONTENT_BOTTOM_PADDING_DP = 2
         private const val ROOT_BOTTOM_PADDING_DP = 0
         private const val PHONE_FOOTER_BOTTOM_PADDING_DP = 10
         private const val TV_VERSION_TEXT_SP = 12.5f

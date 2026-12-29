@@ -459,7 +459,19 @@ class ChannelDrawer(
                 try {
                     super.dispatchDraw(canvas)
                     if (!isSettingsTab && activeChannels.isNotEmpty()) {
-                        edgeFade.draw(canvas, width, height, showTop = true, showBottom = true)
+                        val count = activeChannels.size
+                        val showTop: Boolean
+                        val showBottom: Boolean
+                        if (count >= MIN_CIRCULAR_ITEMS) {
+                            showTop = true
+                            showBottom = true
+                        } else {
+                            val rowH = rowHeightPx().toFloat()
+                            val centerTop = (height - rowH) / 2f + wheelTrack.translationY
+                            showTop = centerTop - centerChannelIndex * rowH < 0f
+                            showBottom = centerTop + (count - centerChannelIndex) * rowH > height.toFloat()
+                        }
+                        edgeFade.draw(canvas, width, height, showTop = showTop, showBottom = showBottom)
                     }
                 } finally {
                     canvas.restoreToCount(save)
@@ -1088,12 +1100,22 @@ class ChannelDrawer(
 
     private fun rowHeightPx(): Int = context.dp(if (isCompactPanel()) ROW_COMPACT_H_DP else ROW_H_DP)
 
-    private fun rowHorizontalPaddingPx(): Int =
+    private fun rowPaddingStartPx(): Int =
         context.dp(if (selectOnTap) ROW_TOUCH_H_PADDING_DP else ROW_TV_H_PADDING_DP)
+
+    /** 手机端右侧收藏星槽自带 10dp 视觉留白，行末不再叠加右内边距，让左右留白更均衡并多留标题空间 */
+    private fun rowPaddingEndPx(): Int =
+        if (selectOnTap) 0 else context.dp(ROW_TV_H_PADDING_DP)
+
+    private fun starSlotWidthPx(): Int =
+        context.dp(if (selectOnTap) PHONE_STAR_SLOT_W_DP else TV_STAR_SLOT_W_DP)
+
+    private fun starSlotReservedWidthPx(): Int =
+        starSlotWidthPx() + if (selectOnTap) 0 else context.dp(TV_STAR_MARGIN_START_DP)
 
     private fun titleMaxWidth(isPlaying: Boolean, hasStar: Boolean): Int {
         var width = titleTextWidthNoStar
-        if (hasStar) width -= context.dp(STAR_SLOT_W_DP)
+        if (hasStar) width -= starSlotReservedWidthPx()
         if (isPlaying) width -= context.dp(PlayingBarsView.BARS_SIZE_DP + PlayingBarsView.BARS_MARGIN_START_DP)
         return width.coerceAtLeast(context.dp(48))
     }
@@ -1142,7 +1164,8 @@ class ChannelDrawer(
         titleTextWidthNoStar = (
             pw -
                 edgePanel.horizontalPaddingPx -
-                rowHorizontalPaddingPx() * 2 -
+                rowPaddingStartPx() -
+                rowPaddingEndPx() -
                 thumbW -
                 context.dp(NAME_MARGIN_START_DP)
             ).coerceAtLeast(context.dp(48))
@@ -1507,8 +1530,7 @@ class ChannelDrawer(
             clipChildren = false
             isClickable = true
             isFocusable = false
-            val hPad = rowHorizontalPaddingPx()
-            setPadding(hPad, 0, hPad, 0)
+            setPadding(rowPaddingStartPx(), 0, rowPaddingEndPx(), 0)
             if (selectOnTap) background = context.getDrawable(R.drawable.channel_bg)
             attachTouchPressScale()
         }
@@ -1605,7 +1627,15 @@ class ChannelDrawer(
                 marginStart = context.dp(NAME_MARGIN_START_DP)
             },
         )
-        rowRoot.addView(starView, LinearLayout.LayoutParams(context.dp(STAR_SLOT_W_DP), context.dp(STAR_SLOT_H_DP)))
+        rowRoot.addView(
+            starView,
+            LinearLayout.LayoutParams(
+                starSlotWidthPx(),
+                context.dp(if (selectOnTap) PHONE_STAR_SLOT_H_DP else TV_STAR_SLOT_H_DP),
+            ).apply {
+                if (!selectOnTap) marginStart = context.dp(TV_STAR_MARGIN_START_DP)
+            },
+        )
 
         val row = ChannelRow(
             rowRoot,
@@ -1926,8 +1956,11 @@ class ChannelDrawer(
 
         private const val FAVORITE_GROUP = "收藏"
         private const val LONG_PRESS_FAVORITE_MS = 420L
-        private const val STAR_SLOT_W_DP = 40
-        private const val STAR_SLOT_H_DP = 40
+        private const val PHONE_STAR_SLOT_W_DP = 40
+        private const val PHONE_STAR_SLOT_H_DP = 40
+        private const val TV_STAR_SLOT_W_DP = 24
+        private const val TV_STAR_SLOT_H_DP = 24
+        private const val TV_STAR_MARGIN_START_DP = 4
         private const val STAR_ICON_DP = 20f
         private const val STAR_HALO_MS = 280L
         private const val STAR_HALO_MAX_ALPHA = 0x73
