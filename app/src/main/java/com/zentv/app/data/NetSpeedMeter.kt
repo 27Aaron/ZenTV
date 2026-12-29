@@ -119,29 +119,19 @@ internal class NetSpeedMeter(
         }
 
         /**
-         * 纯整数拆分速率的数值部分（零 String.format 分配）：
+         * 纯整数格式化速率（零 String.format 分配）：
          * - 0..999 KB/s 保留整数（最多 3 位数字，避免宽度跳动）；
-         * - ≥ 1000 KB/s 自动进位为一位小数（如 `1.0`、`12.4`）。
+         * - ≥ 1000 KB/s 自动进位为一位小数 `MB/s`（如 `1.0 MB/s`、`12.4 MB/s`）。
          */
-        internal fun formatValue(bytesPerSec: Long): String {
-            if (bytesPerSec <= 0L) return "0"
+        internal fun formatRate(bytesPerSec: Long): String {
+            if (bytesPerSec <= 0L) return "0 KB/s"
             val kb = (bytesPerSec + BYTES_PER_KB / 2L) / BYTES_PER_KB
-            if (kb < KB_THRESHOLD_MB) return kb.toString()
+            if (kb < KB_THRESHOLD_MB) return "$kb KB/s"
             val tenthsMb = ((bytesPerSec * 10L) + BYTES_PER_MB / 2L) / BYTES_PER_MB
             val whole = tenthsMb / 10L
             val frac = tenthsMb % 10L
-            return "$whole.$frac"
+            return "$whole.$frac MB/s"
         }
-
-        /** 与 [formatValue] 配对的单位字符串（`KB/s` 或 `MB/s`） */
-        internal fun formatUnit(bytesPerSec: Long): String {
-            if (bytesPerSec <= 0L) return "KB/s"
-            val kb = (bytesPerSec + BYTES_PER_KB / 2L) / BYTES_PER_KB
-            return if (kb < KB_THRESHOLD_MB) "KB/s" else "MB/s"
-        }
-
-        internal fun formatRate(bytesPerSec: Long): String =
-            "${formatValue(bytesPerSec)} ${formatUnit(bytesPerSec)}"
 
         internal fun formatDisplay(rxBytesPerSec: Long, txBytesPerSec: Long): String =
             "↓ ${formatRate(rxBytesPerSec)}  ↑ ${formatRate(txBytesPerSec)}"
