@@ -81,11 +81,11 @@ class PlaybackProbe : BroadcastReceiver() {
     /** 回看节目单：解析整张单子，再拿「回看点所在那档节目」的开始时间实测取流。 */
     private fun probeCatchup(channel: Channel, playbacktime: Long) {
         try {
-            val guide = CatchupClient(CKey.guid).load(channel.pid, forceRefresh = true)
+            val guide = CatchupClient(CKey.guid).load(channel.pid)
             Log.i(
                 TAG,
-                "[catchup] OK pid=${guide.pid} channelFlag=${guide.channelPlayable} " +
-                    "server=${guide.serverTimeSec} programs=${guide.programs.size}",
+                "[catchup] OK pid=${channel.pid} channelFlag=${guide.channelPlayable} " +
+                    "programs=${guide.programs.size}",
             )
             Log.i(TAG, "[catchup] head=" + guide.programs.take(4).joinToString(" | ") { it.title })
             val covering = guide.programs.lastOrNull { it.covers(playbacktime) }

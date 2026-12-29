@@ -19,9 +19,10 @@ object CatchupPolicy {
 
     enum class Status { CLEAR, DRM, UNAVAILABLE }
 
-    private val statusByPid = ConcurrentHashMap<String, Status>().apply {
+    private val statusByPid = ConcurrentHashMap<String, Status>(24).apply {
         // CCTV11/12/14/15/16/17、CCTV4K、CCTV16(4K)
-        listOf(
+        putAll(
+            Status.DRM,
             "600001806", // CCTV11
             "600001807", // CCTV12
             "600001809", // CCTV14
@@ -30,9 +31,10 @@ object CatchupPolicy {
             "600001810", // CCTV17
             "600002264", // CCTV4K
             "600099502", // CCTV16(4K)
-        ).forEach { put(it, Status.DRM) }
+        )
         // CCTV13、CGTN、CGTN 法语/俄语/阿拉伯语/西班牙语/外语纪录
-        listOf(
+        putAll(
+            Status.UNAVAILABLE,
             "600001811", // CCTV13
             "600014550", // CGTN
             "600084704", // CGTN 法语频道
@@ -40,7 +42,11 @@ object CatchupPolicy {
             "600084782", // CGTN 阿拉伯语频道
             "600084744", // CGTN 西班牙语频道
             "600084781", // CGTN 外语纪录频道
-        ).forEach { put(it, Status.UNAVAILABLE) }
+        )
+    }
+
+    private fun MutableMap<String, Status>.putAll(status: Status, vararg pids: String) {
+        for (pid in pids) put(pid, status)
     }
 
     fun status(pid: String): Status = statusByPid[pid] ?: Status.CLEAR

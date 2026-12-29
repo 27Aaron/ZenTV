@@ -1,9 +1,6 @@
 package com.zentv.app.data
 
 import android.util.Log
-import com.qq.taf.jce.JceInputStream
-import com.tencent.videolite.android.datamodel.cctvjce.ResponseCommand
-import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramRecentListRequest
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramRecentListResponse
 
@@ -37,49 +34,35 @@ class ProgramClient(guid: String) {
         /** TVProgramRecentList */
         internal const val CMD = 25801
 
-        internal const val MAX_PLAIN_BYTES = JceTransport.MAX_PLAIN_BYTES
+        internal fun validProgram(
+            title: String,
+            startAt: Long,
+            durationSec: Long,
+            snapshotUrl: String = "",
+        ): Program? {
+            val cleanTitle = title.trim()
+            if (cleanTitle.isEmpty() || startAt <= 0L || durationSec <= 0L) return null
+            if (startAt > Long.MAX_VALUE - durationSec) return null
+            val cleanUrl = snapshotUrl.trim()
+            val safeUrl = if (SnapshotLoader.isSafeImageUrl(cleanUrl)) cleanUrl else ""
+            return Program(cleanTitle, startAt, durationSec, safeUrl)
+        }
     }
 
     private val t = JceTransport(guid)
 
     /** 取回「频道 pid → 节目列表」和服务端建议的刷新间隔 */
     fun fetch(pids: List<String>): Guide {
-        val raw = t.post(buildEnvelope(pids), CMD)
+        val req = TVProgramRecentListRequest().apply { tvpids = pids }
+        val raw = t.post(t.envelope(req, CMD), CMD)
         val plain = t.unpackFrame(raw, CMD)
         return parsePrograms(plain, JceTransport.JCE_OFFSET, plain.size - JceTransport.JCE_OFFSET - 1)
     }
 
-    // ---- 请求 ----
-
-    internal fun buildEnvelope(pids: List<String>): ByteArray {
-        val req = TVProgramRecentListRequest()
-        req.tvpids = pids
-        return t.envelope(req, CMD)
-    }
-
-    /** 把一段原始 JCE 报文套上 0x26 框、gzip 和 0x13/0x03 信封。 */
-    internal fun wrapEnvelope(jcePayload: ByteArray): ByteArray = t.wrapEnvelope(jcePayload, CMD)
-
-    // ---- 应答 ----
-
-    internal fun unpackFrame(resp: ByteArray): ByteArray = t.unpackFrame(resp, CMD)
-
-    internal fun unpack(resp: ByteArray): ByteArray {
-        val plain = unpackFrame(resp)
-        return plain.copyOfRange(JceTransport.JCE_OFFSET, plain.size - 1)
-    }
-
     internal fun parsePrograms(jce: ByteArray, offset: Int = 0, length: Int = jce.size): Guide {
-        // 两层结构体都是不带结束标记的直接编码，字段按 tag 读，缺的可选字段取默认值
-        val command = ResponseCommand()
-        command.readFrom(JceInputStream(jce, offset, length))
-        val head = command.head
-        if (head == null || head.errCode != 0) {
-            throw IllegalStateException("应答头出错 errCode=${head?.errCode}")
+        val response = JceTransport.decodeResponse(jce, offset, length, allowBare = false) {
+            TVProgramRecentListResponse()
         }
-        val body = command.body ?: throw IllegalStateException("应答没有 body")
-        val response = TVProgramRecentListResponse()
-        response.readFrom(JceInputStream(body))
         if (response.errCode != 0) {
             throw IllegalStateException("节目单出错 errCode=${response.errCode} ${response.errMsg}")
         }
@@ -89,7 +72,9 @@ class ProgramClient(guid: String) {
             if (list.isEmpty()) continue
             val programs = ArrayList<Program>(list.size)
             for (item in list) {
-                item.toProgram()?.let { programs.add(it) }
+                val name = item.programTitle?.takeIf { it.isNotBlank() } ?: item.title.orEmpty()
+                validProgram(name, item.startTimestamp, item.duration, item.imageUrl.orEmpty())
+                    ?.let { programs.add(it) }
             }
             if (programs.isNotEmpty()) {
                 programs.sortBy { it.startAt }
@@ -102,14 +87,5 @@ class ProgramClient(guid: String) {
         }
         Log.i(TAG, "拿到 ${result.size} 个频道的节目单，刷新间隔 ${response.intervalSec} 秒")
         return Guide(result, response.intervalSec)
-    }
-
-    private fun TVProgramInfo.toProgram(): Program? {
-        val name = (programTitle?.takeIf { it.isNotBlank() } ?: title)?.trim().orEmpty()
-        if (name.isBlank() || startTimestamp <= 0 || duration <= 0) return null
-        if (startTimestamp > Long.MAX_VALUE - duration) return null
-        val rawUrl = imageUrl?.trim().orEmpty()
-        val safeUrl = if (SnapshotLoader.isSafeImageUrl(rawUrl)) rawUrl else ""
-        return Program(name, startTimestamp, duration, safeUrl)
     }
 }

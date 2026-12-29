@@ -70,9 +70,9 @@ class ProgramOverlayTest {
     @Test
     fun resolveCatchupProgramsKeepsNextAndAdvancesAcrossBoundary() {
         val programs = listOf(
-            CatchupProgram("1", "朝闻天下", 1000L, 600L, playable = true, imageUrl = ""),
-            CatchupProgram("2", "新闻 30 分", 1600L, 600L, playable = true, imageUrl = ""),
-            CatchupProgram("3", "今日说法", 2200L, 600L, playable = true, imageUrl = ""),
+            CatchupProgram("朝闻天下", 1000L, 600L, playable = true),
+            CatchupProgram("新闻 30 分", 1600L, 600L, playable = true),
+            CatchupProgram("今日说法", 2200L, 600L, playable = true),
         )
         // 播放停在第一档内：返回第一档 + 第二档作为下一档
         val (cur1, next1) = ProgramOverlay.resolveCatchupPrograms(
@@ -170,8 +170,8 @@ class ProgramOverlayTest {
     @Test
     fun liveProgramSeekabilityRequiresPlayableChannelProgramAndMinLag() {
         val current = Program("新闻联播", 1000L, 1800L)
-        val playable = listOf(CatchupProgram("1", "新闻联播", 1000L, 1800L, playable = true, imageUrl = ""))
-        val unplayable = listOf(CatchupProgram("1", "新闻联播", 1000L, 1800L, playable = false, imageUrl = ""))
+        val playable = listOf(CatchupProgram("新闻联播", 1000L, 1800L, playable = true))
+        val unplayable = listOf(CatchupProgram("新闻联播", 1000L, 1800L, playable = false))
 
         // 频道可回看 + 节目可回看 + 已开播超过 60 秒 -> 可回看（显示圆球）
         assertTrue(ProgramOverlay.isLiveProgramSeekable(current, true, playable, nowSec = 1061L))

@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ThreadLocalRandom
 
 /**
  * 直播取流（DLNA 通道）：请求 `liveinfo.ysp.cctv.cn`，
@@ -43,7 +44,6 @@ object YspClient {
 
     private const val TAG = "YspTv"
     private const val BASE = "https://liveinfo.ysp.cctv.cn/?"
-    private const val CHECKTIME = "https://playvv.ysp.cctv.cn/checktime?otype=ojson&guid=%s&randnum=%s"
 
     /** 默认画质：1080P（蓝光），画质清单里最好的一档 */
     const val DEFAULT_DEFN = "fhd"
@@ -79,9 +79,6 @@ object YspClient {
 
     internal const val MIN_SERVER_TIME_SEC = 1_000_000_000L
     internal const val MAX_SERVER_TIME_SEC = 4_102_444_800L
-
-    private val DEFN_OK = Regex("[a-z0-9_]{1,16}")
-    private val ESTID_OK = Regex("[A-Za-z0-9+=/%]{1,512}")
 
     private class Calibration(val serverSec: Long, val elapsedMs: Long)
 
@@ -163,10 +160,7 @@ object YspClient {
                 playurl = appendRevoi(playurl, revoi)
             }
         }
-        val actualDefn = obj.optNonNullString("defn").trim()
-            .takeIf { DEFN_OK.matches(it.lowercase(Locale.US)) }
-            ?.lowercase(Locale.US)
-            ?: normalized
+        val actualDefn = normalizeDefn(obj.optNonNullString("defn"), normalized)
         val definitions = parseDefinitions(obj)
         val renewIntervalSec = sanitizeRenewIntervalSec(
             obj.optLong("vkey_renew_interval", 0L),
@@ -234,12 +228,10 @@ object YspClient {
         }
         if (currentKnown != null) {
             try {
-                Thread({ fetchServerTime(currentKnown) }, "ysp-checktime").apply {
-                    isDaemon = true
-                }.start()
+                BgIo.epg.execute { fetchServerTime(currentKnown) }
             } catch (t: Throwable) {
                 calibrating = false
-                Log.w(TAG, "async checktime spawn failed, use last calibration", t)
+                Log.w(TAG, "async checktime dispatch failed, use last calibration", t)
             }
             return serverNowSec()
         }
@@ -247,8 +239,9 @@ object YspClient {
     }
 
     private fun fetchServerTime(known: Calibration?): Long = try {
+        val rand = ThreadLocalRandom.current().nextDouble()
         val body = Http.get(
-            CHECKTIME.format(CKey.guid, Math.random().toString()),
+            "https://playvv.ysp.cctv.cn/checktime?otype=ojson&guid=${CKey.guid}&randnum=$rand",
             Http.QUICK_TIMEOUT_MS,
         )
         val t = JSONObject(body).optLong("t", 0L)
@@ -272,8 +265,17 @@ object YspClient {
     private fun fallbackSource(known: Calibration?): String =
         if (known != null) "use last calibration" else "use local clock"
 
-    internal fun normalizeDefn(defn: String): String =
-        defn.trim().lowercase(Locale.US).takeIf { DEFN_OK.matches(it) } ?: DEFAULT_DEFN
+    internal fun normalizeDefn(defn: String, fallback: String = DEFAULT_DEFN): String =
+        defn.trim().lowercase(Locale.US).takeIf(::isValidDefn) ?: fallback
+
+    private fun isValidDefn(s: String): Boolean =
+        s.length in 1..16 && s.all { it in 'a'..'z' || it in '0'..'9' || it == '_' }
+
+    private fun isValidEstId(s: String): Boolean =
+        s.length in 1..512 && s.all {
+            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' ||
+                it == '+' || it == '=' || it == '/' || it == '%'
+        }
 
     internal fun appendRevoi(playurl: String, revoi: String): String {
         val hashIdx = playurl.indexOf('#')
@@ -283,7 +285,8 @@ object YspClient {
         return "$base${sep}revoi=$revoi&encrypt=0$fragment"
     }
 
-    internal fun parseDefinitions(obj: JSONObject): List<Definition> {        val arr = obj.optJSONArray("formats") ?: return emptyList()
+    internal fun parseDefinitions(obj: JSONObject): List<Definition> {
+        val arr = obj.optJSONArray("formats") ?: return emptyList()
         val result = ArrayList<Definition>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -310,10 +313,10 @@ object YspClient {
         flowId: String,
         estId: String = CKey.currentEstId(),
         guid: String = CKey.guid,
-        randNum: Double = Math.random(),
+        randNum: Double = ThreadLocalRandom.current().nextDouble(),
         playbacktime: Long? = null,
     ): String {
-        val safeEstId = estId.takeIf { ESTID_OK.matches(it) } ?: ESTID
+        val safeEstId = estId.takeIf(::isValidEstId) ?: ESTID
         val safeDefn = normalizeDefn(defn)
         val sb = StringBuilder(1280)
         sb.append(BASE)

@@ -43,6 +43,57 @@ class DailyProgramClientTest {
     }
 
     @Test
+    fun pureIntegerCalendarMatchesJavaCalendarAcrossYearsAndBoundaries() {
+        val tz = TimeZone.getTimeZone("GMT+8")
+        val samples = listOf(
+            intArrayOf(1970, 1, 1, 0, 0),
+            intArrayOf(1999, 12, 31, 18, 0),
+            intArrayOf(2000, 2, 29, 17, 59),
+            intArrayOf(2000, 2, 29, 18, 0),
+            intArrayOf(2024, 2, 29, 23, 59),
+            intArrayOf(2026, 12, 31, 0, 0),
+            intArrayOf(2028, 3, 1, 0, 0),
+            intArrayOf(2100, 2, 28, 18, 0),
+            intArrayOf(2100, 3, 1, 0, 1),
+        )
+        for (s in samples) {
+            val sec = beijingEpoch(s[0], s[1], s[2], s[3], s[4])
+            val cal = Calendar.getInstance(tz, Locale.US).apply { timeInMillis = sec * 1000L }
+            val expectedDate = String.format(
+                Locale.US,
+                "%04d%02d%02d",
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1,
+                cal.get(Calendar.DAY_OF_MONTH),
+            )
+            assertEquals(expectedDate, DailyProgramClient.dateYmd(sec))
+            assertEquals(beijingEpoch(s[0], s[1], s[2], 0, 0), DailyProgramClient.dayStartSec(sec))
+
+            val prevCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, -1) }
+            val expectedPrev = String.format(
+                Locale.US,
+                "%04d%02d%02d",
+                prevCal.get(Calendar.YEAR),
+                prevCal.get(Calendar.MONTH) + 1,
+                prevCal.get(Calendar.DAY_OF_MONTH),
+            )
+            assertEquals(expectedPrev, DailyProgramClient.previousDateYmd(sec))
+
+            val targetCal = (cal.clone() as Calendar).apply {
+                if (get(Calendar.HOUR_OF_DAY) >= 18) add(Calendar.DAY_OF_MONTH, 1)
+            }
+            val expectedTarget = String.format(
+                Locale.US,
+                "%04d%02d%02d",
+                targetCal.get(Calendar.YEAR),
+                targetCal.get(Calendar.MONTH) + 1,
+                targetCal.get(Calendar.DAY_OF_MONTH),
+            )
+            assertEquals(expectedTarget, DailyProgramClient.targetDateYmd(sec))
+        }
+    }
+
+    @Test
     fun parseProtobufDecodesSortsAndValidatesBounds() {
         val item2 = encodeItem("第二档", startAt = 1796576760L, endAt = 1796582160L, duration = 0L)
         val item1 = encodeItem("第一档", startAt = 1796573100L, endAt = 1796576760L, duration = 3660L)

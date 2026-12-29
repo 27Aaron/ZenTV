@@ -1,13 +1,14 @@
 package com.zentv.app.data
 
-import android.util.Log
+import com.qq.taf.jce.JceInputStream
 import com.qq.taf.jce.JceOutputStream
-import com.qq.taf.jce.JceStruct
+import com.qq.taf.jce.JceReadable
+import com.qq.taf.jce.JceWritable
+import com.tencent.videolite.android.datamodel.cctvjce.QUA
 import com.tencent.videolite.android.datamodel.cctvjce.RequestCommand
 import com.tencent.videolite.android.datamodel.cctvjce.RequestHead
-import com.tencent.videolite.android.datamodel.cctvjce.QUA
+import com.tencent.videolite.android.datamodel.cctvjce.ResponseCommand
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.zip.GZIPInputStream
@@ -20,8 +21,6 @@ import java.util.zip.GZIPOutputStream
 internal class JceTransport(private val guid: String) {
 
     companion object {
-        private const val TAG = "YspProgramApi"
-
         /** 节目单接口，和取流接口不是一台机器 */
         internal const val HOST = "https://jacc.ysp.cctv.cn/"
 
@@ -48,17 +47,44 @@ internal class JceTransport(private val guid: String) {
         internal const val MAX_PLAIN_BYTES = 2 shl 20
 
         private const val MAX_GUNZIP_INIT_BUF = 65536
+
+        /**
+         * 解包一层或两层 JCE 业务应答：
+         * 头字节 `0x0a`（tag 0 为结构体）说明外层套了 [ResponseCommand]（25801 固定如此，24897 视网关而定）；
+         * [allowBare] 为 true 时允许非 `0x0a` 开头直接按顶层业务结构体解包。
+         */
+        internal fun <R : JceReadable> decodeResponse(
+            bytes: ByteArray,
+            offset: Int,
+            length: Int,
+            allowBare: Boolean,
+            factory: () -> R,
+        ): R {
+            if (length <= 0 || offset < 0 || offset + length > bytes.size) {
+                throw IllegalStateException("JCE 应答为空")
+            }
+            if (allowBare && (bytes[offset].toInt() and 0xFF) != 0x0a) {
+                return factory().also { it.readFrom(JceInputStream(bytes, offset, length)) }
+            }
+            val command = ResponseCommand()
+            command.readFrom(JceInputStream(bytes, offset, length))
+            val head = command.head
+            if (head == null || head.errCode != 0) {
+                throw IllegalStateException("应答头出错 errCode=${head?.errCode}")
+            }
+            val body = command.body ?: throw IllegalStateException("应答没有 body")
+            return factory().also { it.readFrom(JceInputStream(body)) }
+        }
     }
 
     /** 把一个 JCE 请求结构体套上命令头，再整体套信封，返回可直接 POST 的字节。 */
-    fun envelope(req: JceStruct, cmd: Int): ByteArray {
+    fun envelope(req: JceWritable, cmd: Int): ByteArray {
         val head = RequestHead()
         head.requestId = -1
         head.cmdId = cmd
         head.appId = APP_ID
         head.guid = guid
         head.qua = QUA().apply { clientKey = UUID.randomUUID().toString() }
-        head.oemPlatform = 0
 
         val command = RequestCommand()
         command.head = head
@@ -66,10 +92,10 @@ internal class JceTransport(private val guid: String) {
         return wrapEnvelope(serialize(command, 768), cmd)
     }
 
-    /** 把一段原始 JCE 报文套上 0x26 框、gzip 和 0x13/0x03 信封。 */
+    /** 把一段原始 JCE 报文直接流式套上 0x26 框、gzip 和 0x13/0x03 信封，免去中间明文帧拷贝。 */
     internal fun wrapEnvelope(jcePayload: ByteArray, cmd: Int): ByteArray {
-        val inner = frame(jcePayload)
-        val compressed = gzip(inner)
+        val frameSize = jcePayload.size + JCE_OFFSET + 1
+        val compressed = gzipFramed(jcePayload, frameSize)
         val total = OFFSET_GZIP + compressed.size + 1
         val bytes = ByteArray(total)
         val buf = ByteBuffer.wrap(bytes)
@@ -90,7 +116,7 @@ internal class JceTransport(private val guid: String) {
         buf.put(0)
         buf.putShort(0)
         buf.putShort(0)
-        buf.putInt(inner.size) // 解压后的长度，服务端拿它校验
+        buf.putInt(frameSize) // 解压后的长度，服务端拿它校验
         buf.put(compressed)
         buf.put(0x03)
         return bytes
@@ -140,18 +166,7 @@ internal class JceTransport(private val guid: String) {
         return plain
     }
 
-    /** 0x26 框：JCE 报文前后各加一段固定的头尾 */
-    private fun frame(raw: ByteArray): ByteArray {
-        val out = ByteArray(raw.size + 17)
-        out[0] = 0x26
-        putInt(out, 1, out.size)
-        out[5] = 1
-        System.arraycopy(raw, 0, out, JCE_OFFSET, raw.size)
-        out[out.size - 1] = 0x28
-        return out
-    }
-
-    private fun serialize(struct: JceStruct, capacity: Int): ByteArray {
+    private fun serialize(struct: JceWritable, capacity: Int): ByteArray {
         val os = JceOutputStream(capacity)
         struct.writeTo(os)
         return os.toByteArray()
@@ -165,35 +180,31 @@ internal class JceTransport(private val guid: String) {
         buf.position(start + size)
     }
 
-    private fun gzip(raw: ByteArray): ByteArray {
-        val baos = ByteArrayOutputStream(raw.size / 2 + 64)
-        GZIPOutputStream(baos).use { it.write(raw) }
-        return baos.toByteArray()
-    }
-
-    private fun gunzip(raw: ByteArray, offset: Int, length: Int): ByteArray {
-        GZIPInputStream(ByteArrayInputStream(raw, offset, length)).use { gz ->
-            val initCap = (length.toLong() * 4L).coerceIn(1024L, MAX_GUNZIP_INIT_BUF.toLong()).toInt()
-            val baos = ByteArrayOutputStream(initCap)
-            val buf = ByteArray(8192)
-            while (true) {
-                val n = gz.read(buf)
-                if (n == -1) break
-                if (baos.size() + n > MAX_PLAIN_BYTES) {
-                    throw IllegalStateException("解压后的报文过大")
-                }
-                baos.write(buf, 0, n)
-            }
-            return baos.toByteArray()
+    /** 直接向 GZIP 流写入 16 字节 0x26 帧头 + 报文体 + 0x28 帧尾 */
+    private fun gzipFramed(jcePayload: ByteArray, frameSize: Int): ByteArray {
+        val header = ByteArray(JCE_OFFSET)
+        header[0] = 0x26
+        header[1] = (frameSize ushr 24).toByte()
+        header[2] = (frameSize ushr 16).toByte()
+        header[3] = (frameSize ushr 8).toByte()
+        header[4] = frameSize.toByte()
+        header[5] = 1
+        val baos = Http.ExactBaos(frameSize / 2 + 64)
+        GZIPOutputStream(baos).use { gz ->
+            gz.write(header)
+            gz.write(jcePayload)
+            gz.write(0x28)
         }
+        return baos.takeBytes()
     }
 
-    private fun putInt(buf: ByteArray, offset: Int, value: Int) {
-        buf[offset] = (value ushr 24).toByte()
-        buf[offset + 1] = (value ushr 16).toByte()
-        buf[offset + 2] = (value ushr 8).toByte()
-        buf[offset + 3] = value.toByte()
-    }
+    private fun gunzip(raw: ByteArray, offset: Int, length: Int): ByteArray =
+        GZIPInputStream(ByteArrayInputStream(raw, offset, length)).use { gz ->
+            val hint = (length.toLong() * 4L).coerceIn(1024L, MAX_GUNZIP_INIT_BUF.toLong()).toInt()
+            Http.readLimited(gz, MAX_PLAIN_BYTES, hint) {
+                throw IllegalStateException("解压后的报文过大")
+            }.takeBytes()
+        }
 
     private fun getInt(buf: ByteArray, offset: Int): Int =
         ((buf[offset].toInt() and 0xFF) shl 24) or

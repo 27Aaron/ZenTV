@@ -8,9 +8,6 @@ import android.util.Log
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 
 /**
  * 节目单缓存：一次请求覆盖全部频道，
@@ -22,6 +19,7 @@ object ProgramGuide {
 
     private const val TAG = "YspProgram"
     private const val KEY_GUID = "epg_guid"
+    private const val KEY_MAIN = "main"
 
     /** 服务端没给、或给了个离谱的刷新间隔时用它（服务端现在是 3 分钟） */
     internal const val DEFAULT_TTL_SEC = 180L
@@ -43,14 +41,14 @@ object ProgramGuide {
     private class DailyCache(val dateYmd: String, val programs: List<Program>)
 
     private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private val guidLock = Any()
+    private val refreshLock = Any()
 
     @Volatile
     private var programs: Map<String, List<Program>> = emptyMap()
 
     /** 按需拉取的次日/当日全天节目单兜底缓存：pid → (dateYmd, 节目列表) */
     private val dailyPrograms = ConcurrentHashMap<String, DailyCache>()
-    private val dailyInFlight = HashSet<String>()
-    private val dailyFailedAt = HashMap<String, Long>()
 
     /**
      * 跨日正在播：午夜前开播、现在还在这档里的节目。
@@ -58,36 +56,15 @@ object ProgramGuide {
      * 用它去前一天的全天节目单里把名字找回来，时长补到下一档开始（服务端把跨日的节目在 0 点截断了）。
      */
     private val midnightCarry = ConcurrentHashMap<String, Program>()
-    private val midnightInFlight = HashSet<String>()
-    private val midnightFailedAt = HashMap<String, Long>()
 
     /** 确认过「前一天最后一档没有跨到午夜」的频道：当晚不用再拉，免得每个进度 tick 都重试 */
     private val midnightNoCarry = HashSet<String>()
 
-    private val dailyExecutor by lazy {
-        ThreadPoolExecutor(
-            1,
-            1,
-            15L,
-            TimeUnit.SECONDS,
-            LinkedBlockingQueue(),
-        ) { r ->
-            Thread(r, "ysp-epg-day").apply { isDaemon = true }
-        }.apply { allowCoreThreadTimeOut(true) }
-    }
+    private val mainGate = KeyedFetchGate(RETRY_BACKOFF_MS)
+    private val dailyGate = KeyedFetchGate(DAILY_RETRY_BACKOFF_MS)
 
-    /** 主节目单也复用一条 daemon 线程，别每次刷新都新建线程 */
-    private val refreshExecutor by lazy {
-        ThreadPoolExecutor(
-            1,
-            1,
-            15L,
-            TimeUnit.SECONDS,
-            LinkedBlockingQueue(),
-        ) { r ->
-            Thread(r, "ysp-epg").apply { isDaemon = true }
-        }.apply { allowCoreThreadTimeOut(true) }
-    }
+    @Volatile
+    private var lastPrunedDay: Long = Long.MIN_VALUE
 
     @Volatile
     private var cachedGuid: String? = null
@@ -95,9 +72,6 @@ object ProgramGuide {
     /** 下面几个时间都是 SystemClock.elapsedRealtime() 的读数，系统时间被校准也不受影响 */
     private var ttlSec = DEFAULT_TTL_SEC
     private var fetchedAtMs = -1L
-    @Volatile
-    private var failedAtMs = -1L
-    private var fetching = false
 
     /** 数据更新了，在主线程回调，界面自己刷新 */
     var onUpdated: (() -> Unit)? = null
@@ -113,7 +87,7 @@ object ProgramGuide {
         val first = main.firstOrNull()
         if (first != null && nowSec < first.startAt) {
             val carry = midnightCarry[pid]
-            if (carry != null && nowSec >= carry.startAt && nowSec < carry.startAt + carry.durationSec) {
+            if (carry != null && nowSec >= carry.startAt && nowSec < safeAdd(carry.startAt, carry.durationSec)) {
                 return carry
             }
             ensureMidnightCarry(pid, first.startAt, nowSec)
@@ -127,8 +101,8 @@ object ProgramGuide {
             ?: dailyPrograms[pid]?.let { pickNext(it.programs, nowSec) }
 
     /**
-     * 侧边栏缩略图地址。服务端给的是**按频道**的实时截图，同一个频道每档节目都是同一个地址，
-     * 所以「现在这档」缺失或没给图时，列表里任意一条的地址照样是这台台的画面，不用留空。
+     * 侧边栏缩略图地址。服务端给的是**按频道**的实时截图（或按档变化的节目封面），
+     * 优先取当前这一档的地址，「现在这档」缺失或没给图时再回退到列表里任意一条。
      */
     fun snapshotUrl(pid: String, nowSec: Long = nowSec()): String {
         val list = programs[pid].orEmpty()
@@ -142,38 +116,34 @@ object ProgramGuide {
      * 长期不关机的盒子不会因为每天跨日而越积越多。
      */
     internal fun pruneDailyCache(nowSec: Long = nowSec()) {
+        lastPrunedDay = DailyProgramClient.beijingDay(nowSec)
         val today = DailyProgramClient.dateYmd(nowSec)
         val target = DailyProgramClient.targetDateYmd(nowSec)
-        for (pid in dailyPrograms.keys.toList()) {
-            val cache = dailyPrograms[pid] ?: continue
-            if (!isDailyDateAllowed(cache.dateYmd, today, target)) {
-                dailyPrograms.remove(pid, cache)
-            }
+        val yesterday = DailyProgramClient.previousDateYmd(nowSec)
+
+        dailyPrograms.entries.removeAll { (_, cache) ->
+            !isDailyDateAllowed(cache.dateYmd, today, target)
         }
         // 跨日补出来的那档过了就扔；它只在下一档开始前有用
-        for (pid in midnightCarry.keys.toList()) {
-            val carry = midnightCarry[pid] ?: continue
-            if (nowSec >= carry.startAt + carry.durationSec) {
-                midnightCarry.remove(pid, carry)
-            }
-        }
-        synchronized(dailyInFlight) {
-            val stale = dailyFailedAt.keys.filterNot {
-                isDailyDateAllowed(it.substringAfter(':'), today, target)
-            }
-            stale.forEach { dailyFailedAt.remove(it) }
+        midnightCarry.entries.removeAll { (_, carry) ->
+            nowSec >= safeAdd(carry.startAt, carry.durationSec)
         }
         // 跨日补拉的键记的是「昨天」，进 0 点后要留到第二天才能清，否则当晚又会重新一遍遍重试
-        val yesterday = DailyProgramClient.previousDateYmd(nowSec)
-        synchronized(midnightInFlight) {
-            midnightFailedAt.keys.removeAll {
-                val date = it.substringAfter(':')
+        dailyGate.retainBackoffs { key ->
+            val date = key.substringAfter(':')
+            date == yesterday || isDailyDateAllowed(date, today, target)
+        }
+        synchronized(midnightNoCarry) {
+            midnightNoCarry.removeAll { key ->
+                val date = key.substringAfter(':')
                 date != today && date != yesterday
             }
-            midnightNoCarry.removeAll {
-                val date = it.substringAfter(':')
-                date != today && date != yesterday
-            }
+        }
+    }
+
+    private fun pruneDailyCacheIfNeeded(nowSec: Long) {
+        if (DailyProgramClient.beijingDay(nowSec) != lastPrunedDay) {
+            pruneDailyCache(nowSec)
         }
     }
 
@@ -189,56 +159,24 @@ object ProgramGuide {
      */
     fun ensureNextProgram(pid: String, nowSec: Long = nowSec()) {
         if (pid.isEmpty()) return
-        pruneDailyCache(nowSec)
         // 主节目单还在首次拉取途中时不抢跑，避免白天多发单日请求
-        if (programs.isEmpty() && failedAtMs < 0L) return
+        if (programs.isEmpty() && !mainGate.hasFailed(KEY_MAIN)) return
         if (next(pid, nowSec) != null) return
+        pruneDailyCacheIfNeeded(nowSec)
         val dateYmd = DailyProgramClient.targetDateYmd(nowSec)
         if (dailyPrograms[pid]?.dateYmd == dateYmd) return
         val key = "$pid:$dateYmd"
-        val nowMs = SystemClock.elapsedRealtime()
-        synchronized(dailyInFlight) {
-            if (key in dailyInFlight) return
-            val failedAt = dailyFailedAt[key]
-            if (failedAt != null && nowMs - failedAt < DAILY_RETRY_BACKOFF_MS) return
-            dailyInFlight.add(key)
-        }
-        try {
-            dailyExecutor.execute {
-                var updated = false
-                try {
-                    val list = DailyProgramClient.fetch(pid, dateYmd)
-                    if (list.isNotEmpty()) {
-                        dailyPrograms[pid] = DailyCache(dateYmd, list)
-                        synchronized(dailyInFlight) {
-                            dailyFailedAt.remove(key)
-                            dailyInFlight.remove(key)
-                        }
-                        Log.d(TAG, "补齐跨日节目单 pid=$pid date=$dateYmd (${list.size} 档)")
-                        updated = true
-                    } else {
-                        synchronized(dailyInFlight) {
-                            dailyFailedAt[key] = SystemClock.elapsedRealtime()
-                            dailyInFlight.remove(key)
-                        }
-                    }
-                } catch (t: Throwable) {
-                    synchronized(dailyInFlight) {
-                        dailyFailedAt[key] = SystemClock.elapsedRealtime()
-                        dailyInFlight.remove(key)
-                    }
-                    Log.w(TAG, "次日节目单取不到 pid=$pid date=$dateYmd: $t")
-                } finally {
-                    synchronized(dailyInFlight) { dailyInFlight.remove(key) }
-                }
-                if (updated) handler.post { onUpdated?.invoke() }
-            }
-        } catch (t: Throwable) {
-            synchronized(dailyInFlight) {
-                dailyInFlight.remove(key)
-                dailyFailedAt[key] = SystemClock.elapsedRealtime()
-            }
-            Log.w(TAG, "启动次日节目单线程失败 pid=$pid date=$dateYmd", t)
+        dailyGate.launch(
+            key = key,
+            executor = BgIo.epg,
+            onError = { t -> Log.w(TAG, "次日节目单取不到 pid=$pid date=$dateYmd: $t") },
+            onDone = { handler.post { onUpdated?.invoke() } },
+        ) {
+            val list = DailyProgramClient.fetch(pid, dateYmd)
+            if (list.isEmpty()) return@launch false
+            dailyPrograms[pid] = DailyCache(dateYmd, list)
+            Log.d(TAG, "补齐跨日节目单 pid=$pid date=$dateYmd (${list.size} 档)")
+            true
         }
     }
 
@@ -249,61 +187,34 @@ object ProgramGuide {
     private fun ensureMidnightCarry(pid: String, nextStartAt: Long, nowSec: Long) {
         val yesterday = DailyProgramClient.previousDateYmd(nowSec)
         val key = "$pid:$yesterday"
-        val nowMs = SystemClock.elapsedRealtime()
-        synchronized(midnightInFlight) {
-            if (midnightCarry[pid]?.let { it.startAt + it.durationSec == nextStartAt } == true) return
-            if (key in midnightInFlight) return
+        if (midnightCarry[pid]?.let { safeAdd(it.startAt, it.durationSec) == nextStartAt } == true) return
+        synchronized(midnightNoCarry) {
             if (key in midnightNoCarry) return
-            val failedAt = midnightFailedAt[key]
-            if (failedAt != null && nowMs - failedAt < DAILY_RETRY_BACKOFF_MS) return
-            midnightInFlight.add(key)
         }
-        try {
-            dailyExecutor.execute {
-                var updated = false
-                try {
-                    val list = DailyProgramClient.fetch(pid, yesterday)
-                    val carry = carryProgram(list.lastOrNull(), nextStartAt, DailyProgramClient.dayStartSec(nowSec))
-                    if (carry != null) {
-                        midnightCarry[pid] = carry
-                        synchronized(midnightInFlight) {
-                            midnightFailedAt.remove(key)
-                            midnightNoCarry.remove(key)
-                            midnightInFlight.remove(key)
-                        }
-                        Log.d(TAG, "跨日正在播 pid=$pid ${carry.title}（${carry.durationSec / 60} 分钟）")
-                        updated = true
-                    } else if (list.isNotEmpty()) {
-                        // 拿到了全天节目单、最后一档确实没跨到午夜：这是当晚的结论，别再反复拉
-                        synchronized(midnightInFlight) {
-                            midnightFailedAt.remove(key)
-                            midnightNoCarry.add(key)
-                            midnightInFlight.remove(key)
-                        }
-                    } else {
-                        // 空列表更像是一次没取到，按失败退避，下次再试
-                        synchronized(midnightInFlight) {
-                            midnightFailedAt[key] = SystemClock.elapsedRealtime()
-                            midnightInFlight.remove(key)
-                        }
-                    }
-                } catch (t: Throwable) {
-                    synchronized(midnightInFlight) {
-                        midnightFailedAt[key] = SystemClock.elapsedRealtime()
-                        midnightInFlight.remove(key)
-                    }
-                    Log.w(TAG, "跨日节目单取不到 pid=$pid date=$yesterday: $t")
-                } finally {
-                    synchronized(midnightInFlight) { midnightInFlight.remove(key) }
+        var updated = false
+        dailyGate.launch(
+            key = key,
+            executor = BgIo.epg,
+            onError = { t -> Log.w(TAG, "跨日节目单取不到 pid=$pid date=$yesterday: $t") },
+            onDone = { if (updated) handler.post { onUpdated?.invoke() } },
+        ) {
+            val list = DailyProgramClient.fetch(pid, yesterday)
+            val carry = carryProgram(list.lastOrNull(), nextStartAt, DailyProgramClient.dayStartSec(nowSec))
+            when {
+                carry != null -> {
+                    midnightCarry[pid] = carry
+                    synchronized(midnightNoCarry) { midnightNoCarry.remove(key) }
+                    Log.d(TAG, "跨日正在播 pid=$pid ${carry.title}（${carry.durationSec / 60} 分钟）")
+                    updated = true
+                    true
                 }
-                if (updated) handler.post { onUpdated?.invoke() }
+                list.isNotEmpty() -> {
+                    // 拿到了全天节目单、最后一档确实没跨到午夜：这是当晚的结论，别再反复拉
+                    synchronized(midnightNoCarry) { midnightNoCarry.add(key) }
+                    true
+                }
+                else -> false // 空列表更像是一次没取到，按失败退避，下次再试
             }
-        } catch (t: Throwable) {
-            synchronized(midnightInFlight) {
-                midnightInFlight.remove(key)
-                midnightFailedAt[key] = SystemClock.elapsedRealtime()
-            }
-            Log.w(TAG, "启动跨日节目单线程失败 pid=$pid date=$yesterday", t)
         }
     }
 
@@ -366,52 +277,38 @@ object ProgramGuide {
      * 缓存里还没有、或者已经过期，就重新取一份（后台线程，不阻塞界面）。
      * 取不到不动缓存里的旧数据，隔 [RETRY_BACKOFF_MS] 再试。
      */
-    @Synchronized
     fun refresh(context: Context, pids: List<String>) {
-        if (pids.isEmpty() || fetching) return
+        if (pids.isEmpty()) return
         val now = SystemClock.elapsedRealtime()
-        if (shouldSkipRefresh(now, fetchedAtMs, ttlSec, failedAtMs)) return
-        fetching = true
+        val fresh = synchronized(refreshLock) {
+            shouldSkipRefresh(now, fetchedAtMs, ttlSec, -1L)
+        }
+        if (fresh) return
         val appCtx = context.applicationContext
         val pidsSnapshot = pids.toList()
-        try {
-            refreshExecutor.execute {
-                var updated = false
-                try {
-                    val guide = ProgramClient(guid(appCtx)).fetch(pidsSnapshot)
-                    val nowSec = nowSec()
-                    synchronized(this) {
-                        programs = guide.programs
-                        ttlSec = clampTtl(guide.intervalSec)
-                        fetchedAtMs = SystemClock.elapsedRealtime()
-                        failedAtMs = -1L
-                        fetching = false
-                    }
-                    pruneDailyCache(nowSec)
-                    updated = true
-                } catch (t: Throwable) {
-                    synchronized(this) {
-                        failedAtMs = SystemClock.elapsedRealtime()
-                        fetching = false
-                    }
-                    // 自己抛的（带说明的 IllegalStateException）和网络错误（IOException）一行就够看，
-                    // 别的都是没料到的，带上堆栈才查得下去
-                    if (t is IllegalStateException || t is IOException) {
-                        Log.w(TAG, "节目单取不到: $t")
-                    } else {
-                        Log.w(TAG, "节目单取不到", t)
-                    }
-                } finally {
-                    synchronized(this) {
-                        fetching = false
-                    }
+        mainGate.launch(
+            key = KEY_MAIN,
+            executor = BgIo.epg,
+            onError = { t ->
+                // 自己抛的（带说明的 IllegalStateException）和网络错误（IOException）一行就够看，
+                // 别的都是没料到的，带上堆栈才查得下去
+                if (t is IllegalStateException || t is IOException) {
+                    Log.w(TAG, "节目单取不到: $t")
+                } else {
+                    Log.w(TAG, "节目单取不到", t)
                 }
-                if (updated) handler.post { onUpdated?.invoke() }
+            },
+            onDone = { handler.post { onUpdated?.invoke() } },
+        ) {
+            val guide = ProgramClient(guid(appCtx)).fetch(pidsSnapshot)
+            val nowSec = nowSec()
+            synchronized(refreshLock) {
+                programs = guide.programs
+                ttlSec = clampTtl(guide.intervalSec)
+                fetchedAtMs = SystemClock.elapsedRealtime()
             }
-        } catch (t: Throwable) {
-            fetching = false
-            failedAtMs = SystemClock.elapsedRealtime()
-            Log.w(TAG, "启动节目单线程失败", t)
+            pruneDailyCache(nowSec)
+            true
         }
     }
 
@@ -420,13 +317,13 @@ object ProgramGuide {
 
     /**
      * 设备 id。不用登录，服务端只要求是个 32 位字符串。
-     * 存下来保证这台机器每次用的是同一个（内存缓存，避免反复碰磁盘）。
+     * 存下来保证这台机器每次用的是同一个（内存缓存，独立锁避免和主节目单刷新互相阻塞）。
      */
     private fun guid(appContext: Context): String {
         cachedGuid?.let { return it }
-        synchronized(this) {
+        synchronized(guidLock) {
             cachedGuid?.let { return it }
-            val prefs = appContext.getSharedPreferences(Channels.PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = appPrefs(appContext)
             val stored = prefs.getString(KEY_GUID, null)
             val resolved = if (stored != null && stored.length == GUID_LENGTH && stored.all { it.isHexDigit() }) {
                 stored

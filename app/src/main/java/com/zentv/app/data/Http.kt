@@ -46,11 +46,24 @@ internal object Http {
 
     class HttpException(message: String) : IOException(message)
 
+    /** 已知准确长度时直接交出底层数组，消除 `ByteArrayOutputStream.toByteArray()` 的二次分配与拷贝 */
+    internal class ExactBaos(size: Int) : ByteArrayOutputStream(size) {
+        fun takeBytes(): ByteArray = if (count == buf.size) buf else toByteArray()
+        fun toUtf8(): String = String(buf, 0, count, Charsets.UTF_8)
+    }
+
     fun get(
         url: String,
         timeoutMs: Int = TIMEOUT_MS,
         headers: Map<String, String> = emptyMap(),
-    ): String = getBytes(url, timeoutMs, headers = headers).toString(Charsets.UTF_8)
+    ): String {
+        val conn = open(url, timeoutMs, headers)
+        return try {
+            readResponse(conn, MAX_RESPONSE_BYTES).toUtf8()
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     fun getBytes(
         url: String,
@@ -59,15 +72,8 @@ internal object Http {
         headers: Map<String, String> = emptyMap(),
     ): ByteArray {
         val conn = open(url, timeoutMs, headers)
-        try {
-            checkResponse(conn)
-            val contentLength = conn.contentLength
-            if (contentLength > maxBytes) {
-                throw IOException("response too large: $contentLength")
-            }
-            return conn.inputStream.use {
-                readLimited(it, maxBytes, contentLength).toByteArray()
-            }
+        return try {
+            readResponse(conn, maxBytes).takeBytes()
         } finally {
             conn.disconnect()
         }
@@ -130,27 +136,26 @@ internal object Http {
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Int = TIMEOUT_MS,
     ): ByteArray {
-        val conn = open(url, timeoutMs)
+        val conn = open(url, timeoutMs, headers)
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setFixedLengthStreamingMode(body.size)
         conn.setRequestProperty("Content-Type", contentType)
-        for ((name, value) in headers) {
-            conn.setRequestProperty(name, value)
-        }
-        try {
+        return try {
             conn.outputStream.use { it.write(body) }
-            checkResponse(conn)
-            val contentLength = conn.contentLength
-            if (contentLength > MAX_RESPONSE_BYTES) {
-                throw IOException("response too large: $contentLength")
-            }
-            return conn.inputStream.use {
-                readLimited(it, MAX_RESPONSE_BYTES, contentLength).toByteArray()
-            }
+            readResponse(conn, MAX_RESPONSE_BYTES).takeBytes()
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun readResponse(conn: HttpURLConnection, maxBytes: Int): ExactBaos {
+        checkResponse(conn)
+        val contentLength = conn.contentLength
+        if (contentLength > maxBytes) {
+            throw IOException("response too large: $contentLength")
+        }
+        return conn.inputStream.use { readLimited(it, maxBytes, contentLength) }
     }
 
     private fun open(
@@ -190,22 +195,23 @@ internal object Http {
         return String(buf, 0, total, Charsets.UTF_8)
     }
 
-    private fun readLimited(
+    internal fun readLimited(
         input: InputStream,
         maxBytes: Int,
         contentLengthHint: Int,
-    ): ByteArrayOutputStream {
+        onOverflow: () -> Nothing = { throw IOException("response too large") },
+    ): ExactBaos {
         val initial = if (contentLengthHint > 0) {
-            contentLengthHint.coerceIn(MIN_INIT_BUF, MAX_INIT_BUF)
+            minOf(contentLengthHint, MAX_INIT_BUF)
         } else {
             MIN_INIT_BUF
         }
-        val out = ByteArrayOutputStream(initial)
+        val out = ExactBaos(initial)
         val buf = ByteArray(8192)
         while (true) {
             val n = input.read(buf)
             if (n < 0) break
-            if (out.size() + n > maxBytes) throw IOException("response too large")
+            if (out.size() + n > maxBytes) onOverflow()
             out.write(buf, 0, n)
         }
         return out

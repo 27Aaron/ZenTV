@@ -445,7 +445,6 @@ class JceCodecTest {
             appId = "1200013"
             this.guid = guid
             qua = QUA().apply { clientKey = "key" }
-            oemPlatform = 0
         }
         val expectedHead = bytes(0x00, 0xFF, 0x11, 0x64, 0xC9, 0x2A) +
             expectedKeyedQua +
@@ -467,7 +466,6 @@ class JceCodecTest {
             appId = "1200013"
             this.guid = guid
             qua = QUA().apply { clientKey = "key" }
-            oemPlatform = 0
         }
         val expectedCatchupHead = bytes(0x00, 0xFF, 0x11, 0x61, 0x41, 0x2A) +
             expectedKeyedQua +
@@ -491,7 +489,6 @@ class JceCodecTest {
             appId = "1200013"
             guid = "0123456789abcdef0123456789abcdef"
             qua = QUA().apply { clientKey = "key" }
-            oemPlatform = 0
         }
         val request = TVProgramRecentListRequest().apply { tvpids = listOf("600001859", "600001801") }
         val wire = encode(RequestCommand().apply {
@@ -592,12 +589,10 @@ class JceCodecTest {
         assertEquals(1700001234L, decoded.currentServerTime)
         assertEquals(1, decoded.programs.size)
         val p = decoded.programs[0]
-        assertEquals("prog-1", p.id)
         assertEquals(1700000000L, p.startTimestamp)
         assertEquals("新闻联播", p.name)
         assertEquals(1, p.timeShiftFlag)
         assertEquals(1800, p.duration)
-        assertEquals("https://img.example/1.jpg", p.image)
     }
 
     @Test

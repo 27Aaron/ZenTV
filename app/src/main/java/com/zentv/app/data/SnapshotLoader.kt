@@ -60,9 +60,12 @@ object SnapshotLoader {
         15L,
         TimeUnit.SECONDS,
         LifoBlockingDeque(),
-    ) { r ->
-        Thread(r, "ysp-thumb").apply { isDaemon = true }
-    }.apply { allowCoreThreadTimeOut(true) }
+    ) { r -> BgIo.newThread("ysp-thumb", r) }.apply { allowCoreThreadTimeOut(true) }
+
+    /** 2 条解码线程各自复用 16 KB 临时缓冲（兼容 API 21 不用 ThreadLocal.withInitial） */
+    private val decodeScratch = object : ThreadLocal<ByteArray>() {
+        override fun initialValue(): ByteArray = ByteArray(16 * 1024)
+    }
 
     /**
      * 退到后台或系统内存吃紧时，把缓存和排队任务一起放掉。
@@ -93,7 +96,7 @@ object SnapshotLoader {
         val prevTag = target.tag as? String
         target.tag = url
 
-        val cached = synchronized(cache) { cache.get(url) }
+        val cached = cache.get(url)
         val now = SystemClock.elapsedRealtime()
         if (cached != null) {
             applyBitmap(target, cached.bitmap, animate = false)
@@ -148,7 +151,9 @@ object SnapshotLoader {
 
     private fun enqueue(url: String, target: ImageView) {
         if (isInFailureBackoff(url, SystemClock.elapsedRealtime())) return
-        val gen = inFlight.enqueue(url, WeakReference(target)) ?: return
+        val gen = inFlight.enqueue(url, WeakReference(target)) { existing, _ ->
+            existing.get() === target
+        } ?: return
 
         executor.execute {
             if (gen != inFlight.generation) return@execute
@@ -225,11 +230,17 @@ object SnapshotLoader {
             private set
 
         @Synchronized
-        fun enqueue(url: String, waiter: T): Int? {
+        fun enqueue(
+            url: String,
+            waiter: T,
+            sameWaiter: (T, T) -> Boolean = { a, b -> a == b },
+        ): Int? {
             val gen = generation
             val existing = entries[url]
             if (existing != null && existing.gen == gen) {
-                existing.waiters.add(waiter)
+                if (existing.waiters.none { sameWaiter(it, waiter) }) {
+                    existing.waiters.add(waiter)
+                }
                 return null
             }
             entries[url] = Entry(gen, mutableListOf(waiter))
@@ -273,12 +284,17 @@ object SnapshotLoader {
     }
 
     private fun decodeSampled(bytes: ByteArray): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val scratch = decodeScratch.get()
+        val bounds = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+            inTempStorage = scratch
+        }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val opts = BitmapFactory.Options().apply {
             inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, MAX_DECODE_WIDTH, MAX_DECODE_HEIGHT)
             inPreferredConfig = Bitmap.Config.RGB_565
+            inTempStorage = scratch
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }

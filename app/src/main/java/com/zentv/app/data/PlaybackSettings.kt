@@ -2,6 +2,7 @@ package com.zentv.app.data
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import com.zentv.app.BootReceiver
 
@@ -61,45 +62,29 @@ object PlaybackSettings {
     private const val KEY_CLOCK_MODE = "clock_mode"
     private const val KEY_AUTO_START_MODE = "auto_start_mode"
 
-    fun decoderMode(context: Context): DecoderMode {
-        val raw = prefs(context).getString(KEY_DECODER_MODE, null) ?: return DecoderMode.AUTO
-        return DecoderMode.entries.firstOrNull { it.name == raw } ?: DecoderMode.AUTO
-    }
+    fun decoderMode(context: Context): DecoderMode =
+        readEnum(context, KEY_DECODER_MODE, DecoderMode.entries, DecoderMode.AUTO)
 
-    fun saveDecoderMode(context: Context, mode: DecoderMode) {
-        if (mode == decoderMode(context)) return
-        prefs(context).edit().putString(KEY_DECODER_MODE, mode.name).apply()
-    }
+    fun saveDecoderMode(context: Context, mode: DecoderMode) =
+        writeEnum(context, KEY_DECODER_MODE, DecoderMode.entries, DecoderMode.AUTO, mode)
 
-    fun aspectMode(context: Context): AspectMode {
-        val raw = prefs(context).getString(KEY_ASPECT_MODE, null) ?: return AspectMode.FIT
-        return AspectMode.entries.firstOrNull { it.name == raw } ?: AspectMode.FIT
-    }
+    fun aspectMode(context: Context): AspectMode =
+        readEnum(context, KEY_ASPECT_MODE, AspectMode.entries, AspectMode.FIT)
 
-    fun saveAspectMode(context: Context, mode: AspectMode) {
-        if (mode == aspectMode(context)) return
-        prefs(context).edit().putString(KEY_ASPECT_MODE, mode.name).apply()
-    }
+    fun saveAspectMode(context: Context, mode: AspectMode) =
+        writeEnum(context, KEY_ASPECT_MODE, AspectMode.entries, AspectMode.FIT, mode)
 
-    fun clockMode(context: Context): ClockMode {
-        val raw = prefs(context).getString(KEY_CLOCK_MODE, null) ?: return ClockMode.HIDDEN
-        return ClockMode.entries.firstOrNull { it.name == raw } ?: ClockMode.HIDDEN
-    }
+    fun clockMode(context: Context): ClockMode =
+        readEnum(context, KEY_CLOCK_MODE, ClockMode.entries, ClockMode.HIDDEN)
 
-    fun saveClockMode(context: Context, mode: ClockMode) {
-        if (mode == clockMode(context)) return
-        prefs(context).edit().putString(KEY_CLOCK_MODE, mode.name).apply()
-    }
+    fun saveClockMode(context: Context, mode: ClockMode) =
+        writeEnum(context, KEY_CLOCK_MODE, ClockMode.entries, ClockMode.HIDDEN, mode)
 
-    fun autoStartMode(context: Context): AutoStartMode {
-        val raw = prefs(context).getString(KEY_AUTO_START_MODE, null) ?: return AutoStartMode.OFF
-        return AutoStartMode.entries.firstOrNull { it.name == raw } ?: AutoStartMode.OFF
-    }
+    fun autoStartMode(context: Context): AutoStartMode =
+        readEnum(context, KEY_AUTO_START_MODE, AutoStartMode.entries, AutoStartMode.OFF)
 
     fun saveAutoStartMode(context: Context, mode: AutoStartMode) {
-        if (mode != autoStartMode(context)) {
-            prefs(context).edit().putString(KEY_AUTO_START_MODE, mode.name).apply()
-        }
+        writeEnum(context, KEY_AUTO_START_MODE, AutoStartMode.entries, AutoStartMode.OFF, mode)
         syncBootReceiver(context, mode)
     }
 
@@ -123,6 +108,32 @@ object PlaybackSettings {
         }
     }
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(Channels.PREFS_NAME, Context.MODE_PRIVATE)
+    private fun <E : Enum<E>> readEnum(
+        context: Context,
+        key: String,
+        entries: List<E>,
+        default: E,
+    ): E = readEnumFrom(appPrefs(context), key, entries, default)
+
+    private fun <E : Enum<E>> writeEnum(
+        context: Context,
+        key: String,
+        entries: List<E>,
+        default: E,
+        mode: E,
+    ) {
+        val prefs = appPrefs(context)
+        if (mode == readEnumFrom(prefs, key, entries, default)) return
+        prefs.edit().putString(key, mode.name).apply()
+    }
+
+    private fun <E : Enum<E>> readEnumFrom(
+        prefs: SharedPreferences,
+        key: String,
+        entries: List<E>,
+        default: E,
+    ): E {
+        val raw = prefs.getString(key, null) ?: return default
+        return entries.firstOrNull { it.name == raw } ?: default
+    }
 }

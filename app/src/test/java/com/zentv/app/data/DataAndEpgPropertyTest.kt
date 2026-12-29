@@ -11,7 +11,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
 import java.util.Random
+import java.util.concurrent.Executor
 
 /**
  * 数据层与节目单的属性测试：信封打包/拆包、gzip 炸弹防护、节目时间窗、
@@ -19,28 +21,34 @@ import java.util.Random
  */
 class DataAndEpgPropertyTest {
 
+    private val transport = JceTransport("0123456789abcdef0123456789abcdef")
     private val client = ProgramClient("0123456789abcdef0123456789abcdef")
+
+    private fun unpackPayload(env: ByteArray, cmd: Int = ProgramClient.CMD): ByteArray {
+        val plain = transport.unpackFrame(env, cmd)
+        return plain.copyOfRange(JceTransport.JCE_OFFSET, plain.size - 1)
+    }
 
     @Test
     fun programClientEnvelopeRoundTripAndCorruptionRejection() {
         val rng = Random(0xE46E109EL)
         repeat(100) {
             val payload = ByteArray(1 + rng.nextInt(4096)) { rng.nextInt(256).toByte() }
-            val env = client.wrapEnvelope(payload)
-            assertArrayEquals(payload, client.unpack(env))
+            val env = transport.wrapEnvelope(payload, ProgramClient.CMD)
+            assertArrayEquals(payload, unpackPayload(env))
 
             // 破坏头魔数、尾魔数、总长、cmdId、错误码都必须被拒收
             val badMagic = env.copyOf().apply { this[0] = 0x14 }
-            expectIllegalState { client.unpack(badMagic) }
+            expectIllegalState { unpackPayload(badMagic) }
 
             val badTail = env.copyOf().apply { this[size - 1] = 0x04 }
-            expectIllegalState { client.unpack(badTail) }
+            expectIllegalState { unpackPayload(badTail) }
 
             val badErr = env.copyOf().apply { this[12] = 1 }
-            expectIllegalState { client.unpack(badErr) }
+            expectIllegalState { unpackPayload(badErr) }
 
             val badCmd = env.copyOf().apply { this[10] = (this[10].toInt() xor 1).toByte() }
-            expectIllegalState { client.unpack(badCmd) }
+            expectIllegalState { unpackPayload(badCmd) }
         }
     }
 
@@ -61,9 +69,9 @@ class DataAndEpgPropertyTest {
     @Test
     fun programClientRejectsGzipBombOverMaxPlainBytes() {
         // 3 MiB 全零数据 gzip 后只有几 KB，unpack 必须在超过 2 MiB 时果断拒绝
-        val hugePayload = ByteArray(ProgramClient.MAX_PLAIN_BYTES + 4096)
-        val env = client.wrapEnvelope(hugePayload)
-        expectIllegalState { client.unpack(env) }
+        val hugePayload = ByteArray(JceTransport.MAX_PLAIN_BYTES + 4096)
+        val env = transport.wrapEnvelope(hugePayload, ProgramClient.CMD)
+        expectIllegalState { transport.unpackFrame(env, ProgramClient.CMD) }
     }
 
     @Test
@@ -249,7 +257,6 @@ class DataAndEpgPropertyTest {
 
     @Test
     fun jceTransportRejectsZeroBytePayload() {
-        val transport = JceTransport("0123456789abcdef0123456789abcdef")
         val emptyFrameEnv = transport.wrapEnvelope(ByteArray(0), CatchupClient.CMD)
         expectIllegalState { transport.unpackFrame(emptyFrameEnv, CatchupClient.CMD) }
     }
@@ -258,14 +265,12 @@ class DataAndEpgPropertyTest {
     fun catchupClientBoundsLruCacheAndKeepsStaleFallback() {
         var nowMs = 1_000_000L
         val catchup = CatchupClient("0123456789abcdef0123456789abcdef") { nowMs }
-        fun dummyGuide(pid: String) = CatchupGuide(
-            pid = pid,
-            programs = listOf(CatchupProgram("1", "新闻", 1_700_000_000L, 1800L, true, "")),
+        fun dummyGuide() = CatchupGuide(
+            programs = listOf(CatchupProgram("新闻", 1_700_000_000L, 1800L, true)),
             channelPlayable = true,
-            serverTimeSec = 1_700_001_000L,
         )
 
-        catchup.putCache("p1", dummyGuide("p1"))
+        catchup.putCache("p1", dummyGuide())
         assertTrue(catchup.isFresh("p1"))
         assertNotNull(catchup.peek("p1"))
 
@@ -280,7 +285,7 @@ class DataAndEpgPropertyTest {
 
         // 有界 LRU：超过上限自动淘汰最久未访问条目
         for (i in 0 until CatchupClient.MAX_CACHE_ENTRIES + 3) {
-            catchup.putCache("ch$i", dummyGuide("ch$i"))
+            catchup.putCache("ch$i", dummyGuide())
         }
         assertNull(catchup.peek("ch0"))
         assertNull(catchup.peek("ch1"))
@@ -292,7 +297,162 @@ class DataAndEpgPropertyTest {
         assertNull(catchup.peek("ch${CatchupClient.MAX_CACHE_ENTRIES + 2}"))
 
         // 空字节解析返回明确异常而非越界
-        expectIllegalState { catchup.parse(ByteArray(0), "p1") }
+        expectIllegalState { catchup.parse(ByteArray(0)) }
+
+        // 既能解带 ResponseCommand 外层的回看应答，也能解裸 TVTimeShiftProgramResponse
+        val inner = CctvJceTestCodec.encodeTimeShiftProgramResponse(
+            errcode = 0,
+            programs = listOf(
+                CctvJceTestCodec.writableTimeShiftProgram(
+                    id = "ignored-id",
+                    startTimestamp = 1_700_000_000L,
+                    name = "新闻联播",
+                    timeShiftFlag = 1,
+                    duration = 1800,
+                    image = "https://img.example/ignored.jpg",
+                ),
+            ),
+            timeShiftFlag = 1,
+        )
+        val bareGuide = catchup.parse(inner)
+        assertTrue(bareGuide.channelPlayable)
+        assertEquals(listOf("新闻联播"), bareGuide.programs.map { it.title })
+
+        val wrapped = CctvJceTestCodec.encodeResponseCommand(cmdId = CatchupClient.CMD, errCode = 0, body = inner)
+        val wrappedGuide = catchup.parse(wrapped)
+        assertEquals(bareGuide.programs, wrappedGuide.programs)
+    }
+
+    @Test
+    fun keyedFetchGateDeduplicatesBackoffAndClearsBeforeCallback() {
+        var nowMs = 0L
+        val gate = KeyedFetchGate(backoffMs = 30_000L) { nowMs }
+        val direct = Executor { it.run() }
+
+        // elapsedRealtime == 0L 时失败退避也必须生效
+        var callbackSawBackoff = false
+        gate.launch(
+            key = "k0",
+            executor = direct,
+            notifyOnFailure = true,
+            onError = {},
+            onDone = { callbackSawBackoff = gate.isInBackoff("k0") },
+        ) { false }
+        assertTrue(callbackSawBackoff)
+        assertTrue(gate.hasFailed("k0"))
+        assertFalse(gate.tryEnter("k0"))
+
+        // 满退避期后放行，成功后清退避
+        nowMs = 30_000L
+        assertFalse(gate.isInBackoff("k0"))
+        var doneCount = 0
+        assertTrue(
+            gate.launch(
+                key = "k0",
+                executor = direct,
+                onError = {},
+                onDone = { doneCount++ },
+            ) { true },
+        )
+        assertEquals(1, doneCount)
+        assertFalse(gate.hasFailed("k0"))
+
+        // 在途去重：同 key 不可重入，也不应误报为 isInBackoff
+        assertTrue(gate.tryEnter("busy"))
+        assertFalse(gate.tryEnter("busy"))
+        assertFalse(gate.isInBackoff("busy"))
+        gate.complete("busy", succeeded = false)
+        assertTrue(gate.isInBackoff("busy"))
+
+        // retainBackoffs 按日期裁剪、clear 全清
+        gate.tryEnter("p1:20261205")
+        gate.complete("p1:20261205", succeeded = false)
+        gate.tryEnter("p1:20261206")
+        gate.complete("p1:20261206", succeeded = false)
+        gate.retainBackoffs { it.endsWith("20261206") }
+        assertFalse(gate.isInBackoff("p1:20261205"))
+        assertTrue(gate.isInBackoff("p1:20261206"))
+        gate.clear()
+        assertFalse(gate.isInBackoff("p1:20261206"))
+    }
+
+    @Test
+    fun compactChannelsJsonParsesAll53ChannelsAndSkipsBadTuples() {
+        val asset = listOf(
+            File("src/main/assets/channels.json"),
+            File("app/src/main/assets/channels.json"),
+        ).first { it.isFile }
+        val raw = asset.readText(Charsets.UTF_8)
+        // 确认资产里「央视」排在「卫视」之前（Android LinkedHashMap 保持键序）
+        assertTrue(raw.indexOf("\"央视\"") in 0 until raw.indexOf("\"卫视\""))
+
+        val channels = Channels.parseChannelsJson(raw)
+        assertEquals(53, channels.size)
+        val byGroup = channels.groupBy { it.group }
+        assertEquals(27, byGroup.getValue("央视").size)
+        assertEquals(26, byGroup.getValue("卫视").size)
+        assertEquals(Channel("CCTV1", "600001859", "2024078201", "央视"), byGroup.getValue("央视").first())
+        assertEquals("CGTN外语纪录频道", byGroup.getValue("央视").last().name)
+        assertEquals("北京卫视", byGroup.getValue("卫视").first().name)
+        assertEquals("中国教育电视台1频道", byGroup.getValue("卫视").last().name)
+
+        // 坏条目只跳过单条，空分组名归 DEFAULT_GROUP，彻底坏 JSON 退回 FALLBACK
+        val mixed = """{"":[["A","100","200"],[null,"101","201"],["B","bad","202"],["C","102"]]}"""
+        val parsedMixed = Channels.parseChannelsJson(mixed)
+        assertEquals(listOf(Channel("A", "100", "200", Channels.DEFAULT_GROUP)), parsedMixed)
+        val parsedFallback = Channels.parseChannelsJson("not json")
+        assertEquals(listOf(Channel("CCTV1", "600001859", "2024078201", "央视")), parsedFallback)
+    }
+
+    @Test
+    fun yspClientDefnAndEstIdValidationWithoutRegex() {
+        assertEquals("hd", YspClient.normalizeDefn("  HD  ", "sd"))
+        assertEquals("sd", YspClient.normalizeDefn("bad&defn", "sd"))
+        assertEquals("sd", YspClient.normalizeDefn("a".repeat(17), "sd"))
+        assertEquals("a_12345678901234", YspClient.normalizeDefn("A_12345678901234", "sd"))
+
+        val ch = Channel("CCTV1", "600001859", "2024078201", "央视")
+        val okEst = "Ab0+/=%".repeat(10)
+        val okUrl = YspClient.buildUrl(ch, "fhd", 1_700_000_000L, "A".repeat(682), "f1", estId = okEst, guid = "g", randNum = 0.5)
+        assertTrue(okUrl.contains("&estid=$okEst&"))
+        val tooLongEst = "B".repeat(513)
+        val fallbackUrl = YspClient.buildUrl(ch, "fhd", 1_700_000_000L, "A".repeat(682), "f1", estId = tooLongEst, guid = "g", randNum = 0.5)
+        assertFalse(fallbackUrl.contains(tooLongEst))
+    }
+
+    @Test
+    fun snapshotInFlightTrackerDeduplicatesSameWaiterAndExactBaosAvoidsExtraCopy() {
+        val tracker = SnapshotLoader.InFlightTracker<String>()
+        val gen = tracker.enqueue("http://img/1", "view-a")!!
+        assertNull(tracker.enqueue("http://img/1", "view-a"))
+        assertNull(tracker.enqueue("http://img/1", "view-b"))
+        assertEquals(listOf("view-a", "view-b"), tracker.complete("http://img/1", gen))
+
+        val exact = Http.ExactBaos(5).apply { write("hello".toByteArray(Charsets.UTF_8)) }
+        assertEquals("hello", exact.toUtf8())
+        assertEquals("hello", exact.takeBytes().toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun programGuideSnapshotUrlStillPrefersCurrentProgramOverEarlierEndedCover() {
+        val field = ProgramGuide::class.java.getDeclaredField("programs").apply { isAccessible = true }
+        val prev = field.get(ProgramGuide)
+        try {
+            field.set(
+                ProgramGuide,
+                mapOf(
+                    "p1" to listOf(
+                        Program("已结束", 1000L, 600L, "https://img.example/old.jpg"),
+                        Program("正在播", 1600L, 600L, "https://img.example/now.jpg"),
+                    ),
+                ),
+            )
+            assertEquals("https://img.example/now.jpg", ProgramGuide.snapshotUrl("p1", 1800L))
+            // 当前档无图时仍回退到列表里的有效地址
+            assertEquals("https://img.example/old.jpg", ProgramGuide.snapshotUrl("p1", 3000L))
+        } finally {
+            field.set(ProgramGuide, prev)
+        }
     }
 
     private fun expectIllegalState(block: () -> Unit) {
