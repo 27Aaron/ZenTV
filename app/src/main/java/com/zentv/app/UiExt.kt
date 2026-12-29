@@ -92,11 +92,15 @@ private val PRESS_ANIM_TAG_KEY = R.string.app_name
 private val DEFAULT_PRESS_SCALE_LISTENER = createPressScaleListener(0.97f)
 
 @SuppressLint("ClickableViewAccessibility")
-private fun createPressScaleListener(pressedScale: Float): View.OnTouchListener =
+private fun createPressScaleListener(
+    pressedScale: Float,
+    onPressDown: (() -> Unit)? = null,
+): View.OnTouchListener =
     View.OnTouchListener { v, event ->
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!v.isClickable) return@OnTouchListener false
+                onPressDown?.invoke()
                 v.setTag(PRESS_ANIM_TAG_KEY, true)
                 v.animate().cancel()
                 v.animate()
@@ -126,12 +130,19 @@ private fun createPressScaleListener(pressedScale: Float): View.OnTouchListener 
         false
     }
 
-/** 手机端按压微缩放阻尼反馈；默认 0.97f 共享单例监听器，不可点击行不响应，中途失活也能回正 */
+/** 手机端按压微缩放阻尼反馈；默认 0.97f 共享单例监听器，可选 [onPressDown] 在按下瞬间抢跑预热 */
 @SuppressLint("ClickableViewAccessibility")
-fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
+fun View.attachTouchPressScale(
+    pressedScale: Float = 0.97f,
+    onPressDown: (() -> Unit)? = null,
+) {
     if (context.isTv()) return
     setOnTouchListener(
-        if (pressedScale == 0.97f) DEFAULT_PRESS_SCALE_LISTENER else createPressScaleListener(pressedScale),
+        if (pressedScale == 0.97f && onPressDown == null) {
+            DEFAULT_PRESS_SCALE_LISTENER
+        } else {
+            createPressScaleListener(pressedScale, onPressDown)
+        },
     )
 }
 

@@ -436,3 +436,63 @@ internal object PrefetchPolicy {
         return (base - ageMs).coerceAtLeast(MIN_RENEW_DELAY_MS)
     }
 }
+
+/**
+ * 轻量多槽直播地址缓存（默认 3 槽 LRU）：
+ * 保留最近解析或预取的直播 [YspClient.PlayInfo] 及其解析时刻，
+ * 让「双台来回切」「全屏方向预测预取」与「点按抢跑」直接 0 ms 命中地址；
+ * 有效期严格服从 [PrefetchPolicy.isFresh]，播放出错或停播时立即剔除。
+ */
+internal class PlayInfoCache(
+    private val maxEntries: Int = MAX_ENTRIES,
+) {
+    private class Entry(
+        val info: YspClient.PlayInfo,
+        val readyAtMs: Long,
+    )
+
+    private val lock = Any()
+    private val entries = object : LinkedHashMap<String, Entry>(maxEntries + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
+            size > maxEntries
+    }
+
+    fun put(pid: String, defn: String, info: YspClient.PlayInfo, readyAtMs: Long) {
+        if (pid.isEmpty() || info.renewIntervalSec <= 0L || info.drmProtected) return
+        synchronized(lock) {
+            entries[key(pid, defn)] = Entry(info, readyAtMs)
+        }
+    }
+
+    /** 命中且仍在保鲜期内时返回 (PlayInfo, ageMs)，不消耗以便双台来回切复用；过期自动剔除 */
+    fun getFresh(pid: String, defn: String, nowMs: Long): Pair<YspClient.PlayInfo, Long>? {
+        val k = key(pid, defn)
+        synchronized(lock) {
+            val entry = entries[k] ?: return null
+            val ageMs = (nowMs - entry.readyAtMs).coerceAtLeast(0L)
+            if (!PrefetchPolicy.isFresh(ageMs, entry.info.renewIntervalSec)) {
+                entries.remove(k)
+                return null
+            }
+            return entry.info to ageMs
+        }
+    }
+
+    fun evict(pid: String, defn: String) {
+        synchronized(lock) {
+            entries.remove(key(pid, defn))
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            entries.clear()
+        }
+    }
+
+    private fun key(pid: String, defn: String): String = "$pid|$defn"
+
+    companion object {
+        const val MAX_ENTRIES = 3
+    }
+}

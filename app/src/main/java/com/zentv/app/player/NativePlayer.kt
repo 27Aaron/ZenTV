@@ -205,6 +205,9 @@ class NativePlayer(
     @Volatile
     private var prefetchSlot: Prefetch? = null
 
+    /** 最近解析或预取过的 3 路直播地址缓存（双台来回切、全屏方向扫台直接 0 ms 命中） */
+    private val addressCache = PlayInfoCache()
+
     private val generation = StreamGeneration()
 
     /** 挂着的这路流的地址。起播阶段解码器出错换人重来时用它 */
@@ -260,6 +263,7 @@ class NativePlayer(
         if (!isAppliedCurrent()) return@Runnable
         if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady || suppressedByFocus) return@Runnable
         Log.w(TAG, "still buffering after $WATCHDOG_TIMEOUT_MS ms, treat as stream lost")
+        currentChannel?.let { addressCache.evict(it.pid, defn) }
         cancelWatchdogs()
         listener.onStreamLost()
     }
@@ -275,6 +279,7 @@ class NativePlayer(
             return@Runnable
         }
         Log.w(TAG, "no first frame within $WATCHDOG_TIMEOUT_MS ms, treat as stream failure")
+        currentChannel?.let { addressCache.evict(it.pid, defn) }
         cancelWatchdogs()
         listener.onError("没有画面")
     }
@@ -455,6 +460,7 @@ class NativePlayer(
                 if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType, catchupStartAtSec)) return
             }
             Log.e(TAG, "player error (gen=${generation.appliedGeneration})", error)
+            currentChannel?.let { addressCache.evict(it.pid, defn) }
             listener.onError(error.errorCodeName)
         }
     }
@@ -646,12 +652,13 @@ class NativePlayer(
      */
     fun load(channel: Channel, catchupStartAtSec: Long? = null) {
         currentChannel = channel
+        addressCache.evict(channel.pid, defn)
         val gen = generation.beginLoad()
         cancelWatchdogs()
         player.stop()
         clearCodecAndVideoSize()
         if (!player.playWhenReady) player.playWhenReady = true
-        resolveAsync(channel, defn, gen, catchupStartAtSec)
+        resolveAsync(channel, defn, gen, catchupStartAtSec, usePrefetch = false)
     }
 
     /**
@@ -662,6 +669,7 @@ class NativePlayer(
         generation.stop()
         cancelWatchdogs()
         cancelPrefetch()
+        addressCache.clear()
         clearVkeyRenewal()
         suppressedByFocus = false
         playbackActive = player.playWhenReady
@@ -709,20 +717,25 @@ class NativePlayer(
     }
 
     /**
-     * 侧边栏滚到某个台时提前取流并预热 CDN（尽力而为，失败静默）。
+     * 侧边栏滚到/按下某个台，或电视全屏稳态方向预测时提前取流（尽力而为，失败静默）。
      *
-     * 滚动停下 [PREFETCH_DEBOUNCE_MS] 后才真正开始，长按连滚时只取最后停下来的那个台；
-     * 换台自己去抖 140 ms，留给预取的时间就是两者的差。
-     * 预取只在普通直播换台时被 [resolveAsync] 认领，失败、太旧或者还没开始就照常自己取一遍。
+     * - [immediate] 为假时等停下 [PREFETCH_DEBOUNCE_MS] 再跑，长按连滚只取最后停下来的那个台；
+     *   手机 `ACTION_DOWN` 按下或电视延迟邻居预取传 true，立刻发请求抢跑；
+     * - [warmMedia] 为真时地址到手后再预热 CDN/m3u8；邻居静默预取传 false，只缓存轻量地址零媒体流量。
      */
-    fun prefetch(channel: Channel) {
+    fun prefetch(channel: Channel, immediate: Boolean = false, warmMedia: Boolean = true) {
         if (released) return
         // 滚回正在看的台：之前为别的台做的预取没用了，放掉
         if (channel == currentChannel) {
-            cancelPrefetch()
+            if (warmMedia) cancelPrefetch()
             return
         }
-        val slot = Prefetch(channel, defn)
+        val targetDefn = defn
+        // 仅地址预取且多槽缓存里已有保鲜地址：无需重复发起网络请求
+        if (!warmMedia && addressCache.getFresh(channel.pid, targetDefn, SystemClock.elapsedRealtime()) != null) {
+            return
+        }
+        val slot = Prefetch(channel, targetDefn, warmMedia)
         val previous = synchronized(prefetchLock) {
             val old = prefetchSlot
             prefetchSlot = slot
@@ -732,7 +745,12 @@ class NativePlayer(
         // 排着的都是滚动路过的台，没必要再跑；只留最后停下来的那一次
         prefetchExecutor.queue.clear()
         mainHandler.removeCallbacks(prefetchLaunchRunnable)
-        mainHandler.postDelayed(prefetchLaunchRunnable, PREFETCH_DEBOUNCE_MS)
+        if (immediate) {
+            slot.submitted = true
+            launchPrefetch(slot)
+        } else {
+            mainHandler.postDelayed(prefetchLaunchRunnable, PREFETCH_DEBOUNCE_MS)
+        }
     }
 
     /** 去抖结束：滚动停下来了，开始取当前槽位这一路 */
@@ -747,18 +765,28 @@ class NativePlayer(
         prefetchExecutor.execute {
             if (released || slot.canceled || prefetchSlot !== slot) return@execute
             slot.running = true
-            Log.d(TAG, "prefetch ${slot.channel.name} defn=${slot.defn}")
+            Log.d(TAG, "prefetch ${slot.channel.name} defn=${slot.defn} warm=${slot.warmMedia}")
             try {
-                val info = YspClient.resolve(
-                    channel = slot.channel,
-                    defn = slot.defn,
-                    timeoutMs = PREFETCH_TIMEOUT_MS,
-                ) { released || slot.canceled || prefetchSlot !== slot }
-                slot.complete(info)
+                val nowMs = SystemClock.elapsedRealtime()
+                val cached = addressCache.getFresh(slot.channel.pid, slot.defn, nowMs)
+                val info = if (cached != null) {
+                    slot.complete(cached.first, readyAtMs = nowMs - cached.second)
+                    cached.first
+                } else {
+                    val fresh = YspClient.resolve(
+                        channel = slot.channel,
+                        defn = slot.defn,
+                        timeoutMs = PREFETCH_TIMEOUT_MS,
+                    ) { released || slot.canceled || prefetchSlot !== slot }
+                    val readyAt = SystemClock.elapsedRealtime()
+                    addressCache.put(slot.channel.pid, slot.defn, fresh, readyAt)
+                    slot.complete(fresh, readyAtMs = readyAt)
+                    fresh
+                }
                 // 地址到手后再摸一下 CDN：走与 ExoPlayer 同源的 httpFactory（支持跨协议 302 跳转），
                 // 把边缘节点的 DNS、TLS 与首个 m3u8 热起来，换台时首片能早一点。
-                // 若换台线程已认领此槽位（prefetchSlot !== slot），跳过热身避免与 ExoPlayer 并发抢同一个 m3u8
-                if (!released && !slot.canceled && prefetchSlot === slot) {
+                // 若换台线程已认领此槽位（prefetchSlot !== slot）或仅做地址预取，跳过热身避免抢带宽
+                if (slot.warmMedia && !released && !slot.canceled && prefetchSlot === slot) {
                     runCatching {
                         warmUpPlaylist(info.url) { released || slot.canceled || prefetchSlot !== slot }
                     }.onFailure {
@@ -791,7 +819,11 @@ class NativePlayer(
     }
 
     /** 一次预取。`running == false` 说明任务还在队列里没开始跑，换台不用等它，自己取更快。 */
-    private class Prefetch(val channel: Channel, val defn: String) {
+    private class Prefetch(
+        val channel: Channel,
+        val defn: String,
+        val warmMedia: Boolean,
+    ) {
         private val latch = CountDownLatch(1)
 
         /** 仅主线程读写：防重复提交到线程池 */
@@ -809,9 +841,9 @@ class NativePlayer(
         @Volatile
         var readyAtMs: Long = 0L
 
-        fun complete(value: YspClient.PlayInfo) {
+        fun complete(value: YspClient.PlayInfo, readyAtMs: Long = SystemClock.elapsedRealtime()) {
             if (canceled) return
-            readyAtMs = SystemClock.elapsedRealtime()
+            this.readyAtMs = readyAtMs
             info = value
             latch.countDown()
         }
@@ -875,35 +907,40 @@ class NativePlayer(
      */
     private fun takePrefetched(channel: Channel, targetDefn: String, gen: Int): Pair<YspClient.PlayInfo, Long>? {
         val slot = synchronized(prefetchLock) {
-            val current = prefetchSlot ?: return null
-            if (current.channel != channel || current.defn != targetDefn) return null
-            current
+            val current = prefetchSlot
+            if (current != null && current.channel == channel && current.defn == targetDefn) current else null
         }
-        if (!slot.running) {
-            synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
-            slot.cancel()
-            return null
+        if (slot != null) {
+            if (!slot.running) {
+                synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
+                slot.cancel()
+            } else {
+                val info = slot.await(PrefetchPolicy.JOIN_TIMEOUT_MS) {
+                    released || !generation.isResolveCurrent(gen)
+                }
+                synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
+                if (released || !generation.isResolveCurrent(gen)) {
+                    slot.cancel()
+                    throw CancellationException("superseded")
+                }
+                if (info != null) {
+                    val ageMs = (SystemClock.elapsedRealtime() - slot.readyAtMs).coerceAtLeast(0L)
+                    if (PrefetchPolicy.isFresh(ageMs, info.renewIntervalSec)) {
+                        Log.i(TAG, "prefetch hit for ${channel.name} defn=${info.defn} age=${ageMs}ms")
+                        return info to ageMs
+                    }
+                    Log.d(TAG, "prefetch for ${channel.name} too old (${ageMs}ms), resolve again")
+                } else {
+                    slot.cancel()
+                    Log.d(TAG, "prefetch for ${channel.name} not ready in time or failed, resolve again")
+                }
+            }
         }
-        val info = slot.await(PrefetchPolicy.JOIN_TIMEOUT_MS) {
-            released || !generation.isResolveCurrent(gen)
+        val cached = addressCache.getFresh(channel.pid, targetDefn, SystemClock.elapsedRealtime())
+        if (cached != null) {
+            Log.i(TAG, "address cache hit for ${channel.name} defn=${cached.first.defn} age=${cached.second}ms")
         }
-        synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
-        if (released || !generation.isResolveCurrent(gen)) {
-            slot.cancel()
-            throw CancellationException("superseded")
-        }
-        if (info == null) {
-            slot.cancel()
-            Log.d(TAG, "prefetch for ${channel.name} not ready in time or failed, resolve again")
-            return null
-        }
-        val ageMs = (SystemClock.elapsedRealtime() - slot.readyAtMs).coerceAtLeast(0L)
-        if (!PrefetchPolicy.isFresh(ageMs, info.renewIntervalSec)) {
-            Log.d(TAG, "prefetch for ${channel.name} too old (${ageMs}ms), resolve again")
-            return null
-        }
-        Log.i(TAG, "prefetch hit for ${channel.name} defn=${info.defn} age=${ageMs}ms")
-        return info to ageMs
+        return cached
     }
 
     private fun resolveFresh(
@@ -921,12 +958,13 @@ class NativePlayer(
         gen: Int,
         catchupStartAtSec: Long?,
         renewing: Boolean = false,
+        usePrefetch: Boolean = true,
     ) {
         if (released) return
         // 每次取流都取消排着的续期；成功后按新地址的间隔重排
         mainHandler.removeCallbacks(renewRunnable)
-        // 预取只服务普通直播换台；回看、续期和换画质都走正常取流
-        val liveSwitch = !renewing && catchupStartAtSec == null
+        // 预取与地址缓存只服务普通直播换台；冷启动/重试、回看、续期和换画质都走新鲜取流
+        val liveSwitch = usePrefetch && !renewing && catchupStartAtSec == null
         if (liveSwitch) {
             dropStalePrefetch(channel, targetDefn)
         } else {
@@ -943,10 +981,16 @@ class NativePlayer(
                         prefetchedAgeMs = hit.second
                         hit.first
                     } else {
-                        resolveFresh(channel, targetDefn, catchupStartAtSec, gen)
+                        resolveFresh(channel, targetDefn, catchupStartAtSec, gen).also { fresh ->
+                            addressCache.put(channel.pid, targetDefn, fresh, SystemClock.elapsedRealtime())
+                        }
                     }
                 } else {
-                    resolveFresh(channel, targetDefn, catchupStartAtSec, gen)
+                    resolveFresh(channel, targetDefn, catchupStartAtSec, gen).also { fresh ->
+                        if (catchupStartAtSec == null && !fresh.drmProtected) {
+                            addressCache.put(channel.pid, targetDefn, fresh, SystemClock.elapsedRealtime())
+                        }
+                    }
                 }
                 // 不可播音轨（如 acode=16 AVS Audio Vivid 3A）：在后台取流线程就地回退一次，
                 // 保住无缝换台不黑闪，且不依赖页面回调重入（严格最多回退 1 次）。
@@ -957,7 +1001,11 @@ class NativePlayer(
                         Log.w(TAG, "quality ${info.defn} can't be played on this device, fall back to $fn")
                         fallbackFn = fn
                         prefetchedAgeMs = -1L
-                        info = resolveFresh(channel, fn, catchupStartAtSec, gen)
+                        info = resolveFresh(channel, fn, catchupStartAtSec, gen).also { fresh ->
+                            if (catchupStartAtSec == null && !fresh.drmProtected) {
+                                addressCache.put(channel.pid, fn, fresh, SystemClock.elapsedRealtime())
+                            }
+                        }
                     }
                 }
                 val finalInfo = info
@@ -1085,6 +1133,7 @@ class NativePlayer(
         playbackActive = false
         generation.stop()
         cancelPrefetch()
+        addressCache.clear()
         clearVkeyRenewal()
         catchupStartAtSec = null
         catchupDataSourceFactory.clearSession()
@@ -1131,6 +1180,7 @@ class NativePlayer(
             targetDefn = fn,
             gen = gen,
             catchupStartAtSec = catchupAt,
+            usePrefetch = false,
         )
     }
 

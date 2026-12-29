@@ -60,6 +60,8 @@ class ChannelDrawer(
     private val onChannelPreview: (Channel) -> Unit,
     /** 手机上滚轮只是浏览（不换台），也告诉页面一声，好提前取流 */
     private val onChannelBrowsed: (Channel) -> Unit = {},
+    /** 手机上手指按下某频道行（ACTION_DOWN）：0 ms 抢跑预取，不等抬手点击 */
+    private val onChannelTouched: (Channel) -> Unit = {},
     private val onQualitySelected: (YspClient.Definition) -> Unit,
     private val onDecoderModeSelected: (DecoderMode) -> Unit,
     private val onAspectModeSelected: (AspectMode) -> Unit,
@@ -1532,7 +1534,6 @@ class ChannelDrawer(
             isFocusable = false
             setPadding(rowPaddingStartPx(), 0, rowPaddingEndPx(), 0)
             if (selectOnTap) background = context.getDrawable(R.drawable.channel_bg)
-            attachTouchPressScale()
         }
 
         val thumbView = ImageView(context).apply {
@@ -1662,6 +1663,10 @@ class ChannelDrawer(
             }
         }
         if (selectOnTap) {
+            rowRoot.attachTouchPressScale {
+                val channel = row.boundChannel ?: return@attachTouchPressScale
+                if (channel.pid != playingPid) onChannelTouched(channel)
+            }
             starView.setOnClickListener {
                 val channel = row.boundChannel ?: return@setOnClickListener
                 it.hapticConfirm()

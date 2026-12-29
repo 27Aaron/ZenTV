@@ -207,6 +207,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             UpdateManager.checkOnStart()
         }
     }
+    /** 电视全屏单按上下键扫台后的方向预测：出画稳态 1.2 秒后静默预取下一台纯地址 */
+    private var lastSwitchDirection = 1
+    private val neighborPrefetchRunnable = Runnable { prefetchNextNeighbor() }
 
     /**
      * 回看会话：非空 = 正在放（或正在打开）的一路是回看，流的起点（服务器时间，秒）。
@@ -374,6 +377,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onChannelSelected = { selectChannelFromDrawer(it) },
             onChannelPreview = { previewChannelInDrawer(it) },
             onChannelBrowsed = { player.prefetch(it) },
+            onChannelTouched = { player.prefetch(it, immediate = true) },
             onQualitySelected = { selectQualityFromDrawer(it) },
             onDecoderModeSelected = { selectDecoderMode(it) },
             onAspectModeSelected = { selectAspectMode(it) },
@@ -1010,6 +1014,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 全屏长按上下键连续换台：先即时更新信息浮层，松手/停顿 140ms 后再去抖取流 */
     private fun previewChannelInFullscreen(delta: Int) {
         if (channelIndex < 0 || channels.size < 2) return
+        if (delta != 0) lastSwitchDirection = if (delta < 0) -1 else 1
+        handler.removeCallbacks(neighborPrefetchRunnable)
         val targetIndex = (channelIndex + delta + channels.size) % channels.size
         val channel = channels.getOrNull(targetIndex) ?: return
         cancelDelayedRetry()
@@ -1255,6 +1261,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun switchChannel(delta: Int) {
         if (channelIndex < 0 || channels.size < 2) return
+        if (delta != 0) lastSwitchDirection = if (delta < 0) -1 else 1
         switchToIndex((channelIndex + delta + channels.size) % channels.size, direction = delta)
     }
 
@@ -1419,6 +1426,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(channelIndex)
         updateChannelCardInset()
         if (open && channel != null) {
+            handler.removeCallbacks(neighborPrefetchRunnable)
             levelIndicator.hide()
             hideCardIf(CardKind.TRANSIENT)
             updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_OPEN_MS)
@@ -1904,8 +1912,29 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         ensureCatchupGuide()
         scheduleDrawerPrewarm()
         scheduleStartUpdateCheck()
+        scheduleNeighborPrefetch()
         maybeShowTouchGuide()
         updatePipParams()
+    }
+
+    /** 电视全屏直播稳态后，按最近一次切台方向静默预取下一台纯地址（零分片流量，扫台秒切） */
+    private fun scheduleNeighborPrefetch() {
+        handler.removeCallbacks(neighborPrefetchRunnable)
+        if (!isTelevision || catchupStreamStartAtSec != null || drawerOpen || guideOpen || channels.size < 2) return
+        handler.postDelayed(neighborPrefetchRunnable, NEIGHBOR_PREFETCH_DELAY_MS)
+    }
+
+    private fun prefetchNextNeighbor() {
+        if (isFinishing || isDestroyed || !isPlaying || catchupStreamStartAtSec != null) return
+        if (drawerOpen || guideOpen || channels.size < 2) return
+        val current = player.channel ?: channels.getOrNull(channelIndex) ?: return
+        val idx = Channels.indexOfPid(channels, current.pid)
+        if (idx < 0) return
+        val step = if (lastSwitchDirection < 0) -1 else 1
+        val next = channels[(idx + step + channels.size) % channels.size]
+        if (next.pid != current.pid) {
+            player.prefetch(next, immediate = true, warmMedia = false)
+        }
     }
 
     override fun onPausedByOtherApp() {
@@ -2497,6 +2526,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(drawerPrewarmRunnable)
         drawerPrewarmScheduled = false
         handler.removeCallbacks(startUpdateCheckRunnable)
+        handler.removeCallbacks(neighborPrefetchRunnable)
         drawerDragging = false
         guideDragging = false
     }
@@ -2543,6 +2573,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
         private const val UPDATE_CHECK_DELAY_MS = 8000L
+        private const val NEIGHBOR_PREFETCH_DELAY_MS = 1200L
         private const val ASPECT_HINT_DURATION_MS = 2200L
         private const val FAVORITE_HINT_DURATION_MS = 1500L
         private const val LIVE_BACK_HINT_DURATION_MS = 1800L

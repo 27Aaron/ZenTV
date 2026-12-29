@@ -473,4 +473,45 @@ class PlaybackStateMachineTest {
         // 全部档位均不可播：返回 null（避免循环重取）
         assertNull(AudioCapability.pickPlayableFallback(listOf(sfhdAv3a, audioOnly), "sfhd"))
     }
+
+    @Test
+    fun playInfoCacheEnforcesLruFreshnessDefnIsolationAndEviction() {
+        val cache = PlayInfoCache(maxEntries = 3)
+        fun info(url: String, renewSec: Long = 1800L, drm: Boolean = false) = YspClient.PlayInfo(
+            url = url,
+            defn = "fhd",
+            definitions = emptyList(),
+            renewIntervalSec = renewSec,
+            drmProtected = drm,
+        )
+
+        // 写入 3 槽，访问 p1 让它成为最新，再写入 p4 应淘汰最久未用的 p2
+        cache.put("p1", "fhd", info("http://cdn/1.m3u8"), readyAtMs = 1_000L)
+        cache.put("p2", "fhd", info("http://cdn/2.m3u8"), readyAtMs = 2_000L)
+        cache.put("p3", "fhd", info("http://cdn/3.m3u8"), readyAtMs = 3_000L)
+        val hit1 = cache.getFresh("p1", "fhd", nowMs = 5_000L)
+        assertEquals("http://cdn/1.m3u8", hit1?.first?.url)
+        assertEquals(4_000L, hit1?.second)
+
+        cache.put("p4", "fhd", info("http://cdn/4.m3u8"), readyAtMs = 6_000L)
+        assertNull(cache.getFresh("p2", "fhd", nowMs = 7_000L))
+        assertEquals("http://cdn/1.m3u8", cache.getFresh("p1", "fhd", nowMs = 7_000L)?.first?.url)
+        assertEquals("http://cdn/3.m3u8", cache.getFresh("p3", "fhd", nowMs = 7_000L)?.first?.url)
+        assertEquals("http://cdn/4.m3u8", cache.getFresh("p4", "fhd", nowMs = 7_000L)?.first?.url)
+
+        // 按画质隔离；过期自动失效；显式剔除生效
+        assertNull(cache.getFresh("p1", "shd", nowMs = 7_000L))
+        assertNull(cache.getFresh("p1", "fhd", nowMs = 1_000L + PrefetchPolicy.MAX_AGE_MS + 1L))
+        cache.evict("p4", "fhd")
+        assertNull(cache.getFresh("p4", "fhd", nowMs = 7_000L))
+
+        // DRM 或无有效续期间隔的地址不入缓存
+        cache.put("drm", "fhd", info("http://cdn/drm.m3u8", drm = true), readyAtMs = 8_000L)
+        cache.put("no-renew", "fhd", info("http://cdn/nr.m3u8", renewSec = 0L), readyAtMs = 8_000L)
+        assertNull(cache.getFresh("drm", "fhd", nowMs = 8_500L))
+        assertNull(cache.getFresh("no-renew", "fhd", nowMs = 8_500L))
+
+        cache.clear()
+        assertNull(cache.getFresh("p3", "fhd", nowMs = 8_500L))
+    }
 }
