@@ -122,7 +122,7 @@ class ChannelDrawer(
     private val root: FrameLayout get() = edgePanel
     private val panel: LinearLayout get() = edgePanel.panel
     private val wheelViewport: FrameLayout
-    /** 电视端固定在滚轮居中槽位背面的静态焦点框（零滚动重排开销），明确标出遥控器当前焦点 */
+    /** 电视端固定在滚轮背面的弹性焦点框（默认居中，按上可移至正数第二行、按下可移至倒数第二行，零重排开销） */
     private val centerFocusFrame: View? = if (selectOnTap) {
         null
     } else {
@@ -166,7 +166,7 @@ class ChannelDrawer(
     private val centerLongPressRunnable = Runnable {
         if (isOpen && !isSettingsTab && centerPress == CENTER_DOWN) {
             centerPress = CENTER_CONSUMED
-            val ch = activeChannels.getOrNull(centerChannelIndex) ?: return@Runnable
+            val ch = focusedChannel() ?: return@Runnable
             root.playTvSound(SoundEffectConstants.CLICK)
             toggleChannelFavorite(ch, animateStar = true)
         }
@@ -226,6 +226,8 @@ class ChannelDrawer(
     private var activeGroupIndex = 0
     private var activeChannels: List<Channel> = emptyList()
     private var centerChannelIndex = 0
+    /** 电视端焦点框相对视口中央的格位偏移（默认 0 居中，可弹性移至 -1 正数第二行 / +1 倒数第二行） */
+    private var focusSlotOffset = 0
     private var playingPid: String? = null
 
     private var lastViewportHeight = -1
@@ -635,7 +637,10 @@ class ChannelDrawer(
         syncFavoritesFromStorage()
 
         if (currentGroupName == FAVORITE_GROUP) {
+            val prevFocusedIdx = focusedChannelIndex().coerceAtLeast(0)
             activeChannels = favoriteChannels()
+            focusSlotOffset = 0
+            updateFocusFramePosition(animate = false)
             if (activeChannels.isEmpty()) {
                 stopProgressTicker()
                 centerFocusFrame?.visibility = View.GONE
@@ -644,10 +649,10 @@ class ChannelDrawer(
                 bindWheelSlots()
                 wheelViewport.invalidate()
             } else {
-                centerChannelIndex = centerChannelIndex.coerceIn(0, (activeChannels.size - 1).coerceAtLeast(0))
+                centerChannelIndex = prevFocusedIdx.coerceIn(0, (activeChannels.size - 1).coerceAtLeast(0))
                 var previewTarget: Channel? = null
                 if (!selectOnTap) {
-                    activeChannels.getOrNull(centerChannelIndex)?.let { next ->
+                    focusedChannel()?.let { next ->
                         if (next.pid != playingPid) {
                             playingPid = next.pid
                             previewTarget = next
@@ -707,6 +712,7 @@ class ChannelDrawer(
         wheelTrack.translationX = 0f
         wheelTrack.translationY = 0f
         wheelTrack.alpha = 1f
+        centerFocusFrame?.animate()?.setUpdateListener(null)?.cancel()
         settingsPanel.view.animate().cancel()
         settingsPanel.view.translationX = 0f
         settingsPanel.view.alpha = 1f
@@ -723,6 +729,7 @@ class ChannelDrawer(
         stopPlayingAnimations()
         stopWheelFling()
         wheelTrack.animate().setUpdateListener(null).cancel()
+        centerFocusFrame?.animate()?.setUpdateListener(null)?.cancel()
         emptyFavoritesView.animate().cancel()
         settingsPanel.destroy()
         tabIndicator.animate().cancel()
@@ -868,21 +875,94 @@ class ChannelDrawer(
         if (isSettingsTab) {
             settingsPanel.selectFocused()
         } else {
-            val ch = activeChannels.getOrNull(centerChannelIndex) ?: return
+            val ch = focusedChannel() ?: return
             close()
             onChannelSelected(ch)
         }
     }
 
-    /** 频道列表按上下键：首尾相连循环滚动，选中项固定在正中央，长按时缩短补间时长跟手加速 */
+    private val focusedSlotIndex: Int
+        get() = WHEEL_CENTER_SLOT + focusSlotOffset
+
+    private fun maxTvFocusOffset(): Int =
+        if (!selectOnTap && wheelViewport.height >= rowHeightPx() * MIN_FLOATING_FOCUS_ROWS) {
+            MAX_TV_FOCUS_OFFSET
+        } else {
+            0
+        }
+
+    private fun focusedChannelIndex(): Int {
+        val count = activeChannels.size
+        if (count == 0) return -1
+        return if (count >= MIN_CIRCULAR_ITEMS) {
+            circularIndex(centerChannelIndex, focusSlotOffset, count)
+        } else {
+            (centerChannelIndex + focusSlotOffset).coerceIn(0, count - 1)
+        }
+    }
+
+    private fun focusedChannel(): Channel? = activeChannels.getOrNull(focusedChannelIndex())
+
+    private fun updateFocusFramePosition(animate: Boolean, durationMs: Long = Motion.WHEEL_STEP_MS) {
+        val frame = centerFocusFrame ?: return
+        val targetY = focusSlotOffset * rowHeightPx().toFloat()
+        frame.animate().setUpdateListener(null).cancel()
+        if (animate) {
+            frame.animate()
+                .translationY(targetY)
+                .setDuration(durationMs)
+                .setInterpolator(Motion.FLUID_OUT)
+                .setUpdateListener(wheelAlphaUpdater)
+                .withEndAction { updateWheelSlotAlpha() }
+                .start()
+        } else {
+            frame.translationY = targetY
+            updateWheelSlotAlpha()
+        }
+    }
+
+    /** 频道列表按上下键：电视端优先在正数第二至倒数第二行间滑移焦点框，到边界后由列表平滑循环滚动接管 */
     private fun stepChannel(delta: Int, rapid: Boolean = false) {
-        if (activeChannels.isEmpty()) return
-        shiftCenterChannel(
+        val count = activeChannels.size
+        if (count == 0) return
+        val slideDurationMs = if (rapid) Motion.WHEEL_RAPID_MS else Motion.WHEEL_STEP_MS
+        val step = stepFloatingFocus(
+            centerIndex = centerChannelIndex,
+            focusOffset = focusSlotOffset,
             delta = delta,
-            animate = true,
-            preview = true,
-            slideDurationMs = if (rapid) Motion.WHEEL_RAPID_MS else Motion.WHEEL_STEP_MS,
-        )
+            count = count,
+            allowCircular = count >= MIN_CIRCULAR_ITEMS,
+            maxFocusOffset = maxTvFocusOffset(),
+        ) ?: return
+        val focusMoved = step.focusOffset != focusSlotOffset
+        centerChannelIndex = step.centerIndex
+        focusSlotOffset = step.focusOffset
+        val target = activeChannels[step.focusedIndex]
+        playingPid = target.pid
+        if (step.wheelDelta != 0) {
+            rotateOrBindWheelSlots(step.wheelDelta)
+            val stepPx = rowHeightPx().toFloat()
+            wheelTrack.animate().cancel()
+            val startOffset = (wheelTrack.translationY + step.wheelDelta * stepPx)
+                .coerceIn(-stepPx * 2f, stepPx * 2f)
+            wheelTrack.translationY = startOffset
+            wheelTrack.animate()
+                .translationY(0f)
+                .setDuration(slideDurationMs)
+                .setInterpolator(Motion.FLUID_OUT)
+                .setUpdateListener(wheelAlphaUpdater)
+                .withEndAction { updateWheelSlotAlpha() }
+                .start()
+        } else {
+            activePlayingIndicators.clear()
+            for (slotIndex in 0 until WHEEL_SLOT_COUNT) {
+                restyleExistingSlot(slotIndex)
+            }
+        }
+        if (focusMoved) {
+            updateFocusFramePosition(animate = true, durationMs = slideDurationMs)
+        }
+        onChannelPreview(target)
     }
 
     private fun shiftCenterChannel(
@@ -902,7 +982,7 @@ class ChannelDrawer(
         if (nextIndex == centerChannelIndex) return
         val actualDelta = if (allowCircular) delta else nextIndex - centerChannelIndex
         centerChannelIndex = nextIndex
-        val target = activeChannels[centerChannelIndex]
+        val target = focusedChannel() ?: activeChannels[centerChannelIndex]
         if (preview) playingPid = target.pid
         rotateOrBindWheelSlots(actualDelta)
         if (animate) {
@@ -1049,11 +1129,24 @@ class ChannelDrawer(
             }
             row.root.translationY = (centerTop + offset * rowH).toFloat()
         }
+        val clampedFocus = focusSlotOffset.coerceIn(-maxTvFocusOffset(), maxTvFocusOffset())
+        val focusClamped = clampedFocus != focusSlotOffset
+        focusSlotOffset = clampedFocus
+        centerFocusFrame?.let { frame ->
+            frame.animate().setUpdateListener(null).cancel()
+            frame.translationY = focusSlotOffset * rowH.toFloat()
+        }
+        if (focusClamped) {
+            activePlayingIndicators.clear()
+            for (slotIndex in 0 until WHEEL_SLOT_COUNT) {
+                restyleExistingSlot(slotIndex)
+            }
+        }
         updateWheelSlotAlpha()
     }
 
     /**
-     * 电视端按距中央的距离叠一层景深：居中行缩略图微放大、非居中行轻降透明度；
+     * 电视端按距当前焦点框的距离叠一层景深：聚焦行缩略图微放大、非聚焦行轻降透明度；
      * 上下边缘统一交给视口顶底的渐变遮罩平滑淡出，避免边缘行整行突兀变黑留下空洞。
      */
     private fun updateWheelSlotAlpha() {
@@ -1063,9 +1156,10 @@ class ChannelDrawer(
         val rowH = rowHeightPx().toFloat()
         val centerTop = (viewportH - rowH) / 2f
         val offsetY = wheelTrack.translationY
+        val focusTop = centerTop + (centerFocusFrame?.translationY ?: (focusSlotOffset * rowH))
         for ((index, slot) in wheelSlots.withIndex()) {
             val top = centerTop + (index - WHEEL_CENTER_SLOT) * rowH + offsetY
-            val distSteps = abs(top - centerTop) / rowH
+            val distSteps = abs(top - focusTop) / rowH
             val proximity = (1f - distSteps).coerceIn(0f, 1f)
             slot.root.alpha = TV_OUTER_ROW_ALPHA + (1f - TV_OUTER_ROW_ALPHA) * proximity
             val thumbScale = 1f + (TV_CENTER_THUMB_SCALE - 1f) * proximity
@@ -1107,6 +1201,9 @@ class ChannelDrawer(
         wheelTrack.translationX = 0f
         wheelTrack.translationY = 0f
         wheelTrack.alpha = 1f
+        focusSlotOffset = 0
+        centerFocusFrame?.animate()?.setUpdateListener(null)?.cancel()
+        centerFocusFrame?.translationY = 0f
         settingsPanel.view.animate().cancel()
         settingsPanel.view.translationX = 0f
         settingsPanel.view.alpha = 1f
@@ -1273,7 +1370,7 @@ class ChannelDrawer(
             return
         }
 
-        val isCenter = slotIndex == WHEEL_CENTER_SLOT
+        val isFocusedSlot = slotIndex == focusedSlotIndex
         val isPlaying = channel.pid == playingPid
         val isFavorite = channel.pid in favoritePidSet
         val showStar = selectOnTap || isFavorite
@@ -1286,8 +1383,8 @@ class ChannelDrawer(
         slot.nameView.setMaxWidthIfChanged(titleMaxWidth(isPlaying, hasStar = showStar))
         syncSlotPlayingBars(slot, isPlaying)
 
-        // 台名与进度条仅在播台标红；电视切分组未换台时居中行以纯白粗体落在静态焦点框内
-        applyChannelRowStyle(slot, isPlaying = isPlaying, isFocused = !selectOnTap && isCenter)
+        // 台名与进度条仅在播台标红；电视切分组未换台时聚焦行以纯白粗体落在弹性焦点框内
+        applyChannelRowStyle(slot, isPlaying = isPlaying, isFocused = !selectOnTap && isFocusedSlot)
 
         val current = ProgramGuide.current(channel.pid, now)
         if (current != null) {
@@ -1313,12 +1410,12 @@ class ChannelDrawer(
     private fun restyleExistingSlot(slotIndex: Int) {
         val slot = wheelSlots[slotIndex]
         val channel = slot.boundChannel ?: return
-        val isCenter = slotIndex == WHEEL_CENTER_SLOT
+        val isFocusedSlot = slotIndex == focusedSlotIndex
         val isPlaying = channel.pid == playingPid
         val showStar = selectOnTap || channel.pid in favoritePidSet
         slot.nameView.setMaxWidthIfChanged(titleMaxWidth(isPlaying, hasStar = showStar))
         syncSlotPlayingBars(slot, isPlaying)
-        applyChannelRowStyle(slot, isPlaying = isPlaying, isFocused = !selectOnTap && isCenter)
+        applyChannelRowStyle(slot, isPlaying = isPlaying, isFocused = !selectOnTap && isFocusedSlot)
     }
 
     private fun syncSlotPlayingBars(slot: ChannelRow, isPlaying: Boolean) {
@@ -1702,7 +1799,9 @@ class ChannelDrawer(
         private const val WHEEL_CENTER_SLOT = 4
         private const val WHEEL_SLOT_COUNT = WHEEL_CENTER_SLOT * 2 + 1
         private const val MIN_CIRCULAR_ITEMS = 5
-        /** 电视端景深层级：居中行缩略图微放大、非居中行轻降透明度，随滚动连续插值 */
+        private const val MAX_TV_FOCUS_OFFSET = 1
+        private const val MIN_FLOATING_FOCUS_ROWS = 4
+        /** 电视端景深层级：聚焦行缩略图微放大、非聚焦行轻降透明度，随焦点与滚动连续插值 */
         private const val TV_OUTER_ROW_ALPHA = 0.72f
         private const val TV_CENTER_THUMB_SCALE = 1.05f
         private const val EDGE_FADE_DP = 28
@@ -1760,6 +1859,56 @@ class ChannelDrawer(
             if (groups.isEmpty()) return 0
             if (hasFavorites) return 0
             return groups.indexOfFirst { it != FAVORITE_GROUP }.takeIf { it >= 0 } ?: 0
+        }
+
+        internal class WheelStepResult(
+            val centerIndex: Int,
+            val focusOffset: Int,
+            val wheelDelta: Int,
+            val focusedIndex: Int,
+        )
+
+        /**
+         * 电视端弹性焦点步进：未到焦点带边界（±[maxFocusOffset]）时只滑移焦点框、列表不动；
+         * 到达正数第二 / 倒数第二行后再继续按，焦点框停在边界并由列表平滑滚动接管。
+         */
+        internal fun stepFloatingFocus(
+            centerIndex: Int,
+            focusOffset: Int,
+            delta: Int,
+            count: Int,
+            allowCircular: Boolean,
+            maxFocusOffset: Int,
+        ): WheelStepResult? {
+            if (count <= 0 || delta == 0) return null
+            val currentFocused = if (allowCircular) {
+                circularIndex(centerIndex, focusOffset, count)
+            } else {
+                (centerIndex + focusOffset).coerceIn(0, count - 1)
+            }
+            val nextFocused = if (allowCircular) {
+                circularIndex(currentFocused, delta, count)
+            } else {
+                (currentFocused + delta).coerceIn(0, count - 1)
+            }
+            if (nextFocused == currentFocused) return null
+            val actualDelta = if (allowCircular) delta else nextFocused - currentFocused
+            val nextOffset = (focusOffset + actualDelta).coerceIn(-maxFocusOffset, maxFocusOffset)
+            val offsetStep = nextOffset - focusOffset
+            val wheelDelta = actualDelta - offsetStep
+            val nextCenter = if (wheelDelta == 0) {
+                centerIndex
+            } else if (allowCircular) {
+                circularIndex(centerIndex, wheelDelta, count)
+            } else {
+                (centerIndex + wheelDelta).coerceIn(0, count - 1)
+            }
+            return WheelStepResult(
+                centerIndex = nextCenter,
+                focusOffset = nextOffset,
+                wheelDelta = wheelDelta,
+                focusedIndex = nextFocused,
+            )
         }
 
         /** 首尾相连的环形下标换算（支持任意正负偏移，结果始终落在 0..size-1）。 */
