@@ -1028,7 +1028,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         // 先去后台把这一路的地址取好，140ms 后真换过去时能省掉取流这一段
         player.prefetch(channel)
         channelIndex = targetIndex
-        showProgramOverlay(channel, direction = delta)
+        showProgramOverlay(channel)
         pendingDrawerSwitchChannel = channel
         handler.removeCallbacks(drawerSwitchRunnable)
         handler.postDelayed(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
@@ -1267,10 +1267,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun switchChannel(delta: Int) {
         if (channelIndex < 0 || channels.size < 2) return
         if (delta != 0) lastSwitchDirection = if (delta < 0) -1 else 1
-        switchToIndex((channelIndex + delta + channels.size) % channels.size, direction = delta)
+        switchToIndex((channelIndex + delta + channels.size) % channels.size)
     }
 
-    private fun switchToIndex(targetIndex: Int, direction: Int = 0) {
+    private fun switchToIndex(targetIndex: Int) {
         val channel = channels.getOrNull(targetIndex) ?: return
         clearPendingInteractionCallbacks()
         cancelDelayedRetry()
@@ -1284,7 +1284,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             loadChannel(channel)
             return
         }
-        showProgramOverlay(channel, direction = direction)
+        showProgramOverlay(channel)
         beginSwitchHint("加载中…")
         player.switch(channel)
     }
@@ -1515,7 +1515,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun showProgramOverlay(
         channel: Channel,
         durationMs: Long = ProgramOverlay.DEFAULT_DURATION_MS,
-        direction: Int = 0,
     ) {
         if (drawerOpen || guideOpen || drawerDragging || guideDragging) return
         hideCardIf(CardKind.TRANSIENT)
@@ -1523,7 +1522,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             channel = channel,
             qualityLabel = currentQualityName,
             durationMs = durationMs,
-            direction = direction,
         )
     }
 

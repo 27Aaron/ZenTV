@@ -156,6 +156,10 @@ internal class ProgramProgressBar(context: Context) : View(context) {
 
     private var idleThumbVisible: Boolean = true
     private var seekable: Boolean = false
+    /** 静息回看圆球显现度（0 = 隐藏，1 = 完整显现）：回看能力就绪或停靠切换时柔和浮现/隐去，避免生硬突闪 */
+    private var idleThumbPresence: Float = 0f
+    private var targetIdleThumbPresence: Float = 0f
+    private var idleThumbAnimator: ValueAnimator? = null
     private var trackColor: Int = TRACK_COLOR
     private val rect = RectF()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -178,14 +182,48 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     fun setIdleThumbVisible(visible: Boolean) {
         if (idleThumbVisible == visible) return
         idleThumbVisible = visible
-        invalidate()
+        syncIdleThumbPresence()
     }
 
-    /** 当前节目能否回看：不可回看的节目不画圆球，直观区分 */
+    /** 当前节目能否回看：不可回看的节目不画圆球，回看节目单异步到达时柔和浮现 */
     fun setSeekable(value: Boolean) {
         if (seekable == value) return
         seekable = value
-        invalidate()
+        syncIdleThumbPresence()
+    }
+
+    private fun syncIdleThumbPresence() {
+        val target = if (seekable && idleThumbVisible) 1f else 0f
+        if (target == targetIdleThumbPresence && (idleThumbAnimator?.isRunning == true || idleThumbPresence == target)) {
+            return
+        }
+        targetIdleThumbPresence = target
+        idleThumbAnimator?.cancel()
+        idleThumbAnimator = null
+        if (!isShown || idleThumbPresence == target) {
+            idleThumbPresence = target
+            invalidate()
+            return
+        }
+        val start = idleThumbPresence
+        idleThumbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = IDLE_THUMB_FADE_MS
+            interpolator = Motion.FLUID_OUT
+            addUpdateListener { anim ->
+                idleThumbPresence = start + (target - start) * anim.animatedFraction
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (idleThumbAnimator === animation) {
+                        idleThumbAnimator = null
+                        idleThumbPresence = target
+                        invalidate()
+                    }
+                }
+            })
+            start()
+        }
     }
 
     /** 正在播出的节目处于回看态时标出真实直播进度；普通直播或已播完节目传 null */
@@ -411,6 +449,10 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         seekPosAnimator = null
         emphasisAnimator?.cancel()
         emphasisAnimator = null
+        idleThumbAnimator?.cancel()
+        idleThumbAnimator = null
+        targetIdleThumbPresence = if (seekable && idleThumbVisible) 1f else 0f
+        idleThumbPresence = targetIdleThumbPresence
         snapPulseAnimator?.cancel()
         snapPulseAnimator = null
         snapPulseScale = 1f
@@ -501,24 +543,29 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             canvas.drawRoundRect(rect, originTickHalfWidth, originTickHalfWidth, fillPaint)
         }
 
-        // 仅支持回看的节目显示圆球（停靠预览态隐藏）；定位态放大带柔和光晕更易瞄准
-        if (activePreview || (seekable && idleThumbVisible)) {
-            val cx = (w * activeFill).coerceIn(curR, (w - curR).coerceAtLeast(curR))
+        // 仅支持回看的节目显示圆球（停靠预览态隐藏）；回看就绪时柔和绽放，定位态放大带柔和光晕更易瞄准
+        val thumbPresence = if (activePreview) 1f else idleThumbPresence.coerceIn(0f, 1f)
+        if (thumbPresence > 0.01f) {
+            val drawR = curR * (IDLE_THUMB_MIN_SCALE + (1f - IDLE_THUMB_MIN_SCALE) * thumbPresence)
+            val cx = (w * activeFill).coerceIn(drawR, (w - drawR).coerceAtLeast(drawR))
             val snapBoost = ((snapPulseScale - 1f) / (LIVE_SNAP_PEAK_SCALE - 1f)).coerceIn(0f, 1f)
             val haloStrength = maxOf(emphasis, snapBoost)
             if (haloStrength > 0.02f) {
                 fillPaint.color = BRAND_RED
-                fillPaint.alpha = (HALO_MAX_ALPHA * haloStrength).roundToInt()
-                canvas.drawCircle(cx, cy, curR + haloExpandPx * haloStrength, fillPaint)
+                fillPaint.alpha = (HALO_MAX_ALPHA * haloStrength * thumbPresence).roundToInt()
+                canvas.drawCircle(cx, cy, drawR + haloExpandPx * haloStrength, fillPaint)
             }
             fillPaint.color = BRAND_RED
-            canvas.drawCircle(cx, cy, curR, fillPaint)
+            fillPaint.alpha = (255f * thumbPresence).roundToInt()
+            canvas.drawCircle(cx, cy, drawR, fillPaint)
             strokePaint.color = THUMB_RING_COLOR
+            strokePaint.alpha = (255f * thumbPresence).roundToInt()
             strokePaint.strokeWidth = thumbRingStroke
-            canvas.drawCircle(cx, cy, curR - thumbRingStroke / 2f, strokePaint)
+            canvas.drawCircle(cx, cy, (drawR - thumbRingStroke / 2f).coerceAtLeast(0f), strokePaint)
             strokePaint.color = THUMB_SHADOW_COLOR
+            strokePaint.alpha = (Color.alpha(THUMB_SHADOW_COLOR) * thumbPresence).roundToInt()
             strokePaint.strokeWidth = thumbShadowStroke
-            canvas.drawCircle(cx, cy, curR + thumbShadowStroke / 2f, strokePaint)
+            canvas.drawCircle(cx, cy, drawR + thumbShadowStroke / 2f, strokePaint)
         }
     }
 
@@ -542,6 +589,8 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         const val SEEK_ENTER_MS = 130L
         const val SEEK_STEP_MS = 95L
         const val SEEK_RETURN_MS = 150L
+        const val IDLE_THUMB_FADE_MS = 160L
+        const val IDLE_THUMB_MIN_SCALE = 0.6f
         const val LIVE_SNAP_PULSE_MS = 160L
         const val LIVE_SNAP_PEAK_SCALE = 1.18f
         const val MIN_SNAP_SCALE = 0.85f
