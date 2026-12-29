@@ -99,7 +99,6 @@ internal class CatchupPanel(
     private class RowHolder(
         val root: LinearLayout,
         val focusBg: GradientDrawable?,
-        val cursorBar: View,
         val timeView: TextView,
         val titleView: TextView,
         val playingBars: PlayingBarsView,
@@ -609,30 +608,18 @@ internal class CatchupPanel(
 
     /**
      * 清晰区分「遥控器当前焦点」与「正在播放/回看」两层状态：
-     * - 电视：焦点行带圆角高亮底 + 左侧红杠 + 粗体（播中为红粗、其余为纯白粗）；
-     *   正在播/回看但非焦点行保持透明底 + 红字 + 音浪，不再和焦点行撞色；
+     * - 电视：焦点行统一使用中性透白圆角焦点框 + 粗体；正在播/回看行用品牌红文字 + 音浪，
+     *   与选台滚轮、设置页保持完全一致的两色语义；
      * - 手机：没有遥控光标，正在看的行红字加粗 + 音浪，其余白字 / 暗灰。
      */
     private fun applyRowStyle(holder: RowHolder, row: Entry.ProgramRow, focused: Boolean) {
-        holder.cursorBar.visibility = when {
-            selectOnTap -> View.GONE
-            focused -> View.VISIBLE
-            else -> View.INVISIBLE
-        }
         holder.focusBg?.let { bg ->
-            when {
-                !focused -> {
-                    bg.setColor(Color.TRANSPARENT)
-                    bg.setStroke(0, Color.TRANSPARENT)
-                }
-                row.active -> {
-                    bg.setColor(FOCUS_ACTIVE_BG)
-                    bg.setStroke(focusStrokePx, FOCUS_ACTIVE_STROKE)
-                }
-                else -> {
-                    bg.setColor(FOCUS_BG)
-                    bg.setStroke(focusStrokePx, FOCUS_STROKE)
-                }
+            if (focused) {
+                bg.setColor(TV_FOCUS_BG)
+                bg.setStroke(focusStrokePx, TV_FOCUS_STROKE)
+            } else {
+                bg.setColor(Color.TRANSPARENT)
+                bg.setStroke(0, Color.TRANSPARENT)
             }
         }
 
@@ -782,10 +769,6 @@ internal class CatchupPanel(
     }
 
     private fun createRowView(): RowHolder {
-        val cursorBar = View(context).apply {
-            background = roundedFill(BRAND_RED, context.dp(2).toFloat())
-            visibility = if (selectOnTap) View.GONE else View.INVISIBLE
-        }
         val timeView = context.singleLineText(timeTextSp(), GRAY_MUTED).apply {
             fontFeatureSettings = "tnum"
         }
@@ -796,7 +779,7 @@ internal class CatchupPanel(
         val statusView = context.singleLineText(statusTextSp(), BRAND_RED_SUB)
         val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
         val timeWidth = context.dp(timeColWidthDp())
-        val focusBg = if (selectOnTap) null else roundedFill(Color.TRANSPARENT, context.dp(FOCUS_BG_RADIUS_DP).toFloat())
+        val focusBg = if (selectOnTap) null else roundedFill(Color.TRANSPARENT, context.dp(TV_FOCUS_RADIUS_DP).toFloat())
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -809,13 +792,6 @@ internal class CatchupPanel(
             setPadding(context.dp(ROW_H_PADDING_DP), vPad, context.dp(ROW_H_PADDING_DP), vPad)
             background = focusBg ?: context.getDrawable(R.drawable.channel_bg)
             attachTouchPressScale(0.97f)
-            addView(
-                cursorBar,
-                LinearLayout.LayoutParams(
-                    context.dp(CURSOR_BAR_W_DP).coerceAtLeast(3),
-                    context.dp(CURSOR_BAR_H_DP),
-                ).apply { marginEnd = context.dp(6) },
-            )
             addView(timeView, LinearLayout.LayoutParams(timeWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(
                 titleView,
@@ -841,7 +817,6 @@ internal class CatchupPanel(
         val holder = RowHolder(
             root = rowRoot,
             focusBg = focusBg,
-            cursorBar = cursorBar,
             timeView = timeView,
             titleView = titleView,
             playingBars = playingBars,
@@ -880,11 +855,6 @@ internal class CatchupPanel(
         private const val DAY_FLIP_SHIFT_DP = 14
         private const val DAY_FLIP_START_ALPHA = 0.65f
         private const val DAY_FLIP_MS = 180L
-        private const val FOCUS_BG_RADIUS_DP = 8
-        private const val FOCUS_BG = 0x2EFFFFFF
-        private const val FOCUS_STROKE = 0x4DFFFFFF
-        private const val FOCUS_ACTIVE_BG = 0x38FF4D4F
-        private const val FOCUS_ACTIVE_STROKE = 0x73FF4D4F
         private const val WATCHING_TEXT = "回看中"
         private const val ON_AIR_TEXT = "正在播"
         private const val UNPLAYABLE_TEXT = "不可回看"
@@ -908,8 +878,6 @@ internal class CatchupPanel(
         private const val TIME_COL_WIDTH_DP = 44
         private const val TV_TIME_COL_WIDTH_DP = 48
         private const val COMPACT_TIME_COL_WIDTH_DP = 40
-        private const val CURSOR_BAR_W_DP = 3
-        private const val CURSOR_BAR_H_DP = 16
         private const val PLAYING_BARS_SIZE_DP = 12
         private const val FIRST_DAY_TOP_PADDING_DP = 6
         private const val DAY_TOP_PADDING_DP = 14

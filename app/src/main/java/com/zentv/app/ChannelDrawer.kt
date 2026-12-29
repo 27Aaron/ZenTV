@@ -157,7 +157,7 @@ class ChannelDrawer(
         gravity = Gravity.CENTER_VERTICAL
     }
     private val groupTabs = ArrayList<GroupTab>()
-    private val tabIndicator: View = cursorBar(context, 0).apply {
+    private val tabIndicator: View = cursorBar(context).apply {
         visibility = View.INVISIBLE
         alpha = 0f
     }
@@ -1909,9 +1909,6 @@ class ChannelDrawer(
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x38FFFFFF
         private const val MINI_FILL_COLOR = 0xD9FFFFFF.toInt()
-        private const val TV_FOCUS_RADIUS_DP = 10
-        private const val TV_FOCUS_BG = 0x1CFFFFFF
-        private const val TV_FOCUS_STROKE = 0x33FFFFFF
         private const val SELECTED_PROGRAM_COLOR = 0xFFF0F0F0.toInt()
         private const val SELECTED_TIME_COLOR = 0xFFB5B5B5.toInt()
         private const val STAR_OUTLINE_COLOR = 0xFF7A7A7A.toInt()
@@ -1935,18 +1932,15 @@ class ChannelDrawer(
         private const val SHORT_BAR_W_DP = 14
         private const val SHORT_BAR_H_DP = 2
 
-        /**
-         * 短底杠（14×2dp、圆头、品牌红）：分组标签下和设置页光标停着的选项下是同一条，
-         * 尺寸和颜色只在这里定一次。默认不显示。
-         */
-        internal fun cursorBar(context: Context, topMargin: Int): View =
+        /** 顶部分组标签短底杠（14×2dp、圆头、品牌红），默认隐藏。 */
+        private fun cursorBar(context: Context): View =
             View(context).apply {
                 background = roundedFill(BRAND_RED, context.dp(2).toFloat())
                 visibility = View.INVISIBLE
                 layoutParams = LinearLayout.LayoutParams(
                     context.dp(SHORT_BAR_W_DP),
                     context.dp(SHORT_BAR_H_DP).coerceAtLeast(3),
-                ).apply { this.topMargin = topMargin }
+                )
             }
 
         /** 收藏分组常驻首位：未指定当前台且尚无收藏时，默认落到首个非空频道分组（央视）而非空白收藏页 */

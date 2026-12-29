@@ -32,6 +32,11 @@ internal const val GRAY_MUTED = 0xFF9A9A9A.toInt()
 internal const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
 internal const val DISABLED_COLOR = 0xFF757575.toInt()
 
+/** 电视端统一焦点胶囊（选台滚轮 / 设置页 / 节目单共用）：始终使用中性透白圆角框，品牌红专用于当前生效/播放项 */
+internal const val TV_FOCUS_RADIUS_DP = 10
+internal const val TV_FOCUS_BG = 0x22FFFFFF
+internal const val TV_FOCUS_STROKE = 0x4DFFFFFF
+
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
 

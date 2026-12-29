@@ -67,7 +67,6 @@ internal class SettingsPanel(
         val root: LinearLayout,
         val label: TextView,
         val detail: TextView,
-        val cursorBar: View,
         /** 「检查更新」这种整行命令项：横向布局，不复用选项格的池子 */
         val action: Boolean = false,
     )
@@ -75,11 +74,11 @@ internal class SettingsPanel(
     private val isTvDevice = context.isTv()
     private val measurePaint = Paint()
     private val edgeFade = BlackEdgeFadeHelper(context.dp(EDGE_FADE_DP))
-    /** TV 端浮游圆角胶囊焦点框：跨格时平滑飞向目标格并融合底色/描边，按确定时轻弹确认脉冲，零 requestLayout */
+    /** TV 端浮游圆角胶囊焦点框：统一中性透白样式，跨格平滑滑行，按确定轻弹确认脉冲，零 requestLayout */
     private val tvFocusPill: FocusPillView? = if (isTvDevice) {
         FocusPillView(
             context,
-            cornerRadiusPx = context.dp(FOCUS_BG_RADIUS_DP).toFloat(),
+            cornerRadiusPx = context.dp(TV_FOCUS_RADIUS_DP).toFloat(),
             strokeWidthPx = context.dp(1).coerceAtLeast(1).toFloat(),
         )
     } else {
@@ -156,6 +155,8 @@ internal class SettingsPanel(
 
     private val cells = ArrayList<OptionCell>()
     private val cellPool = ArrayList<OptionCell>()
+    private val rowHeaders = ArrayList<View?>()
+    private val rowContainers = ArrayList<View>()
     private var updateCell: OptionCell? = null
 
     private var sections: List<Section> = emptyList()
@@ -171,7 +172,6 @@ internal class SettingsPanel(
     private val showAutoStart: Boolean = isTvDevice
     private var focusedEntry: SettingsEntry? = null
     private var focusedIndex = 0
-    private var lastRenderedFocusedIndex = -1
 
     /** 「版本更新」那格下面的一行状态：当前版本 / 正在检查 / 有新版本 / 下载进度 */
     private var updateDetail = ""
@@ -198,7 +198,7 @@ internal class SettingsPanel(
             ),
         )
         scrollView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (isVisible) scrollToFocused()
+            if (isVisible) scrollToFocused(direction = 0, smooth = false)
         }
         content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (isVisible && isTvDevice && !cursorOnTab && tvFocusPill?.isMoving != true) {
@@ -283,7 +283,7 @@ internal class SettingsPanel(
                 } else {
                     applyUpdateDetailToCell()
                     updateCellStates()
-                    postScrollToFocused()
+                    postScrollToFocused(direction = 0, smooth = false)
                 }
             }
             return
@@ -298,6 +298,7 @@ internal class SettingsPanel(
             } else {
                 applyUpdateDetailToCell()
                 updateCellStates()
+                postScrollToFocused(direction = 0, smooth = false)
             }
             onTabCursor(true)
         }
@@ -312,7 +313,7 @@ internal class SettingsPanel(
             if (delta > 0) {
                 setCursorOnTab(false)
                 updateCellStates(animateCursor = true)
-                postScrollToFocused()
+                scrollOrPostToFocused(direction = 0, smooth = true)
             }
             return
         }
@@ -322,6 +323,7 @@ internal class SettingsPanel(
         if (targetRow < 0) {
             setCursorOnTab(true)
             updateCellStates(animateCursor = true)
+            scrollOrPostToFocused(direction = -1, smooth = true)
             return
         }
         if (targetRow !in rows.indices) {
@@ -330,7 +332,7 @@ internal class SettingsPanel(
         }
         val row = rows[targetRow]
         val column = focusedIndex - rows[rowIndex].first
-        setFocus(row.first + column.coerceAtMost(row.last - row.first))
+        setFocus(row.first + column.coerceAtMost(row.last - row.first), direction = delta)
     }
 
     /**
@@ -406,13 +408,13 @@ internal class SettingsPanel(
         onSelected(entry)
     }
 
-    private fun setFocus(index: Int) {
+    private fun setFocus(index: Int, direction: Int = 0) {
         if (index == focusedIndex && !cursorOnTab) return
         focusedIndex = index
         focusedEntry = entries[index]
         setCursorOnTab(false)
         updateCellStates(animateCursor = true)
-        postScrollToFocused()
+        scrollOrPostToFocused(direction = direction, smooth = true)
     }
 
     private fun setCursorOnTab(onTab: Boolean) {
@@ -515,14 +517,13 @@ internal class SettingsPanel(
         content.removeAllViews()
         var index = 0
         for ((sectionIndex, section) in sections.withIndex()) {
-            content.addView(
-                context.panelSectionHeader(
-                    CELL_H_PADDING_DP,
-                    if (sectionIndex == 0) FIRST_SECTION_TOP_PADDING_DP else SECTION_TOP_PADDING_DP,
-                    SECTION_BOTTOM_PADDING_DP,
-                    includePad = true,
-                ).apply { text = section.title },
-            )
+            val headerView = context.panelSectionHeader(
+                CELL_H_PADDING_DP,
+                if (sectionIndex == 0) FIRST_SECTION_TOP_PADDING_DP else SECTION_TOP_PADDING_DP,
+                SECTION_BOTTOM_PADDING_DP,
+                includePad = true,
+            ).apply { text = section.title }
+            content.addView(headerView)
             if (section.entries.isEmpty()) {
                 section.emptyText?.let { tip ->
                     content.addView(context.panelTipText(CELL_H_PADDING_DP, 8, 14, includePad = true).apply { text = tip })
@@ -532,6 +533,7 @@ internal class SettingsPanel(
             var start = 0
             val columns = columnsOf(section)
             while (start < section.entries.size) {
+                val isFirstRowInSection = start == 0
                 val end = minOf(start + columns, section.entries.size)
                 val rowHasDetail = (start until end).any {
                     val e = section.entries[it]
@@ -589,11 +591,13 @@ internal class SettingsPanel(
                     index++
                 }
                 content.addView(row)
+                rowHeaders.add(if (isFirstRowInSection) headerView else null)
+                rowContainers.add(row)
                 start = end
             }
         }
         updateCellStates()
-        postScrollToFocused()
+        postScrollToFocused(direction = 0, smooth = false)
     }
 
     private fun selectRow(index: Int) {
@@ -603,22 +607,10 @@ internal class SettingsPanel(
     }
 
     private fun updateCellStates(animateCursor: Boolean = false) {
-        val prevIndex = lastRenderedFocusedIndex
-        // 手机端纯触摸无遥控光标：不展示选项下的红色短底杠，保持「设置」标签指示一致
         val nextIndex = if (cursorOnTab || !isTvDevice) -1 else focusedIndex
-        lastRenderedFocusedIndex = nextIndex
-        val sameRow = animateCursor &&
-            prevIndex >= 0 &&
-            nextIndex >= 0 &&
-            prevIndex != nextIndex &&
-            rowIndexOf(prevIndex) == rowIndexOf(nextIndex)
-        val prevCell = cells.getOrNull(prevIndex)
-
         for ((index, cell) in cells.withIndex()) {
             val entry = entries.getOrNull(index) ?: continue
-            // 清晰分离「遥控器焦点」与「当前生效」：
-            // 聚焦未生效 = 灰白浮游胶囊框 + 纯白粗体 + 红底杠；聚焦已生效 = 暗红浮游胶囊框 + 红粗体 + 红底杠；
-            // 未聚焦已生效 = 透明底 + 红常规字
+            // 统一两色语义：中性透白浮游胶囊 + 粗体标出遥控器焦点，品牌红专用于当前生效项
             val focused = index == nextIndex
             val active = isActive(entry)
             val color = if (active) BRAND_RED else Color.WHITE
@@ -630,44 +622,6 @@ internal class SettingsPanel(
             Motion.animateTextColor(cell.label, color, animate = animateCursor)
             Motion.animateTextColor(cell.detail, detailColor, animate = animateCursor)
             cell.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
-            val bar = cell.cursorBar
-            if (focused || index == prevIndex || bar.visibility == View.VISIBLE) {
-                bar.animate().cancel()
-            }
-            if (focused) {
-                bar.visibility = View.VISIBLE
-                if (sameRow && prevCell != null && cell.root.width > 0 && prevCell.root.width > 0) {
-                    val startDx = (prevCell.root.left + prevCell.root.width / 2f) -
-                        (cell.root.left + cell.root.width / 2f)
-                    bar.translationX = startDx
-                    bar.scaleX = 1f
-                    bar.alpha = 1f
-                    bar.animate()
-                        .translationX(0f)
-                        .setDuration(Motion.INDICATOR_SLIDE_MS)
-                        .setInterpolator(Motion.FLUID_SPRING)
-                        .start()
-                } else if (animateCursor && prevIndex != nextIndex) {
-                    bar.translationX = 0f
-                    bar.scaleX = 0.45f
-                    bar.alpha = 0f
-                    bar.animate()
-                        .scaleX(1f)
-                        .alpha(1f)
-                        .setDuration(Motion.INDICATOR_FADE_MS)
-                        .setInterpolator(Motion.FLUID_OUT)
-                        .start()
-                } else {
-                    bar.translationX = 0f
-                    bar.scaleX = 1f
-                    bar.alpha = 1f
-                }
-            } else if (bar.visibility != View.INVISIBLE) {
-                bar.translationX = 0f
-                bar.scaleX = 1f
-                bar.alpha = 1f
-                bar.visibility = View.INVISIBLE
-            }
         }
         if (isTvDevice) {
             syncFocusPill(animate = animateCursor)
@@ -684,10 +638,6 @@ internal class SettingsPanel(
             pill.setPillVisible(false, animate = false)
             return
         }
-        val entry = entries.getOrNull(focusedIndex) ?: return
-        val active = isActive(entry)
-        val fillColor = if (active) FOCUS_ACTIVE_BG else FOCUS_BG
-        val strokeColor = if (active) FOCUS_ACTIVE_STROKE else FOCUS_STROKE
         if (!rectInContent(cell.root, focusRectScratch)) {
             cell.root.post { if (isVisible && !cursorOnTab) syncFocusPill(animate = false) }
             return
@@ -695,8 +645,6 @@ internal class SettingsPanel(
         val wasHidden = !pill.isPillVisible
         pill.moveTo(
             target = focusRectScratch,
-            fillColor = fillColor,
-            strokeColor = strokeColor,
             animate = animate && !wasHidden,
         )
         pill.setPillVisible(true, animate = animate && wasHidden)
@@ -754,11 +702,12 @@ internal class SettingsPanel(
         cell.root.scaleY = 1f
         cell.root.translationX = 0f
         cell.root.translationY = 0f
-        cell.cursorBar.animate().cancel()
     }
 
     private fun recycleCells() {
         tvFocusPill?.reset()
+        rowHeaders.clear()
+        rowContainers.clear()
         for (cell in cells) {
             cancelCellAnimations(cell)
             cell.root.setOnClickListener(null)
@@ -786,8 +735,6 @@ internal class SettingsPanel(
         val detail = context.singleLineText(DETAIL_TEXT_SP, GRAY_MUTED, includePad = true).apply {
             gravity = Gravity.CENTER
         }
-        // 短底杠紧跟在主名字下面，和分组标签下那条一样；没有光标的格子也留着位置，光标挪动时行不跳
-        val cursorBar = ChannelDrawer.cursorBar(context, context.dp(BAR_TOP_MARGIN_DP))
         val cellRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -810,15 +757,11 @@ internal class SettingsPanel(
                     topMargin = context.dp(DETAIL_TOP_MARGIN_DP)
                 },
             )
-            addView(cursorBar)
         }
-        return OptionCell(cellRoot, label, detail, cursorBar)
+        return OptionCell(cellRoot, label, detail)
     }
 
-    /**
-     * 「检查更新」命令项：两段文字在同一行内垂直居中对齐，左右两端在 onMeasure 同步对齐上方三列外缘，
-     * 短底杠在 onLayout 水平居中到「检查更新」正下方——消除首帧跳动与双 LayoutChangeListener/post。
-     */
+    /** 「检查更新」命令项：两段文字在同一行内垂直居中对齐，左右两端在 onMeasure 同步对齐上方三列外缘 */
     private fun createUpdateCell(): OptionCell {
         val label = context.singleLineText(actionLabelSp(), Color.WHITE, ellipsizeEnd = true, includePad = true).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -837,7 +780,6 @@ internal class SettingsPanel(
                 },
             )
         }
-        val cursorBar = ChannelDrawer.cursorBar(context, context.dp(BAR_TOP_MARGIN_DP))
         val vPad = context.dp(UPDATE_VERTICAL_PADDING_DP)
         val minHPad = context.dp(CELL_H_PADDING_DP)
         val cellRoot = object : LinearLayout(context) {
@@ -859,21 +801,9 @@ internal class SettingsPanel(
                 }
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
-
-            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-                super.onLayout(changed, l, t, r, b)
-                val barW = cursorBar.measuredWidth
-                val labelW = label.measuredWidth
-                if (barW > 0 && labelW > 0) {
-                    val barLeft = contentRow.left + label.left + ((labelW - barW) / 2).coerceAtLeast(0)
-                    if (cursorBar.left != barLeft) {
-                        cursorBar.layout(barLeft, cursorBar.top, barLeft + barW, cursorBar.bottom)
-                    }
-                }
-            }
         }.apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.START
+            gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             isClickable = true
             isFocusable = false
@@ -884,10 +814,9 @@ internal class SettingsPanel(
                 contentRow,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
-            addView(cursorBar)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        return OptionCell(cellRoot, label, detail, cursorBar, action = true)
+        return OptionCell(cellRoot, label, detail, action = true)
     }
 
     /** 设置页最底部的版本号：直接使用编译期 [BuildConfig.VERSION_NAME]，避免主线程 PackageManager IPC */
@@ -895,27 +824,56 @@ internal class SettingsPanel(
         context.singleLineText(VERSION_TEXT_SP, VERSION_TEXT_COLOR, includePad = true).apply {
             text = "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}"
             gravity = Gravity.CENTER
-            setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(6))
+            setPadding(context.dp(12), context.dp(4), context.dp(12), 0)
         }
 
-    private fun postScrollToFocused() {
-        scrollView.post { scrollToFocused() }
+    private fun postScrollToFocused(direction: Int = 0, smooth: Boolean = true) {
+        scrollView.post { scrollToFocused(direction = direction, smooth = smooth) }
     }
 
-    /** 选中格完整可见就不动；被挡住时把它滚到视口正中 */
-    private fun scrollToFocused() {
-        if (!isVisible || cursorOnTab) return
-        val cell = cells.getOrNull(focusedIndex) ?: return
+    private fun scrollOrPostToFocused(direction: Int, smooth: Boolean) {
+        if (scrollView.height > 0 && content.height > 0) {
+            scrollToFocused(direction = direction, smooth = smooth)
+        } else {
+            postScrollToFocused(direction = direction, smooth = smooth)
+        }
+    }
+
+    /**
+     * 分组前瞻滚动：确保当前焦点所在分组（含上方分组标题）完整可见，
+     * 向上接近顶部时提前把上一层整组滚出、向下接近底部时提前把下一层整组滚出，避免标题或选项被切半。
+     */
+    private fun scrollToFocused(direction: Int = 0, smooth: Boolean = true) {
+        if (!isVisible) return
         val viewportH = scrollView.height
-        val cellH = cell.root.height
-        if (viewportH <= 0 || cellH <= 0) return
-        val top = topInContent(cell.root)
-        val bottom = top + cellH
-        val scrollY = scrollView.scrollY
-        if (top >= scrollY && bottom <= scrollY + viewportH) return
-        val target = top - (viewportH - cellH) / 2
-        val maxScroll = (content.height - viewportH).coerceAtLeast(0)
-        scrollView.smoothScrollTo(0, target.coerceIn(0, maxScroll))
+        val contentH = content.height
+        if (viewportH <= 0 || contentH <= 0 || rowContainers.isEmpty()) return
+        val rowIndex = rowIndexOf(focusedIndex).takeIf { it in rowContainers.indices } ?: return
+        val count = rowContainers.size
+        val tops = IntArray(count)
+        val bottoms = IntArray(count)
+        val bottomBreathPx = context.dp(SCROLL_BOTTOM_BREATH_DP)
+        for (i in 0 until count) {
+            val topView = rowHeaders[i] ?: rowContainers[i]
+            val rowView = rowContainers[i]
+            tops[i] = topInContent(topView)
+            bottoms[i] = (topInContent(rowView) + rowView.height + bottomBreathPx).coerceAtMost(contentH)
+        }
+        val target = computeScrollTargetY(
+            rowTops = tops,
+            rowBottoms = bottoms,
+            focusedRow = rowIndex,
+            direction = direction,
+            currentScrollY = scrollView.scrollY,
+            viewportHeight = viewportH,
+            contentHeight = contentH,
+        )
+        if (target == scrollView.scrollY) return
+        if (smooth) {
+            scrollView.smoothScrollTo(0, target)
+        } else {
+            scrollView.scrollTo(0, target)
+        }
     }
 
     /** 选项格藏在横向行里，top 是相对父容器的，要一路加到 content 才能和滚动位置比 */
@@ -930,7 +888,7 @@ internal class SettingsPanel(
     }
 
     /**
-     * 设置页电视端浮游焦点胶囊：单视图 Canvas 绘制，跨行/跨列平滑插值位置、尺寸与 ARGB 色彩，
+     * 设置页电视端浮游焦点胶囊：单视图 Canvas 绘制，统一中性透白样式，跨行/跨列平滑插值位置与尺寸，
      * 既保证 1/3 列宽与整行「检查更新」切换时圆角零变形，又全程零 requestLayout。
      */
     private class FocusPillView(
@@ -948,8 +906,6 @@ internal class SettingsPanel(
         private var curTop = 0f
         private var curRight = 0f
         private var curBottom = 0f
-        private var curFill = Color.TRANSPARENT
-        private var curStroke = Color.TRANSPARENT
         private var positioned = false
         private var pillVisible = false
         private var visibilityAlpha = 0f
@@ -962,15 +918,13 @@ internal class SettingsPanel(
         val isPillVisible: Boolean get() = pillVisible
         val isMoving: Boolean get() = moveAnimator?.isRunning == true
 
-        fun moveTo(target: RectF, fillColor: Int, strokeColor: Int, animate: Boolean) {
+        fun moveTo(target: RectF, animate: Boolean) {
             moveAnimator?.cancel()
             if (!positioned || !animate || width <= 0) {
                 curLeft = target.left
                 curTop = target.top
                 curRight = target.right
                 curBottom = target.bottom
-                curFill = fillColor
-                curStroke = strokeColor
                 positioned = true
                 invalidate()
                 return
@@ -979,13 +933,11 @@ internal class SettingsPanel(
             val t0 = curTop
             val r0 = curRight
             val b0 = curBottom
-            val f0 = curFill
-            val s0 = curStroke
             val dl = target.left - l0
             val dt = target.top - t0
             val dr = target.right - r0
             val db = target.bottom - b0
-            if (dl == 0f && dt == 0f && dr == 0f && db == 0f && f0 == fillColor && s0 == strokeColor) return
+            if (dl == 0f && dt == 0f && dr == 0f && db == 0f) return
             moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = FOCUS_GLIDE_MS
                 interpolator = Motion.FLUID_SPRING
@@ -995,9 +947,6 @@ internal class SettingsPanel(
                     curTop = t0 + dt * f
                     curRight = r0 + dr * f
                     curBottom = b0 + db * f
-                    val cf = f.coerceIn(0f, 1f)
-                    curFill = blendArgb(f0, fillColor, cf)
-                    curStroke = blendArgb(s0, strokeColor, cf)
                     invalidate()
                 }
                 start()
@@ -1094,9 +1043,9 @@ internal class SettingsPanel(
                 cx + halfW - halfStroke,
                 cy + halfH - halfStroke,
             )
-            fillPaint.color = scaleAlpha(curFill, visibilityAlpha)
+            fillPaint.color = scaleAlpha(TV_FOCUS_BG, visibilityAlpha)
             canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, fillPaint)
-            strokePaint.color = scaleAlpha(curStroke, visibilityAlpha)
+            strokePaint.color = scaleAlpha(TV_FOCUS_STROKE, visibilityAlpha)
             canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, strokePaint)
         }
     }
@@ -1106,12 +1055,41 @@ internal class SettingsPanel(
         private const val FOCUS_CONFIRM_PULSE_MS = 180L
         private const val FOCUS_HIDDEN_SCALE = 0.96f
 
-        private fun blendArgb(from: Int, to: Int, fraction: Float): Int {
-            val a = (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * fraction).roundToInt()
-            val r = (Color.red(from) + (Color.red(to) - Color.red(from)) * fraction).roundToInt()
-            val g = (Color.green(from) + (Color.green(to) - Color.green(from)) * fraction).roundToInt()
-            val b = (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * fraction).roundToInt()
-            return Color.argb(a, r, g, b)
+        /**
+         * 计算设置页分组前瞻目标滚动位置：
+         * - 当前焦点行连同其分组标题永远完整可见；
+         * - 向上挪动（[direction] < 0）接近顶部时，提前把上一层整组（含标题）完整滚出来；
+         * - 向下挪动（[direction] > 0）接近底部时，提前把下一层整组完整滚出来；
+         * - 落到首行回顶 0、末行到底 maxScroll。
+         */
+        internal fun computeScrollTargetY(
+            rowTops: IntArray,
+            rowBottoms: IntArray,
+            focusedRow: Int,
+            direction: Int,
+            currentScrollY: Int,
+            viewportHeight: Int,
+            contentHeight: Int,
+        ): Int {
+            val maxScroll = (contentHeight - viewportHeight).coerceAtLeast(0)
+            if (maxScroll == 0 || focusedRow !in rowTops.indices || viewportHeight <= 0) return 0
+            if (focusedRow == 0) return 0
+            if (focusedRow == rowTops.lastIndex) return maxScroll
+            val groupTop = rowTops[focusedRow]
+            val groupBottom = rowBottoms[focusedRow]
+            val minSafe = (groupBottom - viewportHeight).coerceIn(0, maxScroll)
+            val maxSafe = groupTop.coerceIn(0, maxScroll)
+            if (minSafe > maxSafe) return maxSafe
+            val prevTop = if (focusedRow - 1 == 0) 0 else rowTops[focusedRow - 1]
+            val nextBottom = if (focusedRow + 1 == rowBottoms.lastIndex) contentHeight else rowBottoms[focusedRow + 1]
+            val revealPrevY = prevTop.coerceIn(minSafe, maxSafe)
+            val revealNextY = (nextBottom - viewportHeight).coerceIn(minSafe, maxSafe)
+            return when {
+                direction < 0 -> currentScrollY.coerceIn(minSafe, revealPrevY)
+                direction > 0 -> currentScrollY.coerceIn(revealNextY, maxSafe)
+                revealNextY <= revealPrevY -> currentScrollY.coerceIn(revealNextY, revealPrevY)
+                else -> currentScrollY.coerceIn(minSafe, maxSafe)
+            }
         }
 
         private fun scaleAlpha(color: Int, factor: Float): Int =
@@ -1121,7 +1099,8 @@ internal class SettingsPanel(
                 Color.green(color),
                 Color.blue(color),
             )
-        private const val EDGE_FADE_DP = 18
+        private const val EDGE_FADE_DP = 24
+        private const val SCROLL_BOTTOM_BREATH_DP = 4
         private const val COLUMNS_PER_ROW = 3
         private const val OPTION_TEXT_SP = 18f
         private const val COMPACT_OPTION_TEXT_SP = 14f
@@ -1129,32 +1108,26 @@ internal class SettingsPanel(
         private const val UPDATE_COMPACT_TEXT_SP = 14f
         private const val UPDATE_DETAIL_TEXT_SP = 12f
         private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11f
-        private const val UPDATE_VERTICAL_PADDING_DP = 11
+        private const val UPDATE_VERTICAL_PADDING_DP = 7
         private const val UPDATE_GAP_DP = 12
         private const val COMPACT_COLUMN_WIDTH_DP = 84
         private const val DETAIL_TEXT_SP = 11f
         private const val CELL_H_PADDING_DP = 4
-        private const val CELL_VERTICAL_PADDING_DP = 9
-        private const val CELL_DETAIL_VERTICAL_PADDING_DP = 7
-        private const val BAR_TOP_MARGIN_DP = 4
+        private const val CELL_VERTICAL_PADDING_DP = 6
+        private const val CELL_DETAIL_VERTICAL_PADDING_DP = 5
         private const val DETAIL_ROW_HEIGHT_DP = 15
         private const val DETAIL_TOP_MARGIN_DP = 2
-        private const val FOCUS_BG_RADIUS_DP = 10
-        private const val FOCUS_BG = 0x24FFFFFF
-        private const val FOCUS_STROKE = 0x59FFFFFF
-        private const val FOCUS_ACTIVE_BG = 0x26FF4D4F
-        private const val FOCUS_ACTIVE_STROKE = 0x73FF4D4F
         private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
         private const val BOUNDARY_BUMP_DP = 5
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
-        private const val FIRST_SECTION_TOP_PADDING_DP = 6
-        private const val SECTION_TOP_PADDING_DP = 12
-        private const val SECTION_BOTTOM_PADDING_DP = 4
+        private const val FIRST_SECTION_TOP_PADDING_DP = 2
+        private const val SECTION_TOP_PADDING_DP = 6
+        private const val SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_H_PADDING_DP = 4
-        private const val CONTENT_TOP_PADDING_DP = 4
-        private const val CONTENT_BOTTOM_PADDING_DP = 8
-        private const val ROOT_BOTTOM_PADDING_DP = 8
+        private const val CONTENT_TOP_PADDING_DP = 2
+        private const val CONTENT_BOTTOM_PADDING_DP = 2
+        private const val ROOT_BOTTOM_PADDING_DP = 0
         private const val VERSION_TEXT_SP = 13f
         private const val VERSION_TEXT_COLOR = 0xFF8A8A8A.toInt()
 
