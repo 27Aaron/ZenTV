@@ -4,6 +4,7 @@ import com.qq.taf.jce.CctvJceTestCodec
 import com.qq.taf.jce.JceInputStream
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
 import com.zentv.app.data.AspectMode
+import com.zentv.app.data.Channel
 import com.zentv.app.data.SnapshotDiskCache
 import com.zentv.app.data.SnapshotLoader
 import org.junit.Assert.assertArrayEquals
@@ -227,6 +228,41 @@ class SnapshotAndLayoutTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun lookaheadOffsetsAndWarmupOrderPrioritizeNearScreenAndOtherGroups() {
+        assertArrayEquals(intArrayOf(5, 6, 7, 8, 9, 10), ChannelDrawer.lookaheadOffsets(1))
+        assertArrayEquals(intArrayOf(-5, -6, -7, -8, -9, -10), ChannelDrawer.lookaheadOffsets(-1))
+        assertArrayEquals(intArrayOf(5, -5, 6, -6, 7, -7, 8, -8), ChannelDrawer.lookaheadOffsets(0))
+
+        val cctv = (1..12).map { i -> Channel("CCTV$i", "c$i", "cn$i", "央视") }
+        val sat = (1..12).map { i -> Channel("卫视$i", "s$i", "sn$i", "卫视") }
+        val all = cctv + sat
+
+        val full = PlayerActivity.buildWarmupPids(
+            channels = all,
+            currentPid = "c5",
+            favoritePids = listOf("s10", "missing"),
+            includeAll = true,
+        )
+        assertEquals(all.size, full.size)
+        assertEquals(all.size, full.toSet().size)
+        // 当前台 c5 及前后 4 槽排在最前
+        assertEquals(listOf("c5", "c6", "c4", "c7", "c3", "c8", "c2", "c9", "c1"), full.take(9))
+        // 紧接着是有效收藏和另一分组首屏
+        assertEquals("s10", full[9])
+        assertEquals("s1", full[10])
+
+        val lowRam = PlayerActivity.buildWarmupPids(
+            channels = all,
+            currentPid = "c5",
+            favoritePids = listOf("s9", "s10", "s11", "s12", "c12"),
+            includeAll = false,
+        )
+        assertEquals(20, lowRam.size)
+        assertEquals("c5", lowRam.first())
+        assertTrue("s1" in lowRam)
     }
 
     @Test

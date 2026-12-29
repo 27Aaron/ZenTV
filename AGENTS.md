@@ -76,7 +76,7 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 - `data/CatchupClient.kt`：回看节目单的 JCE 请求（cmdId 24897，单频道单日，带每档的 `playable` 和 7 天窗口）；
   `data/CatchupGuides.kt`：回看节目单的按频道缓存（30 分钟有效期、失败隔 60 秒、在途去重）；
   `data/JceTransport.kt`：JCE 请求共用的信封打包和 POST。
-- `data/SnapshotLoader.kt`：侧边栏节目快照的加载与缓存：降采样到 320×180、按字节计的 3 MB LRU、60 秒静默刷新、相同 URL 并发去重；退后台或内存吃紧时 `trim()` 连缓存和排队任务一起放掉。
+- `data/SnapshotLoader.kt` / `data/SnapshotDiskCache.kt`：侧边栏节目快照的加载与缓存：降采样到 320×180（RGB_565），按设备内存分级 6 MB / 3 MB LRU（普通设备全量 53 个台常驻），独立 1 线程本地读盘快车道 + 4 线程分级网络池（可见冷缺 > 过期静默刷新 > 后台预取，支持预取升优）与 2 MB 本地磁盘缓存（Stale-While-Revalidate，60 秒静默刷新）；退后台或内存吃紧时 `trim()` 放掉内存缓存与排队任务、保留磁盘小缓存以便返回秒出图。
 - `data/PlaybackSettings.kt`：按设备记住解码方式和画面比例（`ysp_prefs` 里的 `decoder_mode` / `aspect_mode`）。
 - `PlayerActivity.kt`：唯一入口和播放页壳子，启动直达上次观看频道（首次为 CCTV1），负责沉浸式全屏、保持亮屏、
   黑色加载遮罩、底部居中的频道卡片、全屏画面按比例铺、遥控器按键与触屏手势、按两次返回退出、自动恢复和重试退避。

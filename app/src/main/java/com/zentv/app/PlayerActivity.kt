@@ -156,6 +156,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         guidePanel?.refresh()
         programOverlay.refresh()
         resolveCatchupTitle()
+        if (isPlaying && !drawerOpen) scheduleSnapshotWarmup()
     }
 
     /** 网络一恢复就重连，不用干等退避计时。回调在系统线程上，转回主线程再动界面 */
@@ -210,6 +211,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 电视全屏单按上下键扫台后的方向预测：出画稳态 1.2 秒后静默预取下一台纯地址 */
     private var lastSwitchDirection = 1
     private val neighborPrefetchRunnable = Runnable { prefetchNextNeighbor() }
+    /** 直播稳定且节目单就绪后后台低优预热缩略图（不与首帧/换台抢网） */
+    private val snapshotWarmupRunnable = Runnable { warmInitialSnapshots() }
 
     /**
      * 回看会话：非空 = 正在放（或正在打开）的一路是回看，流的起点（服务器时间，秒）。
@@ -1912,10 +1915,37 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         // 出画后静默预取当前频道回看节目单（按频道缓存 30 分钟、不轮询），便于立刻判断当前节目能否回看并决定是否显示进度球
         ensureCatchupGuide()
         scheduleDrawerPrewarm()
+        scheduleSnapshotWarmup()
         scheduleStartUpdateCheck()
         scheduleNeighborPrefetch()
         maybeShowTouchGuide()
         updatePipParams()
+    }
+
+    /** 直播出画后延后 400 ms 低优预热选台缩略图（退后台返回时也能从本地磁盘秒热回内存） */
+    private fun scheduleSnapshotWarmup() {
+        if (isFinishing || isDestroyed || !isPlaying || drawerOpen) return
+        handler.removeCallbacks(snapshotWarmupRunnable)
+        handler.postDelayed(snapshotWarmupRunnable, SNAPSHOT_WARMUP_DELAY_MS)
+    }
+
+    private fun warmInitialSnapshots() {
+        if (isFinishing || isDestroyed || !isPlaying || drawerOpen) return
+        val currentPid = (player.channel ?: channels.getOrNull(channelIndex))?.pid.orEmpty()
+        val orderedPids = buildWarmupPids(
+            channels = channels,
+            currentPid = currentPid,
+            favoritePids = Channels.favoritePids(this),
+            includeAll = !SnapshotLoader.isLowRamDevice,
+        )
+        if (orderedPids.isEmpty()) return
+        val now = ProgramGuide.nowSec()
+        val urls = LinkedHashSet<String>(orderedPids.size)
+        for (pid in orderedPids) {
+            val url = ProgramGuide.snapshotUrl(pid, now)
+            if (url.isNotEmpty()) urls.add(url)
+        }
+        if (urls.isNotEmpty()) SnapshotLoader.prefetch(urls)
     }
 
     /** 电视全屏直播稳态后，按最近一次切台方向静默预取下一台纯地址（零分片流量，扫台秒切） */
@@ -2530,6 +2560,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         drawerPrewarmScheduled = false
         handler.removeCallbacks(startUpdateCheckRunnable)
         handler.removeCallbacks(neighborPrefetchRunnable)
+        handler.removeCallbacks(snapshotWarmupRunnable)
         drawerDragging = false
         guideDragging = false
     }
@@ -2575,8 +2606,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
+        private const val SNAPSHOT_WARMUP_DELAY_MS = 400L
         private const val UPDATE_CHECK_DELAY_MS = 8000L
         private const val NEIGHBOR_PREFETCH_DELAY_MS = 1200L
+        private const val WARMUP_GROUP_FIRST_SCREEN = 8
+        private const val WARMUP_LOW_RAM_LIMIT = 20
+        private val WARMUP_CENTER_OFFSETS = intArrayOf(0, 1, -1, 2, -2, 3, -3, 4, -4)
         private const val ASPECT_HINT_DURATION_MS = 2200L
         private const val FAVORITE_HINT_DURATION_MS = 1500L
         private const val LIVE_BACK_HINT_DURATION_MS = 1800L
@@ -2607,6 +2642,72 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val STALLED_TEXT = "当前网络较慢，正在缓冲…"
         private const val PAUSED_TEXT_TV = "播放已暂停，按任意键继续"
         private const val PAUSED_TEXT_TOUCH = "播放已暂停，轻点屏幕继续"
+
+        /**
+         * 生成首帧出画后的缩略图预热顺序（去重）：
+         * 1. 当前台所在分组以当前台为中心的 9 槽（一开侧边栏即 0 ms 满图）；
+         * 2. 收藏与其余分组首屏前 8 台（切到「卫视」/「收藏」直接满图）；
+         * 3. 非低内存设备补齐剩余频道，低内存设备封顶 [WARMUP_LOW_RAM_LIMIT] 防挤爆 3 MB LRU。
+         */
+        internal fun buildWarmupPids(
+            channels: List<Channel>,
+            currentPid: String,
+            favoritePids: List<String>,
+            includeAll: Boolean,
+        ): List<String> {
+            if (channels.isEmpty()) return emptyList()
+            val maxCount = if (includeAll) channels.size else minOf(channels.size, WARMUP_LOW_RAM_LIMIT)
+            val ordered = LinkedHashSet<String>(maxCount)
+            fun addPid(pid: String): Boolean {
+                if (ordered.size >= maxCount) return false
+                ordered.add(pid)
+                return ordered.size < maxCount
+            }
+
+            val byGroup = channels.groupBy { it.group }
+            val currentChannel = channels.firstOrNull { it.pid == currentPid } ?: channels.first()
+            val currentGroupList = byGroup[currentChannel.group].orEmpty()
+            if (currentGroupList.isNotEmpty()) {
+                val centerIdx = currentGroupList.indexOfFirst { it.pid == currentChannel.pid }.coerceAtLeast(0)
+                val size = currentGroupList.size
+                for (offset in WARMUP_CENTER_OFFSETS) {
+                    val idx = if (size >= 5) {
+                        ChannelDrawer.circularIndex(centerIdx, offset, size)
+                    } else {
+                        centerIdx + offset
+                    }
+                    val ch = currentGroupList.getOrNull(idx) ?: continue
+                    if (!addPid(ch.pid)) return ordered.toList()
+                }
+            }
+
+            val validPids = channels.mapTo(HashSet(channels.size)) { it.pid }
+            var favAdded = 0
+            for (pid in favoritePids) {
+                if (favAdded >= WARMUP_GROUP_FIRST_SCREEN) break
+                if (pid !in validPids) continue
+                favAdded++
+                if (!addPid(pid)) return ordered.toList()
+            }
+
+            for ((group, list) in byGroup) {
+                if (group == currentChannel.group) continue
+                val limit = minOf(list.size, WARMUP_GROUP_FIRST_SCREEN)
+                for (i in 0 until limit) {
+                    if (!addPid(list[i].pid)) return ordered.toList()
+                }
+            }
+
+            if (includeAll) {
+                for (ch in currentGroupList) {
+                    if (!addPid(ch.pid)) return ordered.toList()
+                }
+                for (ch in channels) {
+                    if (!addPid(ch.pid)) return ordered.toList()
+                }
+            }
+            return ordered.toList()
+        }
 
         /** 换算当前回看播放时刻：仅当播放器已挂上同一回看流时才叠加播放进度，避免切流在途把旧流时长加歪 */
         internal fun resolveCatchupTimeSec(

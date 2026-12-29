@@ -182,13 +182,13 @@ class ChannelDrawer(
     private val wheelScroller = OverScroller(context, Motion.FLUID_OUT)
     private var wheelFlingActive = false
     private var wheelFlingLastY = 0
+    /** 最近一次滚轮移动方向（+1 向下，-1 向上），用于顺方向前瞻预取缩略图 */
+    private var lastWheelScrollDir = 1
     private val wheelFlingRunnable = object : Runnable {
         override fun run() {
             if (!wheelFlingActive) return
             if (!wheelScroller.computeScrollOffset()) {
-                wheelFlingActive = false
-                wheelTrack.translationY = 0f
-                updateWheelSlotAlpha()
+                onWheelFlingSettled()
                 return
             }
             val currY = wheelScroller.currY
@@ -198,9 +198,7 @@ class ChannelDrawer(
                 advanceWheelBy(dy)
             }
             if (wheelScroller.isFinished) {
-                wheelFlingActive = false
-                wheelTrack.translationY = 0f
-                updateWheelSlotAlpha()
+                onWheelFlingSettled()
             } else {
                 wheelViewport.postOnAnimation(this)
             }
@@ -401,6 +399,15 @@ class ChannelDrawer(
         wheelScroller.abortAnimation()
     }
 
+    /** 惯性滑行落定：补齐滑行中跳过网络的可见槽位，并顺方向预取后续行 */
+    private fun onWheelFlingSettled() {
+        wheelFlingActive = false
+        wheelTrack.translationY = 0f
+        updateWheelSlotAlpha()
+        rebindVisibleThumbnails()
+        prefetchAroundCurrentWheel(direction = lastWheelScrollDir, includeAdjacentGroups = false)
+    }
+
     private fun startWheelFling(velocityY: Float): Boolean {
         val count = activeChannels.size
         if (count < MIN_CIRCULAR_ITEMS || abs(velocityY) < minFlingVelocity) return false
@@ -421,10 +428,12 @@ class ChannelDrawer(
         wheelScroller.startScroll(0, 0, 0, snappedDeltaY, duration)
         wheelFlingLastY = 0
         wheelFlingActive = true
-        if (selectOnTap) {
-            // 落点格位已确定：按包含起甩前偏移的 snappedTotal 算终台并提前预取，滑行途经台不再无效预取
-            val snappedSteps = -(snappedTotal / stepPx).roundToInt()
-            if (snappedSteps != 0) {
+        val snappedSteps = -(snappedTotal / stepPx).roundToInt()
+        if (snappedSteps != 0) {
+            lastWheelScrollDir = if (snappedSteps > 0) 1 else -1
+            // 落点格位在松手瞬间已确定：提前预拉落点整屏缩略图，滑行途经行只吃缓存不抢线程
+            prefetchFlingLandingSnapshots(snappedSteps)
+            if (selectOnTap) {
                 onChannelBrowsed(activeChannels[circularIndex(centerChannelIndex, snappedSteps, count)])
             }
         }
@@ -559,6 +568,8 @@ class ChannelDrawer(
                                     .setUpdateListener(wheelAlphaUpdater)
                                     .withEndAction { updateWheelSlotAlpha() }
                                     .start()
+                                rebindVisibleThumbnails()
+                                prefetchAroundCurrentWheel(direction = lastWheelScrollDir, includeAdjacentGroups = false)
                             }
                         }
                         recycleWheelTracker()
@@ -703,6 +714,7 @@ class ChannelDrawer(
     fun refreshPrograms() {
         if (!isOpen || isSettingsTab) return
         bindWheelSlots()
+        prefetchAroundCurrentWheel(direction = 0, includeAdjacentGroups = true)
     }
 
     /**
@@ -973,6 +985,7 @@ class ChannelDrawer(
         val target = activeChannels[step.focusedIndex]
         playingPid = target.pid
         if (step.wheelDelta != 0) {
+            lastWheelScrollDir = if (step.wheelDelta > 0) 1 else -1
             rotateOrBindWheelSlots(step.wheelDelta)
             val stepPx = rowHeightPx().toFloat()
             wheelTrack.animate().cancel()
@@ -986,6 +999,7 @@ class ChannelDrawer(
                 .setUpdateListener(wheelAlphaUpdater)
                 .withEndAction { updateWheelSlotAlpha() }
                 .start()
+            prefetchAroundCurrentWheel(direction = lastWheelScrollDir, includeAdjacentGroups = false)
         } else {
             activePlayingIndicators.clear()
             for (slotIndex in 0 until WHEEL_SLOT_COUNT) {
@@ -1048,6 +1062,7 @@ class ChannelDrawer(
         }
         if (nextIndex == centerChannelIndex) return
         val actualDelta = if (allowCircular) delta else nextIndex - centerChannelIndex
+        lastWheelScrollDir = if (actualDelta > 0) 1 else -1
         centerChannelIndex = nextIndex
         val target = focusedChannel() ?: activeChannels[centerChannelIndex]
         if (preview) playingPid = target.pid
@@ -1065,6 +1080,9 @@ class ChannelDrawer(
                 .setUpdateListener(wheelAlphaUpdater)
                 .withEndAction { updateWheelSlotAlpha() }
                 .start()
+        }
+        if (!wheelFlingActive) {
+            prefetchAroundCurrentWheel(direction = lastWheelScrollDir, includeAdjacentGroups = false)
         }
         if (preview) {
             onChannelPreview(target)
@@ -1317,6 +1335,9 @@ class ChannelDrawer(
             applyWheelDensity()
             positionWheelSlots()
             bindWheelSlots()
+            if (!empty) {
+                prefetchAroundCurrentWheel(direction = 0, includeAdjacentGroups = true)
+            }
             if (empty) stopProgressTicker() else startProgressTicker()
             enteringView = if (empty) emptyFavoritesView else wheelTrack
         }
@@ -1483,8 +1504,82 @@ class ChannelDrawer(
             slot.timeView.visibility = View.GONE
             slot.progressBar.visibility = View.GONE
         }
-        // 快照地址是按频道的实时截图，每档节目都是同一个；没有「正在播」时也照样有图
-        SnapshotLoader.bind(slot.thumbView, ProgramGuide.snapshotUrl(channel.pid, now))
+        // 快照地址是按频道的实时截图，每档节目都是同一个；没有「正在播」时也照样有图。
+        // 高速惯性滑行中只命中内存/本地磁盘，不新发网络，落定后再补齐可见槽位。
+        SnapshotLoader.bind(
+            slot.thumbView,
+            ProgramGuide.snapshotUrl(channel.pid, now),
+            allowNetwork = !wheelFlingActive,
+        )
+    }
+
+    /** 惯性滑行落定或被手指中途按停后，把当前可见 9 槽的缩略图按高优补齐 */
+    private fun rebindVisibleThumbnails() {
+        if (!isOpen || isSettingsTab || activeChannels.isEmpty()) return
+        val now = ProgramGuide.nowSec()
+        for (slot in wheelSlots) {
+            val pid = slot.boundPid ?: continue
+            SnapshotLoader.bind(slot.thumbView, ProgramGuide.snapshotUrl(pid, now), allowNetwork = true)
+        }
+    }
+
+    /** 惯性甩动起手瞬间预拉落点整屏缩略图，以及落点外侧顺方向 4 行 */
+    private fun prefetchFlingLandingSnapshots(snappedSteps: Int) {
+        val list = activeChannels
+        val count = list.size
+        if (count < MIN_CIRCULAR_ITEMS) return
+        val landingCenter = circularIndex(centerChannelIndex, snappedSteps, count)
+        val dir = if (snappedSteps > 0) 1 else -1
+        val now = ProgramGuide.nowSec()
+        val urls = LinkedHashSet<String>(WHEEL_SLOT_COUNT + FLING_TAIL_PREFETCH_COUNT)
+        for (offset in CENTER_OUT_OFFSETS) {
+            val url = ProgramGuide.snapshotUrl(list[circularIndex(landingCenter, offset, count)].pid, now)
+            if (url.isNotEmpty()) urls.add(url)
+        }
+        for (step in (WHEEL_CENTER_SLOT + 1)..(WHEEL_CENTER_SLOT + FLING_TAIL_PREFETCH_COUNT)) {
+            val url = ProgramGuide.snapshotUrl(list[circularIndex(landingCenter, dir * step, count)].pid, now)
+            if (url.isNotEmpty()) urls.add(url)
+        }
+        if (urls.isNotEmpty()) SnapshotLoader.prefetch(urls)
+    }
+
+    /** 顺着滚动方向预取滚轮外侧邻近行，切分组/开侧边栏时一并预热相邻分组首屏 */
+    private fun prefetchAroundCurrentWheel(direction: Int, includeAdjacentGroups: Boolean) {
+        val list = activeChannels
+        val count = list.size
+        val now = ProgramGuide.nowSec()
+        val urls = LinkedHashSet<String>(16)
+        if (count > 0) {
+            val allowCircular = count >= MIN_CIRCULAR_ITEMS
+            val offsets = lookaheadOffsets(direction)
+            for (offset in offsets) {
+                val idx = if (allowCircular) {
+                    circularIndex(centerChannelIndex, offset, count)
+                } else {
+                    centerChannelIndex + offset
+                }
+                val ch = list.getOrNull(idx) ?: continue
+                val url = ProgramGuide.snapshotUrl(ch.pid, now)
+                if (url.isNotEmpty()) urls.add(url)
+            }
+        }
+        if (includeAdjacentGroups) {
+            val currentGroup = groups.getOrNull(activeGroupIndex)
+            for (groupName in groups) {
+                if (groupName == currentGroup) continue
+                val groupList = if (groupName == FAVORITE_GROUP) {
+                    favoriteChannels()
+                } else {
+                    channelsByGroup[groupName].orEmpty()
+                }
+                val limit = minOf(groupList.size, ADJACENT_GROUP_PREFETCH_COUNT)
+                for (i in 0 until limit) {
+                    val url = ProgramGuide.snapshotUrl(groupList[i].pid, now)
+                    if (url.isNotEmpty()) urls.add(url)
+                }
+            }
+        }
+        if (urls.isNotEmpty()) SnapshotLoader.prefetch(urls)
     }
 
     private fun restyleExistingSlot(slotIndex: Int) {
@@ -1931,6 +2026,11 @@ class ChannelDrawer(
 
         private const val WHEEL_CENTER_SLOT = 4
         private const val WHEEL_SLOT_COUNT = WHEEL_CENTER_SLOT * 2 + 1
+        private const val LOOKAHEAD_DIRECTIONAL_COUNT = 6
+        private const val LOOKAHEAD_BIDIRECTIONAL_EACH = 4
+        private const val FLING_TAIL_PREFETCH_COUNT = 4
+        private const val ADJACENT_GROUP_PREFETCH_COUNT = 7
+        private val CENTER_OUT_OFFSETS = intArrayOf(0, 1, -1, 2, -2, 3, -3, 4, -4)
         private const val MIN_CIRCULAR_ITEMS = 5
         private const val MAX_TV_FOCUS_OFFSET = 1
         private const val MIN_FLOATING_FOCUS_ROWS = 4
@@ -2042,6 +2142,21 @@ class ChannelDrawer(
                 wheelDelta = wheelDelta,
                 focusedIndex = nextFocused,
             )
+        }
+
+        /** 计算滚轮可见槽位（-4..+4）外侧的前瞻偏移列表：有明确方向时向前 6 行，静止/刚开时前后各 4 行交替 */
+        internal fun lookaheadOffsets(direction: Int): IntArray {
+            if (direction != 0) {
+                val sign = if (direction > 0) 1 else -1
+                return IntArray(LOOKAHEAD_DIRECTIONAL_COUNT) { i -> sign * (WHEEL_CENTER_SLOT + 1 + i) }
+            }
+            val out = IntArray(LOOKAHEAD_BIDIRECTIONAL_EACH * 2)
+            for (i in 0 until LOOKAHEAD_BIDIRECTIONAL_EACH) {
+                val dist = WHEEL_CENTER_SLOT + 1 + i
+                out[i * 2] = dist
+                out[i * 2 + 1] = -dist
+            }
+            return out
         }
 
         /** 首尾相连的环形下标换算（支持任意正负偏移，结果始终落在 0..size-1）。 */
