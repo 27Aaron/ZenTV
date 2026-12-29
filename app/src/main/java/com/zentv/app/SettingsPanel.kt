@@ -189,6 +189,8 @@ internal class SettingsPanel(
     private val mediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private var isVisible = false
     private var dirty = true
+    /** 电视端重绘后等下一次布局完成再对齐焦点分组，避免布局尚未测量完时按旧坐标算错滚动位置 */
+    private var pendingTvScrollOnLayout = false
     private var mainTextSp = if (isTvDevice) TV_OPTION_TEXT_SP else PHONE_OPTION_TEXT_SP
     private var lastRootWidth = -1
 
@@ -205,8 +207,15 @@ internal class SettingsPanel(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ),
         )
-        scrollView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (isVisible) scrollToFocused(direction = 0, smooth = false)
+        // 仅电视端在视口尺寸变化或重绘待对齐时重算焦点滚动；
+        // 手机端为自由触控滚动、无遥控焦点框，避免选项切换字重或更新文案触发 relayout 时把列表拽回顶部
+        scrollView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (!isVisible || !isTvDevice) return@addOnLayoutChangeListener
+            val sizeChanged = right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop
+            if (sizeChanged || pendingTvScrollOnLayout) {
+                pendingTvScrollOnLayout = false
+                scrollToFocused(direction = 0, smooth = false)
+            }
         }
         content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (isVisible && isTvDevice && !cursorOnTab && tvFocusPill?.isMoving != true) {
@@ -250,7 +259,7 @@ internal class SettingsPanel(
         currentFn = current
         rebuild()
         dirty = true
-        if (isVisible) render()
+        if (isVisible) render(scrollToFocus = isTvDevice)
     }
 
     fun setDecoderMode(mode: DecoderMode) = applySetting(decoderMode != mode) { decoderMode = mode }
@@ -287,30 +296,29 @@ internal class SettingsPanel(
     }
 
     fun setVisible(visible: Boolean) {
-        if (isVisible == visible) {
-            if (visible) {
-                if (dirty) {
-                    render()
-                } else {
-                    applyUpdateDetailToCell()
-                    updateCellStates()
-                    postScrollToFocused(direction = 0, smooth = false)
-                }
-            }
+        if (!visible) {
+            pendingTvScrollOnLayout = false
+            if (!isVisible) return
+            isVisible = false
+            root.visibility = View.GONE
             return
         }
-        isVisible = visible
-        root.visibility = if (visible) View.VISIBLE else View.GONE
-        if (visible) {
+        val newlyVisible = !isVisible
+        isVisible = true
+        root.visibility = View.VISIBLE
+        if (newlyVisible) {
             // 刚进设置页：光标先停在顶上的「设置」标签上，按往下才进选项格
             cursorOnTab = true
-            if (dirty) {
-                render()
-            } else {
-                applyUpdateDetailToCell()
-                updateCellStates()
-                postScrollToFocused(direction = 0, smooth = false)
-            }
+        }
+        if (dirty) {
+            render(scrollToFocus = isTvDevice)
+        } else {
+            applyUpdateDetailToCell()
+            updateCellStates()
+            if (isTvDevice) postScrollToFocused(direction = 0, smooth = false)
+        }
+        if (newlyVisible) {
+            if (!isTvDevice) scrollView.scrollTo(0, 0)
             onTabCursor(true)
         }
     }
@@ -531,7 +539,7 @@ internal class SettingsPanel(
         }
     }
 
-    private fun render() {
+    private fun render(scrollToFocus: Boolean = isTvDevice) {
         dirty = false
         recycleCells()
         content.removeAllViews()
@@ -611,7 +619,10 @@ internal class SettingsPanel(
             }
         }
         updateCellStates()
-        postScrollToFocused(direction = 0, smooth = false)
+        if (scrollToFocus) {
+            pendingTvScrollOnLayout = true
+            postScrollToFocused(direction = 0, smooth = false)
+        }
     }
 
     private fun selectRow(index: Int) {
