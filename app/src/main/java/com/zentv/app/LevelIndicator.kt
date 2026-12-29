@@ -12,6 +12,7 @@ import android.os.Looper
 import android.util.TypedValue
 import android.view.View
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -60,7 +61,20 @@ internal class LevelIndicator(context: Context) : View(context) {
     private val barH = dpF(BAR_HEIGHT_DP).coerceAtLeast(2f)
     private val barRadius = barH / 2f
     private val barLeft = sidePad + iconR * 2f + dpF(ICON_BAR_GAP_DP)
-    private val valueSlotGap = dpF(VALUE_SLOT_WIDTH_DP) + dpF(BAR_VALUE_GAP_DP)
+    private val valueSlotWidth = maxOf(
+        dpF(VALUE_SLOT_WIDTH_DP),
+        valuePaint.measureText("100%"),
+        valuePaint.measureText("静音"),
+    )
+    private val valueSlotGap = valueSlotWidth + dpF(BAR_VALUE_GAP_DP)
+    private val desiredWidthPx = maxOf(
+        dp(WIDTH_DP),
+        ceil(barLeft + dpF(MIN_BAR_WIDTH_DP) + valueSlotGap + sidePad).toInt(),
+    )
+    private val desiredHeightPx = maxOf(
+        dp(HEIGHT_DP),
+        ceil(valuePaint.fontMetrics.descent - valuePaint.fontMetrics.ascent + dpF(16f)).toInt(),
+    )
 
     private val pill = RectF()
     private val barTrack = RectF()
@@ -84,7 +98,7 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(dp(WIDTH_DP), dp(HEIGHT_DP))
+        setMeasuredDimension(desiredWidthPx, desiredHeightPx)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -270,6 +284,7 @@ internal class LevelIndicator(context: Context) : View(context) {
         const val ICON_BAR_GAP_DP = 10f
         const val BAR_VALUE_GAP_DP = 8f
         const val VALUE_SLOT_WIDTH_DP = 28f
+        const val MIN_BAR_WIDTH_DP = 84f
         const val BAR_HEIGHT_DP = 4f
         const val HIDE_DELAY_MS = 900L
         const val ENTRY_SCALE = 0.94f

@@ -165,7 +165,11 @@ internal fun Context.panelTipText(
     topPadDp: Int,
     bottomPadDp: Int,
     includePad: Boolean = false,
-): TextView = singleLineText(15f, GRAY_MUTED, includePad = includePad).apply {
+): TextView = TextView(this).apply {
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+    setTextColor(GRAY_MUTED)
+    if (!includePad) includeFontPadding = false
+    setLineSpacing(0f, 1.35f)
     setPadding(dp(hPadDp), dp(topPadDp), dp(hPadDp), dp(bottomPadDp))
 }
 

@@ -3,6 +3,7 @@ package com.zentv.app
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -25,6 +26,7 @@ import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.ProgramGuide
 import java.util.Calendar
 import java.util.TimeZone
+import kotlin.math.ceil
 
 /**
  * 右侧「节目单」页：当前频道的 7 天可回看节目列表（数据由 [GuidePanel] 从 CatchupGuides 取）。
@@ -40,6 +42,7 @@ internal class CatchupPanel(
 ) {
 
     private val selectOnTap = !context.isTv()
+    private val measurePaint = Paint()
     private val liveRowTitle: CharSequence = SpannableStringBuilder("● 回到直播").apply {
         setSpan(ForegroundColorSpan(BRAND_RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }.let(::SpannedString)
@@ -747,6 +750,17 @@ internal class CatchupPanel(
         else -> TIME_COL_WIDTH_DP
     }
 
+    /** 兼容系统大字号（sp）：常规字号保持既定列宽，调大字号时按实际数字宽度自动拓宽防止裁切 */
+    private fun timeColWidthPx(): Int {
+        measurePaint.textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            timeTextSp(),
+            context.resources.displayMetrics,
+        )
+        val measured = ceil(maxOf(measurePaint.measureText("00:00"), measurePaint.measureText("现在"))).toInt()
+        return maxOf(context.dp(timeColWidthDp()), measured + context.dp(4))
+    }
+
     private fun titleTextSp(): Float = when {
         compact -> COMPACT_TITLE_TEXT_SP
         !selectOnTap -> TV_TITLE_TEXT_SP
@@ -769,7 +783,7 @@ internal class CatchupPanel(
         }
         val statusView = context.singleLineText(statusTextSp(), BRAND_RED_SUB)
         val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
-        val timeWidth = context.dp(timeColWidthDp())
+        val timeWidth = timeColWidthPx()
         val focusBg = if (selectOnTap) null else tvFocusCardDrawable(context).apply { alpha = 0 }
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -827,7 +841,7 @@ internal class CatchupPanel(
         val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
         holder.root.setPadding(context.dp(ROW_H_PADDING_DP), vPad, context.dp(ROW_H_PADDING_DP), vPad)
         holder.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, timeTextSp())
-        val width = context.dp(timeColWidthDp())
+        val width = timeColWidthPx()
         (holder.timeView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             if (lp.width != width) {
                 lp.width = width

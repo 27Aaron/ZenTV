@@ -353,6 +353,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         ) {
             updatePreviewBounds(shrunk = true)
         }
+        updateChannelCardInset()
         (levelIndicator.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             val targetTop = dp(LEVEL_INDICATOR_TOP_DP) + top
             if (lp.topMargin != targetTop) {
@@ -697,16 +698,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         root.addView(pauseScrim, fullScreenParams())
         root.addView(cover, fullScreenParams())
         root.addView(touchController.createOverlayView(), fullScreenParams())
-        root.addView(
-            levelIndicator,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-            ).apply {
-                topMargin = dp(LEVEL_INDICATOR_TOP_DP) + cutoutTop
-            },
-        )
         drawerHost = FrameLayout(this).apply {
             // 横屏时屏幕边缘的挖孔（刘海、前摄开孔）可能正压在侧边栏/节目单上，把安全区交出去避让。
             // 画面本身仍然铺满整屏，不避让。
@@ -727,6 +718,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         guideHost = FrameLayout(this)
         root.addView(guideHost, fullScreenParams())
         root.addView(programOverlay.view, fullScreenParams())
+        // 放在 programOverlay 之上，避免全屏浮层显示时亮度/音量药丸被顶栏羽化黑遮罩压暗
+        root.addView(
+            levelIndicator,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            ).apply {
+                topMargin = dp(LEVEL_INDICATOR_TOP_DP) + cutoutTop
+            },
+        )
         root.addView(
             channelCard,
             FrameLayout.LayoutParams(
@@ -734,7 +736,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM,
             ).apply {
-                bottomMargin = dp(40)
+                bottomMargin = dp(CHANNEL_CARD_BOTTOM_DP) + cutoutBottom
             },
         )
         return root
@@ -768,13 +770,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         handler.removeCallbacks(hideTouchGuideRunnable)
         val guide = touchGuide ?: createPillTextView(15f, hPadDp = 20, vPadDp = 9).also {
             it.text = TOUCH_GUIDE_TEXT
+            val safeH = dp(TOUCH_GUIDE_H_MARGIN_DP)
+            val rootW = rootView.width.takeIf { w -> w > 0 } ?: resources.displayMetrics.widthPixels
+            it.maxWidth = (rootW - cutoutLeft - cutoutRight - safeH * 2).coerceAtLeast(dp(200))
             rootView.addView(
                 it,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.CENTER,
-                ),
+                ).apply {
+                    leftMargin = safeH + cutoutLeft / 2
+                    rightMargin = safeH + cutoutRight / 2
+                },
             )
             touchGuide = it
         }
@@ -1696,14 +1704,37 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (durationMs > 0) handler.postDelayed(hideCardRunnable, durationMs)
     }
 
-    /** 打开/收起左右面板时卡片也要跟着换基准位置：让出面板宽度的一半，收起时回到整屏居中 */
+    /**
+     * 打开/收起左右面板或安全区变化时同步卡片定位：
+     * - 面板展开时抬高到停靠底栏上方，避免压住节目标题与进度条，并在另一侧画幅内严格居中；
+     * - 限制最大宽度并留出安全边距，防止长文案贴边或溢出到侧栏上。
+     */
     private fun updateChannelCardInset() {
-        val targetLeft = if (drawerOpen) (channelDrawer?.panelWidth ?: 0) / 2 else 0
-        val targetRight = if (guideOpen) (guidePanel?.panelWidth ?: 0) / 2 else 0
+        val safeH = dp(CHANNEL_CARD_H_MARGIN_DP)
+        val drawerW = if (drawerOpen) channelDrawer?.panelWidth ?: 0 else 0
+        val guideW = if (guideOpen) guidePanel?.panelWidth ?: 0 else 0
+        val leftBound = if (drawerW > 0) drawerW else cutoutLeft
+        val rightBound = if (guideW > 0) guideW else cutoutRight
+        // FrameLayout.CENTER_HORIZONTAL 的水平偏移为 leftMargin - rightMargin，取边界一半即可在 [leftBound, W - rightBound] 严格居中
+        val targetLeft = leftBound / 2 + safeH
+        val targetRight = rightBound / 2 + safeH
+        val baseBottomDp = when {
+            drawerW > 0 || guideW > 0 -> {
+                if (isTelevision) TV_CHANNEL_CARD_DOCKED_BOTTOM_DP else CHANNEL_CARD_DOCKED_BOTTOM_DP
+            }
+            else -> CHANNEL_CARD_BOTTOM_DP
+        }
+        val targetBottom = dp(baseBottomDp) + cutoutBottom
+        val rootW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val maxW = (rootW - leftBound - rightBound - safeH * 2).coerceAtLeast(dp(160))
+        if (channelCard.maxWidth != maxW) {
+            channelCard.maxWidth = maxW
+        }
         (channelCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            if (lp.leftMargin != targetLeft || lp.rightMargin != targetRight) {
+            if (lp.leftMargin != targetLeft || lp.rightMargin != targetRight || lp.bottomMargin != targetBottom) {
                 lp.leftMargin = targetLeft
                 lp.rightMargin = targetRight
+                lp.bottomMargin = targetBottom
                 channelCard.layoutParams = lp
             }
         }
@@ -2498,6 +2529,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val TOAST_PILL_COLOR = 0xE00E0E10.toInt()
         private const val TOAST_PILL_STROKE_COLOR = 0x29FFFFFF
         private const val TOAST_PILL_RADIUS_DP = 22
+        private const val CHANNEL_CARD_BOTTOM_DP = 40
+        private const val CHANNEL_CARD_DOCKED_BOTTOM_DP = 104
+        private const val TV_CHANNEL_CARD_DOCKED_BOTTOM_DP = 108
+        private const val CHANNEL_CARD_H_MARGIN_DP = 16
+        private const val TOUCH_GUIDE_H_MARGIN_DP = 24
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L

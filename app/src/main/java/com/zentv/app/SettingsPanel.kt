@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.text.Layout
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -18,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.AutoStartMode
@@ -797,6 +799,7 @@ internal class SettingsPanel(
         }
         val vPad = context.dp(if (isTvDevice) TV_UPDATE_V_PAD_DP else PHONE_UPDATE_V_PAD_DP)
         val minHPad = context.dp(HEADER_H_PADDING_DP)
+        val gapPx = context.dp(UPDATE_GAP_DP)
         val cellRoot = object : LinearLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -807,9 +810,21 @@ internal class SettingsPanel(
                         mainTextSp,
                         context.resources.displayMetrics,
                     )
-                    val inset = ((colWidth - measurePaint.measureText("关闭")) / 2f)
+                    val alignedInset = ((colWidth - measurePaint.measureText("关闭")) / 2f)
                         .toInt()
                         .coerceAtLeast(minHPad)
+                    val labelW = Layout.getDesiredWidth(label.text, label.paint)
+                    val detailW = if (detail.visibility == View.VISIBLE && detail.text.isNotEmpty()) {
+                        Layout.getDesiredWidth(detail.text, detail.paint) + gapPx
+                    } else {
+                        0f
+                    }
+                    val inset = computeUpdateHorizontalInset(
+                        rowWidthPx = width,
+                        alignedInsetPx = alignedInset,
+                        minInsetPx = minHPad,
+                        neededContentWidthPx = ceil(labelW + detailW).toInt(),
+                    )
                     if (paddingLeft != inset || paddingRight != inset) {
                         setPadding(inset, vPad, inset, vPad)
                     }
@@ -1131,6 +1146,20 @@ internal class SettingsPanel(
                 revealNextY <= revealPrevY -> currentScrollY.coerceIn(revealNextY, revealPrevY)
                 else -> currentScrollY.coerceIn(minSafe, maxSafe)
             }
+        }
+
+        /**
+         * 「检查更新」行双侧对称内边距：文案放得下时精确对齐上方三列首尾文字，
+         * 在小屏或长状态提示下对称退让至 [minInsetPx]，避免把版本或更新状态截成省略号。
+         */
+        internal fun computeUpdateHorizontalInset(
+            rowWidthPx: Int,
+            alignedInsetPx: Int,
+            minInsetPx: Int,
+            neededContentWidthPx: Int,
+        ): Int {
+            val fitInset = ((rowWidthPx - neededContentWidthPx) / 2).coerceAtLeast(minInsetPx)
+            return minOf(alignedInsetPx, fitInset).coerceAtLeast(minInsetPx)
         }
 
         private fun scaleAlpha(color: Int, factor: Float): Int =

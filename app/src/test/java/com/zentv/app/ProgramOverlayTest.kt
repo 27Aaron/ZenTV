@@ -212,4 +212,14 @@ class ProgramOverlayTest {
         val futureEdge = Program("刚开播", startAt = now + 5L, durationSec = 1800L)
         assertEquals(now + 5L, ProgramOverlay.resolveSeekTargetForFraction(futureEdge, 0.5f, now))
     }
+
+    @Test
+    fun titleMaxWidthPreservesBadgesInNarrowDockedHeader() {
+        // 窄停靠态：剩余空间 76px 低于旧 80px 下限但高于 40px 可读底线，应让位给右侧画质/回看标签
+        assertEquals(76, ProgramOverlay.computeTitleMaxWidth(availPx = 232, reservedPx = 156, minTitlePx = 40))
+        // 极端窄屏：守住最小可读宽度，且不超过总可用宽
+        assertEquals(40, ProgramOverlay.computeTitleMaxWidth(availPx = 180, reservedPx = 156, minTitlePx = 40))
+        assertEquals(30, ProgramOverlay.computeTitleMaxWidth(availPx = 30, reservedPx = 20, minTitlePx = 40))
+        assertEquals(0, ProgramOverlay.computeTitleMaxWidth(availPx = 0, reservedPx = 20, minTitlePx = 40))
+    }
 }

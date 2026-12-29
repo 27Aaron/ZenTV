@@ -350,7 +350,7 @@ class ProgramOverlay(private val context: Context) {
                         measureChildWithMargins(statusBadgeView, widthMeasureSpec, 0, heightMeasureSpec, 0)
                         reserved += statusBadgeView.measuredWidth + context.dp(8)
                     }
-                    val cap = (avail - reserved).coerceAtLeast(context.dp(80))
+                    val cap = computeTitleMaxWidth(avail, reserved, context.dp(MIN_TITLE_WIDTH_DP))
                     if (channelNameView.maxWidth != cap) channelNameView.maxWidth = cap
                 }
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -484,7 +484,7 @@ class ProgramOverlay(private val context: Context) {
             setOnTouchListener { v, ev -> handleBarTouch(v, ev) }
         }
 
-        seekLabelView = context.singleLineText(NEXT_TEXT_SP, TIME_TEXT_COLOR).apply {
+        seekLabelView = context.singleLineText(NEXT_TEXT_SP, TIME_TEXT_COLOR, ellipsizeEnd = true).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             visibility = View.GONE
@@ -2096,6 +2096,7 @@ class ProgramOverlay(private val context: Context) {
         private const val HOME_LINGER_MS = 1000L
 
         private const val MIN_DOCKED_WIDTH_DP = 240
+        private const val MIN_TITLE_WIDTH_DP = 40
         private const val FULL_H_PADDING_DP = 32
         private const val TV_FULL_H_PADDING_DP = 40
         private const val COMPACT_INNER_PADDING_DP = 18
@@ -2317,6 +2318,13 @@ class ProgramOverlay(private val context: Context) {
             val elapsed = nowSec - startAt
             if (elapsed !in 0L..<durationSec) return 1f
             return (elapsed.toDouble() / durationSec.toDouble()).toFloat().coerceIn(0f, 1f)
+        }
+
+        /** 顶栏频道名上限：优先保住右侧画质/状态胶囊不被顶出视野，仅在极窄空间下守住最小可读宽度 */
+        internal fun computeTitleMaxWidth(availPx: Int, reservedPx: Int, minTitlePx: Int): Int {
+            if (availPx <= 0) return 0
+            val remaining = availPx - reservedPx
+            return remaining.coerceAtLeast(minOf(minTitlePx, availPx))
         }
 
         /** 起止时间段，如 `20:30 - 22:00`。 */

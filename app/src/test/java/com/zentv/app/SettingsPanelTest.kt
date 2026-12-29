@@ -120,4 +120,38 @@ class SettingsPanelTest {
         // 第 2 组是 170..250，minSafe = 250 - 120 = 130, maxSafe = 170, prevTop = 90 -> 夹到 130（完整保留 170..250）
         assertEquals(130, target)
     }
+
+    @Test
+    fun updateRowInsetAlignsWhenSpaciousAndRelaxesSymmetricallyWhenTight() {
+        // 宽屏放得下：严格保持与上方三列对齐的 35px 内边距
+        assertEquals(
+            35,
+            SettingsPanel.computeUpdateHorizontalInset(
+                rowWidthPx = 315,
+                alignedInsetPx = 35,
+                minInsetPx = 10,
+                neededContentWidthPx = 219,
+            ),
+        )
+        // 小屏长状态文案：对称缩进退让至 11px，保留完整文案不截断
+        assertEquals(
+            11,
+            SettingsPanel.computeUpdateHorizontalInset(
+                rowWidthPx = 201,
+                alignedInsetPx = 20,
+                minInsetPx = 10,
+                neededContentWidthPx = 179,
+            ),
+        )
+        // 超长报错：不低于最小外距 10px
+        assertEquals(
+            10,
+            SettingsPanel.computeUpdateHorizontalInset(
+                rowWidthPx = 201,
+                alignedInsetPx = 20,
+                minInsetPx = 10,
+                neededContentWidthPx = 240,
+            ),
+        )
+    }
 }
