@@ -538,22 +538,8 @@ internal class SettingsPanel(
         var index = 0
         val sectionTopDp = if (isTvDevice) TV_SECTION_TOP_PADDING_DP else PHONE_SECTION_TOP_PADDING_DP
         val sectionBottomDp = if (isTvDevice) TV_SECTION_BOTTOM_PADDING_DP else PHONE_SECTION_BOTTOM_PADDING_DP
-        val dividerTopPx = context.dp(if (isTvDevice) TV_DIVIDER_TOP_MARGIN_DP else PHONE_DIVIDER_TOP_MARGIN_DP)
         val headerHPadDp = headerHorizontalPaddingDp()
-        val dividerInsetPx = context.dp(headerHPadDp)
         for ((sectionIndex, section) in sections.withIndex()) {
-            if (sectionIndex > 0) {
-                content.addView(
-                    View(context).apply {
-                        setBackgroundColor(SECTION_DIVIDER_COLOR)
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
-                            topMargin = dividerTopPx
-                            marginStart = dividerInsetPx
-                            marginEnd = dividerInsetPx
-                        }
-                    },
-                )
-            }
             val headerView = context.panelSectionHeader(
                 headerHPadDp,
                 if (sectionIndex == 0) FIRST_SECTION_TOP_PADDING_DP else sectionTopDp,
@@ -561,6 +547,7 @@ internal class SettingsPanel(
                 includePad = false,
             ).apply {
                 text = section.title
+                letterSpacing = SECTION_HEADER_LETTER_SPACING
                 setTextColor(SECTION_HEADER_COLOR)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTvDevice) TV_SECTION_TEXT_SP else PHONE_SECTION_TEXT_SP)
             }
@@ -867,7 +854,7 @@ internal class SettingsPanel(
             // 手机端补足底部留白，使左下角版本号与右侧「下一档」落齐同一水平基线，呼应电视端观感
             setPadding(
                 context.dp(12),
-                context.dp(if (isTvDevice) 6 else 4),
+                context.dp(if (isTvDevice) TV_FOOTER_TOP_PADDING_DP else PHONE_FOOTER_TOP_PADDING_DP),
                 context.dp(12),
                 context.dp(if (isTvDevice) 0 else PHONE_FOOTER_BOTTOM_PADDING_DP),
             )
@@ -1175,47 +1162,47 @@ internal class SettingsPanel(
                 Color.green(color),
                 Color.blue(color),
             )
-        private const val EDGE_FADE_DP = 24
-        private const val SCROLL_BOTTOM_BREATH_DP = 4
+        private const val EDGE_FADE_DP = 32
+        private const val SCROLL_BOTTOM_BREATH_DP = 16
         private const val COLUMNS_PER_ROW = 3
-        private const val SECTION_DIVIDER_COLOR = 0x12FFFFFF
-        private const val SECTION_HEADER_COLOR = 0xFF7A7A7A.toInt()
+        private const val SECTION_HEADER_COLOR = 0xFF7D7D7D.toInt()
+        private const val SECTION_HEADER_LETTER_SPACING = 0.06f
         private const val OPTION_TEXT_COLOR = 0xFFEBEBEB.toInt()
-        private const val TV_SECTION_TEXT_SP = 12f
-        private const val PHONE_SECTION_TEXT_SP = 11f
-        private const val TV_OPTION_TEXT_SP = 17f
-        private const val PHONE_OPTION_TEXT_SP = 14.5f
-        private const val COMPACT_OPTION_TEXT_SP = 13.5f
-        private const val TV_UPDATE_OPTION_TEXT_SP = 15.5f
-        private const val PHONE_UPDATE_OPTION_TEXT_SP = 14f
-        private const val UPDATE_COMPACT_TEXT_SP = 13.5f
-        private const val TV_UPDATE_DETAIL_TEXT_SP = 12f
-        private const val PHONE_UPDATE_DETAIL_TEXT_SP = 11f
-        private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11f
+        private const val TV_SECTION_TEXT_SP = 13f
+        private const val PHONE_SECTION_TEXT_SP = 12f
+        private const val TV_OPTION_TEXT_SP = 17.5f
+        private const val PHONE_OPTION_TEXT_SP = 15.5f
+        private const val COMPACT_OPTION_TEXT_SP = 14f
+        private const val TV_UPDATE_OPTION_TEXT_SP = 16f
+        private const val PHONE_UPDATE_OPTION_TEXT_SP = 15f
+        private const val UPDATE_COMPACT_TEXT_SP = 14f
+        private const val TV_UPDATE_DETAIL_TEXT_SP = 13f
+        private const val PHONE_UPDATE_DETAIL_TEXT_SP = 12f
+        private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11.5f
         private const val HEADER_H_PADDING_DP = 10
         private const val CELL_H_PADDING_DP = 4
-        private const val TV_CELL_V_PAD_DP = 5
-        private const val PHONE_CELL_V_PAD_DP = 5
-        private const val TV_UPDATE_V_PAD_DP = 5
-        private const val PHONE_UPDATE_V_PAD_DP = 5
-        private const val UPDATE_GAP_DP = 12
+        private const val TV_CELL_V_PAD_DP = 10
+        private const val PHONE_CELL_V_PAD_DP = 10
+        private const val TV_UPDATE_V_PAD_DP = 11
+        private const val PHONE_UPDATE_V_PAD_DP = 11
+        private const val UPDATE_GAP_DP = 14
         private const val COMPACT_COLUMN_WIDTH_DP = 80
         private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
         private const val BOUNDARY_BUMP_DP = 4
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
-        private const val FIRST_SECTION_TOP_PADDING_DP = 1
-        private const val TV_SECTION_TOP_PADDING_DP = 3
-        private const val PHONE_SECTION_TOP_PADDING_DP = 3
-        private const val TV_SECTION_BOTTOM_PADDING_DP = 2
-        private const val PHONE_SECTION_BOTTOM_PADDING_DP = 0
-        private const val TV_DIVIDER_TOP_MARGIN_DP = 2
-        private const val PHONE_DIVIDER_TOP_MARGIN_DP = 1
+        private const val FIRST_SECTION_TOP_PADDING_DP = 2
+        private const val TV_SECTION_TOP_PADDING_DP = 22
+        private const val PHONE_SECTION_TOP_PADDING_DP = 18
+        private const val TV_SECTION_BOTTOM_PADDING_DP = 6
+        private const val PHONE_SECTION_BOTTOM_PADDING_DP = 4
         private const val TV_CONTENT_H_PADDING_DP = 4
-        private const val TV_CONTENT_TOP_PADDING_DP = 2
-        private const val TV_CONTENT_BOTTOM_PADDING_DP = 4
-        private const val PHONE_CONTENT_TOP_PADDING_DP = 1
-        private const val PHONE_CONTENT_BOTTOM_PADDING_DP = 2
+        private const val TV_CONTENT_TOP_PADDING_DP = 10
+        private const val TV_CONTENT_BOTTOM_PADDING_DP = 20
+        private const val PHONE_CONTENT_TOP_PADDING_DP = 8
+        private const val PHONE_CONTENT_BOTTOM_PADDING_DP = 16
+        private const val TV_FOOTER_TOP_PADDING_DP = 10
+        private const val PHONE_FOOTER_TOP_PADDING_DP = 8
         private const val PHONE_FOOTER_BOTTOM_PADDING_DP = 10
         private const val TV_VERSION_TEXT_SP = 12.5f
         private const val PHONE_VERSION_TEXT_SP = 11.5f
