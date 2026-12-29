@@ -30,10 +30,22 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.drm.DrmSessionManager
+import androidx.media3.exoplayer.hls.HlsExtractorFactory
+import androidx.media3.exoplayer.hls.HlsMediaChunkExtractor
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.metadata.MetadataOutput
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorInput
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.text.SubtitleParser
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.extractor.ts.TsExtractor
 import com.zentv.app.data.Channel
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.Http
@@ -461,7 +473,31 @@ class NativePlayer(
 
     init {
         val appContext = context.applicationContext
-        val renderersFactory = DefaultRenderersFactory(appContext)
+        val renderersFactory = object : DefaultRenderersFactory(appContext) {
+            override fun buildTextRenderers(
+                context: Context,
+                output: TextOutput,
+                outputLooper: Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>,
+            ) = Unit
+
+            override fun buildMetadataRenderers(
+                context: Context,
+                output: MetadataOutput,
+                outputLooper: Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>,
+            ) = Unit
+
+            override fun buildCameraMotionRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>,
+            ) = Unit
+
+            override fun buildImageRenderers(out: ArrayList<Renderer>) = Unit
+        }
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector(codecSelector)
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -480,9 +516,52 @@ class NativePlayer(
                 return super.getRetryDelayMsFor(loadErrorInfo)
             }
         }
-        // 只拉 HLS(m3u8)，用 HlsMediaSource.Factory 省去 DefaultMediaSourceFactory 的反射探测；
-        // 调小直播起播和最大缓冲，加快换台出画，也降低老盒子内存占用
+        // DLNA 直播与回看分片都是纯 MPEG-TS：直包 TsExtractor 省去首片多格式嗅探与虚假 CEA-608 字幕轨开销，
+        // 并配合三参 ExoPlayer.Builder 切断 DefaultExtractorsFactory / 字幕 / fMP4 / MP3 / DRM 死依赖；
+        // 调小直播起播和最大缓冲，加快换台出画，也降低老盒子内存占用；
         // 数据源带回看拦截：普通直播时纯透传，回看时改写播放列表（见 CatchupDataSource）
+        val tsExtractorFactory = HlsExtractorFactory { _, format, muxedCaptionFormats, timestampAdjuster, _, _, _ ->
+            var flags = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM
+            val codecs = format.codecs
+            if (!codecs.isNullOrEmpty()) {
+                if (!MimeTypes.containsCodecsCorrespondingToMimeType(codecs, MimeTypes.AUDIO_AAC)) {
+                    flags = flags or DefaultTsPayloadReaderFactory.FLAG_IGNORE_AAC_STREAM
+                }
+                if (!MimeTypes.containsCodecsCorrespondingToMimeType(codecs, MimeTypes.VIDEO_H264)) {
+                    flags = flags or DefaultTsPayloadReaderFactory.FLAG_IGNORE_H264_STREAM
+                }
+            }
+            val captionFormats = if (muxedCaptionFormats != null) {
+                flags = flags or DefaultTsPayloadReaderFactory.FLAG_OVERRIDE_CAPTION_DESCRIPTORS
+                muxedCaptionFormats
+            } else {
+                emptyList()
+            }
+            val tsExtractor = TsExtractor(
+                TsExtractor.MODE_HLS,
+                TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
+                SubtitleParser.Factory.UNSUPPORTED,
+                timestampAdjuster,
+                DefaultTsPayloadReaderFactory(flags, captionFormats),
+                TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
+            )
+            object : HlsMediaChunkExtractor {
+                private val positionHolder = PositionHolder()
+                override fun init(extractorOutput: ExtractorOutput) = tsExtractor.init(extractorOutput)
+                override fun read(extractorInput: ExtractorInput): Boolean =
+                    tsExtractor.read(extractorInput, positionHolder) == Extractor.RESULT_CONTINUE
+                override fun isPackedAudioExtractor(): Boolean = false
+                override fun isReusable(): Boolean = true
+                override fun recreate(): HlsMediaChunkExtractor =
+                    throw IllegalStateException("TsExtractor is reusable")
+                override fun onTruncatedSegmentParsed() = tsExtractor.seek(0L, 0L)
+            }
+        }
+        val mediaSourceFactory = HlsMediaSource.Factory(catchupDataSourceFactory)
+            .setExtractorFactory(tsExtractorFactory)
+            .setDrmSessionManagerProvider { DrmSessionManager.DRM_UNSUPPORTED }
+            .setLoadErrorHandlingPolicy(fastFailAuthPolicy)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 LIVE_MIN_BUFFER_MS,
@@ -491,12 +570,8 @@ class NativePlayer(
                 LIVE_REBUFFER_MS,
             )
             .build()
-        player = ExoPlayer.Builder(appContext, renderersFactory)
+        player = ExoPlayer.Builder(appContext, renderersFactory, mediaSourceFactory)
             .setLooper(Looper.getMainLooper())
-            .setMediaSourceFactory(
-                HlsMediaSource.Factory(catchupDataSourceFactory)
-                    .setLoadErrorHandlingPolicy(fastFailAuthPolicy),
-            )
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(

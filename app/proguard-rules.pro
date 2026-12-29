@@ -37,3 +37,8 @@
 -assumenosideeffects class androidx.media3.common.util.Log {
     public static void d(...);
 }
+
+# 消除 HlsMediaSource.Factory.<init> 对 HlsExtractorFactory.DEFAULT 的死默认读取（紧接着被 setExtractorFactory 覆盖）
+-assumenosideeffects class androidx.media3.exoplayer.hls.HlsExtractorFactory {
+    public static final androidx.media3.exoplayer.hls.HlsExtractorFactory DEFAULT return null;
+}
