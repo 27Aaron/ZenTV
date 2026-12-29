@@ -491,6 +491,9 @@ class ProgramOverlay(private val context: Context) {
         programRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            // 显式关闭基线对齐并锁定单行 CJK 最小高度，防止纯英文/数字节目名与中文节目名切换时行高和纵向对齐跳动
+            isBaselineAligned = false
+            minimumHeight = (programTitleView.textSize * PROGRAM_ROW_MIN_HEIGHT_RATIO).roundToInt()
             addView(
                 programTitleView,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
@@ -567,6 +570,7 @@ class ProgramOverlay(private val context: Context) {
         subBarSlot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             minimumHeight = subRowHeight
             clipChildren = false
             addView(
@@ -721,7 +725,16 @@ class ProgramOverlay(private val context: Context) {
             return
         }
         reveal()
-        if (wasShown && !docked && direction != 0 && prevPid != null && prevPid != channel.pid) {
+        // 仅在浮层已稳定全显（未在进出或停靠过渡中）时做切台微滑入，避免与 bottomBar/leftHeader 位移叠加错位
+        if (wasShown &&
+            !docked &&
+            dockAnimator?.isRunning != true &&
+            infoAlpha >= 0.99f &&
+            root.alpha >= 0.99f &&
+            direction != 0 &&
+            prevPid != null &&
+            prevPid != channel.pid
+        ) {
             animateChannelSwitchMotion(direction)
         } else {
             resetChannelSwitchMotion()
@@ -731,38 +744,54 @@ class ProgramOverlay(private val context: Context) {
 
     private fun animateChannelSwitchMotion(direction: Int) {
         val shift = (if (direction > 0) 1f else -1f) * channelSwitchSlidePx
+        // 顶栏整组 leftHeader 同步位移（频道名与画质/状态胶囊始终齐平），仅频道名做淡入避免干扰状态呼吸动画
+        leftHeader.animate().cancel()
+        leftHeader.translationY = shift
+        leftHeader.animate()
+            .translationY(0f)
+            .setDuration(CHANNEL_SWITCH_MS)
+            .setInterpolator(Motion.FLUID_OUT)
+            .start()
         channelNameView.animate().cancel()
-        channelNameView.translationY = shift
         channelNameView.alpha = CHANNEL_SWITCH_START_ALPHA
         channelNameView.animate()
-            .translationY(0f)
             .alpha(1f)
             .setDuration(CHANNEL_SWITCH_MS)
             .setInterpolator(Motion.FLUID_OUT)
             .start()
-        programRow.animate().cancel()
-        if (programRow.visibility == View.VISIBLE) {
-            programRow.translationY = shift
-            programRow.alpha = CHANNEL_SWITCH_START_ALPHA
-            programRow.animate()
+        animateSwitchTextRow(programRow, shift)
+        animateSwitchTextRow(nextProgramView, shift)
+    }
+
+    private fun animateSwitchTextRow(target: View, shift: Float) {
+        target.animate().cancel()
+        if (target.visibility == View.VISIBLE) {
+            target.translationY = shift
+            target.alpha = CHANNEL_SWITCH_START_ALPHA
+            target.animate()
                 .translationY(0f)
                 .alpha(1f)
                 .setDuration(CHANNEL_SWITCH_MS)
                 .setInterpolator(Motion.FLUID_OUT)
                 .start()
         } else {
-            programRow.translationY = 0f
-            programRow.alpha = 1f
+            target.translationY = 0f
+            target.alpha = 1f
         }
     }
 
     private fun resetChannelSwitchMotion() {
+        leftHeader.animate().cancel()
+        leftHeader.translationY = 0f
         channelNameView.animate().cancel()
         channelNameView.translationY = 0f
         channelNameView.alpha = 1f
         programRow.animate().cancel()
         programRow.translationY = 0f
         programRow.alpha = 1f
+        nextProgramView.animate().cancel()
+        nextProgramView.translationY = 0f
+        nextProgramView.alpha = 1f
     }
 
     fun setCutoutInsets(left: Int, top: Int, right: Int, bottom: Int) {
@@ -800,6 +829,7 @@ class ProgramOverlay(private val context: Context) {
 
     private fun syncPersistentHeader(clock: Boolean, speed: Boolean) {
         cancelInfoAnimation()
+        resetChannelSwitchMotion()
         // 切换常显前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
         topBar.animate().cancel()
         bottomBar.animate().cancel()
@@ -1208,6 +1238,7 @@ class ProgramOverlay(private val context: Context) {
         if (channel != null && hasRoomWhenDocked()) {
             currentChannel = channel
             loadingHint = null
+            resetChannelSwitchMotion()
             render()
             reveal()
             scheduleAutoHide(0L)
@@ -1229,6 +1260,7 @@ class ProgramOverlay(private val context: Context) {
         docked = true
         dockDragging = true
         cancelDockAnimation()
+        resetChannelSwitchMotion()
         setDockLayout(0, 1f)
         render()
         reveal()
@@ -1859,12 +1891,15 @@ class ProgramOverlay(private val context: Context) {
                 renderedProgramTitle = current.title
                 programTitleView.text = Typography.format(current.title)
             }
-            // seek 模式里右侧时间位让给操作提示，别被 15 秒的定时刷新盖回去
-            val timeText = if (seekActive && isTvDevice) {
+            // seek 模式里右侧时间位让给操作提示，别被 15 秒的定时刷新盖回去；
+            // 纯数字时间段无下伸部，微调 +1dp 视觉下沉与左侧中文节目名光学居中齐平
+            val showingSeekHint = seekActive && isTvDevice
+            val timeText = if (showingSeekHint) {
                 SEEK_HINT_TV
             } else {
                 formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
             }
+            programTimeView.translationY = if (showingSeekHint) 0f else context.resources.displayMetrics.density
             if (renderedProgramTime != timeText) {
                 renderedProgramTime = timeText
                 programTimeView.text = timeText
@@ -2222,9 +2257,11 @@ class ProgramOverlay(private val context: Context) {
 
         private const val CHANNEL_TEXT_SP = 21f
         private const val BAR_SLIDE_DP = 12
-        private const val CHANNEL_SWITCH_SLIDE_DP = 10
+        /** 切台微位移控制在 5dp（进度条上方净距 10dp 的一半），绝不碰触红轨与圆球 */
+        private const val CHANNEL_SWITCH_SLIDE_DP = 5
         private const val CHANNEL_SWITCH_MS = 180L
-        private const val CHANNEL_SWITCH_START_ALPHA = 0.35f
+        private const val CHANNEL_SWITCH_START_ALPHA = 0.45f
+        private const val PROGRAM_ROW_MIN_HEIGHT_RATIO = 1.45f
         private const val STATUS_PULSE_MS = 1200L
         private const val CLOCK_TEXT_SP = 19f
         private const val TV_SPEED_TEXT_SP = 9.2f

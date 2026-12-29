@@ -1097,8 +1097,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             channelIndex = targetIdx
             commitChannelSwitch(channel)
             showProgramOverlay(channel)
-        } else if (targetIdx != channelIndex || !isPlaying) {
-            // 手机上点选后侧边栏不收起，顶部信息立刻跟过去，不用等出画
+        } else if (targetIdx != channelIndex || !isPlaying || catchupStreamStartAtSec != null) {
+            // 先清掉旧台回看态再更新停靠浮层，避免手机点选新台时首帧短暂错显旧回看节目与时间
+            clearCatchupState()
             if (drawerOpen) {
                 programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
             }

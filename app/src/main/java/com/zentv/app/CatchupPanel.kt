@@ -1195,6 +1195,7 @@ internal class CatchupPanel(
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             isClickable = true
             isFocusable = false
             layoutParams = AbsListView.LayoutParams(
