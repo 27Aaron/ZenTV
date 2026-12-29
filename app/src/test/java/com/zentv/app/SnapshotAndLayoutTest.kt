@@ -336,4 +336,16 @@ class SnapshotAndLayoutTest {
         // 平板/大屏扣完挖孔仍宽于阈值，维持常规密度
         assertFalse(EdgeDrawerPanel.isCompactWidth(panelWidthPx = 390, outerCutoutPx = 42, thresholdPx = threshold))
     }
+
+    @Test
+    fun resolveCatchupTimeSecIgnoresStalePlayerPositionDuringSwitch() {
+        assertNull(PlayerActivity.resolveCatchupTimeSec(null, null, 3600L))
+        // 直播（playerStartSec=null，已播 1 小时）切回看在途：不能把直播播放时长加到新回看起点上
+        assertEquals(10_000L, PlayerActivity.resolveCatchupTimeSec(10_000L, null, 3600L))
+        // 旧回看切新回看在途：不能叠加旧回看已播时长
+        assertEquals(20_000L, PlayerActivity.resolveCatchupTimeSec(20_000L, 10_000L, 1200L))
+        // 播放器已挂上当前回看流：正常累加播放位置，负值保护为 0
+        assertEquals(20_045L, PlayerActivity.resolveCatchupTimeSec(20_000L, 20_000L, 45L))
+        assertEquals(20_000L, PlayerActivity.resolveCatchupTimeSec(20_000L, 20_000L, -5L))
+    }
 }

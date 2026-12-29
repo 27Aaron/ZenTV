@@ -1844,15 +1844,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelDrawer?.setDefinitions(definitions, currentFn)
         programOverlay.updateQuality(currentQualityName)
 
-        val applied = definitions.firstOrNull { it.fn == currentFn }
-        if (applied == null || AudioCapability.isPlayable(applied)) return
-        val fallback = definitions.firstOrNull {
-            it.fn == YspClient.DEFAULT_DEFN && AudioCapability.isPlayable(it)
-        } ?: definitions.firstOrNull { AudioCapability.isPlayable(it) }
+        val fallbackFn = AudioCapability.pickPlayableFallback(definitions, currentFn) ?: return
         val channel = channels.getOrNull(channelIndex)
-        if (fallback != null && channel != null && fallback.fn != player.defn) {
-            Log.w(TAG, "quality $currentFn can't be played on this device, fall back to ${fallback.fn}")
-            player.setDefn(fallback.fn)
+        if (channel != null && fallbackFn != player.defn) {
+            Log.w(TAG, "quality $currentFn can't be played on this device, fall back to $fallbackFn")
+            player.setDefn(fallbackFn)
             loadChannel(channel)
         }
     }
@@ -2176,10 +2172,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    /** 当前回看实际播到的时刻（服务器时间，秒）；普通直播为 null */
-    private fun currentCatchupTimeSec(): Long? = catchupStreamStartAtSec?.let { start ->
-        (player.catchupStartAtSec ?: start) + player.currentPositionSec.coerceAtLeast(0L)
-    }
+    /** 当前回看实际播到的时刻（服务器时间，秒）；普通直播为 null，切流在途时不叠加旧流播放时长 */
+    private fun currentCatchupTimeSec(): Long? = resolveCatchupTimeSec(
+        sessionStartSec = catchupStreamStartAtSec,
+        playerStartSec = player.catchupStartAtSec,
+        playerPositionSec = player.currentPositionSec,
+    )
 
     /** 重连、退后台之前把已播到的位置折进回看起点：以播放器真实流基址为准，保证多次调用幂等不重复累加 */
     private fun foldCatchupPosition() {
@@ -2378,6 +2376,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         } else {
             hideSystemBars()
             updatePreviewBounds(shrunk = false)
+            programOverlay.restorePersistentHeaderIfNeeded()
             updatePipParams()
         }
     }
@@ -2571,6 +2570,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val STALLED_TEXT = "网络有点慢，正在加载…"
         private const val PAUSED_TEXT_TV = "画面已暂停，按任意键继续"
         private const val PAUSED_TEXT_TOUCH = "画面已暂停，轻点屏幕继续"
+
+        /** 换算当前回看播放时刻：仅当播放器已挂上同一回看流时才叠加播放进度，避免切流在途把旧流时长加歪 */
+        internal fun resolveCatchupTimeSec(
+            sessionStartSec: Long?,
+            playerStartSec: Long?,
+            playerPositionSec: Long,
+        ): Long? {
+            val start = sessionStartSec ?: return null
+            return if (playerStartSec != null && playerStartSec == start) {
+                start + playerPositionSec.coerceAtLeast(0L)
+            } else {
+                start
+            }
+        }
 
         /** 判断取流错误是否属于服务端因版权/停播拒绝下发直播信号（网络本身正常） */
         internal fun isCopyrightRestricted(reason: String): Boolean {

@@ -792,6 +792,12 @@ class ProgramOverlay(private val context: Context) {
         syncPersistentHeader(clock = clockPersistent, speed = effective)
     }
 
+    /** 退出画中画等从整层隐藏回到全屏时，恢复仍处于开启状态的常显时钟或常显网速 */
+    fun restorePersistentHeaderIfNeeded() {
+        if (!hasPersistentHeader || isShown || root.visibility == View.VISIBLE) return
+        syncPersistentHeader(clock = clockPersistent, speed = speedPersistent)
+    }
+
     private fun syncPersistentHeader(clock: Boolean, speed: Boolean) {
         cancelInfoAnimation()
         // 切换常显前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
