@@ -53,4 +53,14 @@ class ChannelDrawerTest {
         assertEquals(0, ChannelDrawer.circularIndex(0, -5, 1))
         assertEquals(0, ChannelDrawer.circularIndex(0, -5, 0))
     }
+
+    @Test
+    fun defaultGroupIndexSkipsEmptyFavoritesTab() {
+        val groups = listOf("收藏", "央视", "卫视")
+        // 常驻「收藏」页在无收藏时跳过下标 0，默认落到「央视」
+        assertEquals(1, ChannelDrawer.defaultGroupIndex(groups, hasFavorites = false))
+        assertEquals(0, ChannelDrawer.defaultGroupIndex(groups, hasFavorites = true))
+        assertEquals(0, ChannelDrawer.defaultGroupIndex(listOf("收藏"), hasFavorites = false))
+        assertEquals(0, ChannelDrawer.defaultGroupIndex(emptyList(), hasFavorites = false))
+    }
 }

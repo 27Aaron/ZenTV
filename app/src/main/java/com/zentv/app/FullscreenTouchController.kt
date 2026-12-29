@@ -18,8 +18,8 @@ import kotlin.math.roundToInt
  * 手机端全屏触屏手势控制器（电视无触屏，不会走入这条路径）：
  * - 左半屏上下滑调亮度、右半屏上下滑调音量，居中显示 [LevelIndicator]；
  * - 向右横滑跟手拉出左侧选台栏（左边缘 32dp 留给系统返回手势）；
- * - 右半屏向左横滑跟手拉出右侧节目单（右边缘 32dp 留给系统返回手势）；
- * - 单击显隐节目浮层/开侧栏，双击循环切换画面比例（适应 / 裁剪 / 拉伸）。
+ * - 向左横滑跟手拉出右侧节目单（覆盖右侧 75% 区域，右边缘 32dp 留给系统返回手势）；
+ * - 单击显隐节目浮层/开侧栏，双击在适应 / 铺满间切换画面比例。
  */
 internal class FullscreenTouchController(
     private val activity: Activity,
@@ -152,9 +152,9 @@ internal class FullscreenTouchController(
                                     TOUCH_PANEL
                                 }
 
-                                // 右半屏往中间滑出节目单；贴着屏幕右边缘那一小条留给系统返回手势
+                                // 放宽左滑起手范围至右侧 75% 区域；贴着屏幕右边缘那一小条留给系统返回手势
                                 dx < 0f && abs(dx) > abs(dy) * VERTICAL_DOMINANCE &&
-                                    downX >= v.width / 2f && downX <= v.width - verticalEdgeGuard -> {
+                                    downX >= v.width * 0.25f && downX <= v.width - verticalEdgeGuard -> {
                                     levelIndicator.hide()
                                     dragStartX = event.x
                                     dragStartY = event.y

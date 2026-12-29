@@ -846,7 +846,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     if (seekActive) {
                         val nowMs = SystemClock.uptimeMillis()
                         if (event.repeatCount == 0) {
-                            // 空闲回看态快速连按两下右键（≤350ms）：取消刚触发的 +10s 预览，直接展开右侧节目单
+                            // 空闲回看态快速连按两下右键（≤480ms）：取消刚触发的 +10s 预览，直接展开右侧节目单
                             if (direction > 0 &&
                                 seekEnteredByRightAtMs > 0L &&
                                 nowMs - seekEnteredByRightAtMs <= DOUBLE_TAP_KEY_MS
@@ -1133,19 +1133,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.setClockPersistent(clockMode == ClockMode.ALWAYS)
     }
 
-    /** 手机全屏双击循环切换画面比例，并弹出轻提示胶囊 */
+    /** 手机全屏双击在「适应 / 铺满」两种等比无变形模式间切换（拉伸留在设置页），并弹出轻提示胶囊 */
     private fun cycleAspectMode() {
-        val next = when (aspectMode) {
-            AspectMode.FIT -> AspectMode.CROP
-            AspectMode.CROP -> AspectMode.STRETCH
-            AspectMode.STRETCH -> AspectMode.FIT
-        }
+        val next = if (aspectMode == AspectMode.CROP) AspectMode.FIT else AspectMode.CROP
         selectAspectMode(next)
-        val label = when (next) {
-            AspectMode.FIT -> "适应"
-            AspectMode.CROP -> "铺满"
-            AspectMode.STRETCH -> "拉伸"
-        }
+        val label = if (next == AspectMode.FIT) "适应" else "铺满"
         showChannelCard("画面比例：$label", CardKind.TRANSIENT, ASPECT_HINT_DURATION_MS)
     }
 
@@ -2454,13 +2446,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         /** 遥控器左右键停手后多久自动起播（按确定键可不等延迟立刻起播） */
         private const val SEEK_AUTO_COMMIT_MS = 1_400L
         /** 空闲回看态连按两下右键展开右侧节目单的判定窗口（毫秒） */
-        private const val DOUBLE_TAP_KEY_MS = 350L
+        private const val DOUBLE_TAP_KEY_MS = 480L
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
         private const val UPDATE_CHECK_DELAY_MS = 8000L
-        private const val ASPECT_HINT_DURATION_MS = 1600L
+        private const val ASPECT_HINT_DURATION_MS = 2200L
         private const val FAVORITE_HINT_DURATION_MS = 1500L
         private const val LIVE_BACK_HINT_DURATION_MS = 1800L
         /** Android 画中画比例限制为 1/2.39 .. 2.39，稍微收紧防浮点越界 */

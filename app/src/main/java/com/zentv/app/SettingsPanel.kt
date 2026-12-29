@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -71,6 +72,13 @@ internal class SettingsPanel(
     private val isTvDevice = context.isTv()
     private val measurePaint = Paint()
     private val edgeFade = BlackEdgeFadeHelper(context.dp(EDGE_FADE_DP))
+    /** TV 端焦点选项格共用的圆角胶囊框：仅赋给当前 focused 格，切勿多格共享 */
+    private val tvFocusDrawable: GradientDrawable? = if (isTvDevice) {
+        roundedFill(Color.TRANSPARENT, context.dp(FOCUS_BG_RADIUS_DP).toFloat())
+    } else {
+        null
+    }
+    private val focusStrokePx: Int = context.dp(1).coerceAtLeast(1)
 
     private val content = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -568,13 +576,26 @@ internal class SettingsPanel(
 
         for ((index, cell) in cells.withIndex()) {
             val entry = entries.getOrNull(index) ?: continue
-            // 光标停在标签上时选项格里没有光标，只剩生效中的红字
+            // 清晰分离「遥控器焦点」与「当前生效」：
+            // 聚焦未生效 = 灰白胶囊框 + 纯白粗体 + 红底杠；聚焦已生效 = 暗红胶囊框 + 红粗体 + 红底杠；
+            // 未聚焦已生效 = 透明底 + 红常规字
             val focused = index == nextIndex
             val active = isActive(entry)
-            val color = if (focused || active) BRAND_RED else Color.WHITE
+            if (isTvDevice) {
+                if (focused) {
+                    tvFocusDrawable?.apply {
+                        setColor(if (active) FOCUS_ACTIVE_BG else FOCUS_BG)
+                        setStroke(focusStrokePx, if (active) FOCUS_ACTIVE_STROKE else FOCUS_STROKE)
+                    }
+                    if (cell.root.background !== tvFocusDrawable) cell.root.background = tvFocusDrawable
+                } else if (cell.root.background != null) {
+                    cell.root.background = null
+                }
+            }
+            val color = if (active) BRAND_RED else Color.WHITE
             val detailColor = when {
-                entry is SettingsEntry.Update -> if (active) BRAND_RED else GRAY_MUTED
-                focused || active -> BRAND_RED
+                active -> BRAND_RED
+                focused -> DETAIL_FOCUSED_COLOR
                 else -> GRAY_MUTED
             }
             Motion.animateTextColor(cell.label, color, animate = animateCursor)
@@ -663,6 +684,7 @@ internal class SettingsPanel(
     private fun recycleCells() {
         for (cell in cells) {
             cancelCellAnimations(cell)
+            if (isTvDevice && cell.root.background != null) cell.root.background = null
             cell.root.setOnClickListener(null)
             // 格子还挂在上一轮的横向行里，不摘下来下次 addView 会报「已经有父容器」
             (cell.root.parent as? ViewGroup)?.removeView(cell.root)
@@ -845,23 +867,29 @@ internal class SettingsPanel(
         private const val COMPACT_COLUMN_WIDTH_DP = 84
         private const val DETAIL_TEXT_SP = 11f
         private const val CELL_H_PADDING_DP = 4
-        private const val CELL_VERTICAL_PADDING_DP = 11
-        private const val CELL_DETAIL_VERTICAL_PADDING_DP = 9
+        private const val CELL_VERTICAL_PADDING_DP = 9
+        private const val CELL_DETAIL_VERTICAL_PADDING_DP = 7
         private const val BAR_TOP_MARGIN_DP = 4
         private const val DETAIL_ROW_HEIGHT_DP = 15
         private const val DETAIL_TOP_MARGIN_DP = 2
+        private const val FOCUS_BG_RADIUS_DP = 10
+        private const val FOCUS_BG = 0x24FFFFFF
+        private const val FOCUS_STROKE = 0x59FFFFFF
+        private const val FOCUS_ACTIVE_BG = 0x26FF4D4F
+        private const val FOCUS_ACTIVE_STROKE = 0x73FF4D4F
+        private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
         private const val BOUNDARY_BUMP_DP = 5
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
         private const val FIRST_SECTION_TOP_PADDING_DP = 6
-        private const val SECTION_TOP_PADDING_DP = 16
+        private const val SECTION_TOP_PADDING_DP = 12
         private const val SECTION_BOTTOM_PADDING_DP = 4
         private const val CONTENT_H_PADDING_DP = 4
         private const val CONTENT_TOP_PADDING_DP = 4
-        private const val CONTENT_BOTTOM_PADDING_DP = 14
+        private const val CONTENT_BOTTOM_PADDING_DP = 8
         private const val ROOT_BOTTOM_PADDING_DP = 8
-        private const val VERSION_TEXT_SP = 12f
-        private const val VERSION_TEXT_COLOR = 0xFF666666.toInt()
+        private const val VERSION_TEXT_SP = 13f
+        private const val VERSION_TEXT_COLOR = 0xFF8A8A8A.toInt()
 
         private val DECODER_OPTIONS = listOf(
             DecoderMode.AUTO to "自动",

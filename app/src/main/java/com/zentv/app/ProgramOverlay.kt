@@ -15,6 +15,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.TouchDelegate
@@ -172,6 +173,7 @@ class ProgramOverlay(private val context: Context) {
     private var renderedProgramTitle: String? = null
     private var renderedProgramTime: String? = null
     private var renderedNextKey: String? = null
+    private var renderedLiveActionText: String? = null
 
     /** 手机拖进度条用 */
     private var barTouchDownX: Float = 0f
@@ -295,7 +297,8 @@ class ProgramOverlay(private val context: Context) {
             statusBadgeView.isClickable = true
             statusBadgeView.attachTouchPressScale(0.94f)
             statusBadgeView.setOnClickListener {
-                if (!canHandleTopTap() || catchup == null) return@setOnClickListener
+                if (!canHandleTopTap() || !loadingHint.isNullOrEmpty()) return@setOnClickListener
+                if (catchup == null && !canShowPhoneGuideBadge()) return@setOnClickListener
                 onOpenCatchupTapped?.invoke()
             }
         }
@@ -573,13 +576,21 @@ class ProgramOverlay(private val context: Context) {
         applyLayoutDensity(1f)
     }
 
+    private fun canShowPhoneGuideBadge(): Boolean =
+        !isTvDevice &&
+            loadingHint.isNullOrEmpty() &&
+            catchup == null &&
+            currentChannel?.let { CatchupPolicy.canCatchup(it.pid) } == true
+
     /** 隐藏态、停靠态或慢换台加载提示期关闭顶栏/底栏按钮的 clickable，避免透明或非交互控件吞掉点击手势 */
     private fun updateTouchInteractivity() {
         if (isTvDevice) return
         val topInteractive = infoAlpha >= 0.5f && dockFraction >= 0.5f
         channelTrigger.isClickable = topInteractive
         qualityBadgeView.isClickable = topInteractive
-        statusBadgeView.isClickable = topInteractive && catchup != null && loadingHint.isNullOrEmpty()
+        statusBadgeView.isClickable = topInteractive &&
+            loadingHint.isNullOrEmpty() &&
+            (catchup != null || canShowPhoneGuideBadge())
         val liveInteractive = dockedEdge != DockEdge.RIGHT || dockFraction >= 0.5f
         liveActionView.isClickable = infoAlpha >= 0.5f && liveInteractive
     }
@@ -1371,14 +1382,20 @@ class ProgramOverlay(private val context: Context) {
     private fun applyLayoutDensity(fraction: Float) {
         val f = fraction.coerceIn(0f, 1f)
         dockFraction = f
-        val compactLeftDp = if (dockedEdge == DockEdge.RIGHT) COMPACT_OUTER_PADDING_DP else COMPACT_INNER_PADDING_DP
-        val compactRightDp = if (dockedEdge == DockEdge.RIGHT) COMPACT_INNER_PADDING_DP else COMPACT_OUTER_PADDING_DP
-        val leftPad = lerpDp(compactLeftDp, FULL_H_PADDING_DP, f)
-        val rightPad = lerpDp(compactRightDp, FULL_H_PADDING_DP, f)
-        val topPad = lerpDp(COMPACT_TOP_PADDING_DP, TOP_PADDING_DP, f)
+        val fullHDp = if (isTvDevice) TV_FULL_H_PADDING_DP else FULL_H_PADDING_DP
+        val fullTopDp = if (isTvDevice) TV_TOP_PADDING_DP else TOP_PADDING_DP
+        val fullBottomDp = if (isTvDevice) TV_BOTTOM_PADDING_DP else BOTTOM_PADDING_DP
+        val compactOuterDp = if (isTvDevice) TV_COMPACT_OUTER_PADDING_DP else COMPACT_OUTER_PADDING_DP
+        val compactTopDp = if (isTvDevice) TV_COMPACT_TOP_PADDING_DP else COMPACT_TOP_PADDING_DP
+        val compactBottomDp = if (isTvDevice) TV_COMPACT_BOTTOM_PADDING_DP else COMPACT_BOTTOM_PADDING_DP
+        val compactLeftDp = if (dockedEdge == DockEdge.RIGHT) compactOuterDp else COMPACT_INNER_PADDING_DP
+        val compactRightDp = if (dockedEdge == DockEdge.RIGHT) COMPACT_INNER_PADDING_DP else compactOuterDp
+        val leftPad = lerpDp(compactLeftDp, fullHDp, f)
+        val rightPad = lerpDp(compactRightDp, fullHDp, f)
+        val topPad = lerpDp(compactTopDp, fullTopDp, f)
         val topTail = lerpDp(COMPACT_TOP_TAIL_DP, FULL_TOP_TAIL_DP, f)
         val bottomHead = lerpDp(COMPACT_BOTTOM_HEAD_DP, FULL_BOTTOM_HEAD_DP, f)
-        val bottomPad = lerpDp(COMPACT_BOTTOM_PADDING_DP, BOTTOM_PADDING_DP, f)
+        val bottomPad = lerpDp(compactBottomDp, fullBottomDp, f)
         // 始终保留遮罩对象只调 alpha，避免停靠/归位首尾帧反复切换 background 造成闪动
         dockScrimAlpha = (f * 255f).roundToInt()
         applyInfoAlpha(infoAlpha)
@@ -1512,6 +1529,13 @@ class ProgramOverlay(private val context: Context) {
             statusDotView.visibility = View.VISIBLE
             statusLabelView.setTextColor(BADGE_TEXT_COLOR)
             statusLabelView.text = CATCHUP_BADGE_TEXT
+            statusBadgeView.visibility = View.VISIBLE
+        } else if (canShowPhoneGuideBadge()) {
+            // 手机可回看频道直播态复用同一胶囊展示「节目单」入口，进回看后原位切为「● 回看中」
+            stopStatusPulse()
+            statusDotView.visibility = View.GONE
+            statusLabelView.setTextColor(BADGE_TEXT_COLOR)
+            statusLabelView.text = GUIDE_BADGE_TEXT
             statusBadgeView.visibility = View.VISIBLE
         } else {
             stopStatusPulse()
@@ -1648,17 +1672,41 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 手机端右侧节目单展开时，头部右上角已有常驻「回到直播」，底部重复入口随停靠收起，
-     * 全屏（或左侧选台栏展开）时再显示底部入口；电视端始终保留「返回键观看直播」提示。
+     * - 回看态：手机端右侧节目单展开时隐藏底部重复入口，其余保留「回到直播」；电视端常显回看操作提示；
+     * - 直播态：电视全屏非停靠时复用右侧位显示静谧暗灰遥控微提示（零新增 View），随浮层淡出。
      */
     private fun updateLiveActionVisibility() {
-        if (seekActive || catchup == null) {
+        if (seekActive) {
             liveActionView.visibility = View.GONE
             liveActionView.alpha = 1f
             if (!isTvDevice) bottomBar.touchDelegate = null
             return
         }
-        if (!isTvDevice && dockedEdge == DockEdge.RIGHT) {
+        if (catchup == null) {
+            if (isTvDevice) {
+                val visible = dockFraction >= 0.5f
+                if (visible) {
+                    val canCatchup = currentChannel?.let { CatchupPolicy.canCatchup(it.pid) } == true
+                    val cue = if (canCatchup) TV_LIVE_CUE_CATCHUP else TV_LIVE_CUE_BASIC
+                    applyTvLiveActionText(cue, TV_LIVE_CUE_SP, TV_LIVE_CUE_COLOR)
+                    liveActionView.visibility = View.VISIBLE
+                    liveActionView.alpha = ((dockFraction - 0.5f) * 2f).coerceIn(0f, 1f)
+                } else {
+                    liveActionView.visibility = View.GONE
+                    liveActionView.alpha = 1f
+                }
+            } else {
+                liveActionView.visibility = View.GONE
+                liveActionView.alpha = 1f
+                bottomBar.touchDelegate = null
+            }
+            return
+        }
+        if (isTvDevice) {
+            applyTvLiveActionText(LIVE_HINT_TV, LIVE_HINT_TV_SP, NEXT_TAG_COLOR)
+            liveActionView.visibility = View.VISIBLE
+            liveActionView.alpha = 1f
+        } else if (dockedEdge == DockEdge.RIGHT) {
             val visible = dockFraction >= 0.5f
             liveActionView.visibility = if (visible) View.VISIBLE else View.GONE
             liveActionView.alpha = ((dockFraction - 0.5f) * 2f).coerceIn(0f, 1f)
@@ -1667,6 +1715,14 @@ class ProgramOverlay(private val context: Context) {
             liveActionView.visibility = View.VISIBLE
             liveActionView.alpha = 1f
         }
+    }
+
+    private fun applyTvLiveActionText(text: String, sizeSp: Float, color: Int) {
+        if (renderedLiveActionText == text) return
+        renderedLiveActionText = text
+        liveActionView.text = text
+        liveActionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        liveActionView.setTextColor(color)
     }
 
     private fun buildNextLabel(clock: String, title: String): CharSequence {
@@ -1681,6 +1737,7 @@ class ProgramOverlay(private val context: Context) {
         const val MANUAL_DURATION_MS = 5000L
 
         private const val CATCHUP_BADGE_TEXT = "回看中"
+        private const val GUIDE_BADGE_TEXT = "节目单"
         private const val BADGE_HEIGHT_DP = 22
         private const val BADGE_H_PADDING_DP = 8
         private const val STATUS_DOT_DP = 5
@@ -1699,16 +1756,22 @@ class ProgramOverlay(private val context: Context) {
 
         private const val MIN_DOCKED_WIDTH_DP = 240
         private const val FULL_H_PADDING_DP = 32
+        private const val TV_FULL_H_PADDING_DP = 40
         private const val COMPACT_INNER_PADDING_DP = 18
         private const val COMPACT_OUTER_PADDING_DP = 22
+        private const val TV_COMPACT_OUTER_PADDING_DP = 32
         private const val TOP_PADDING_DP = 20
+        private const val TV_TOP_PADDING_DP = 28
         private const val COMPACT_TOP_PADDING_DP = 18
+        private const val TV_COMPACT_TOP_PADDING_DP = 26
         private const val FULL_TOP_TAIL_DP = 56
         private const val COMPACT_TOP_TAIL_DP = 6
         private const val FULL_BOTTOM_HEAD_DP = 72
         private const val COMPACT_BOTTOM_HEAD_DP = 6
         private const val BOTTOM_PADDING_DP = 22
+        private const val TV_BOTTOM_PADDING_DP = 28
         private const val COMPACT_BOTTOM_PADDING_DP = 18
+        private const val TV_COMPACT_BOTTOM_PADDING_DP = 26
         private const val PROGRESS_TOUCH_HEIGHT_DP = 32
         /** 32dp 触控视图内 4dp 细条居中（上下各 14dp），负边距还原 10dp/9dp 视觉间距 */
         private const val PROGRESS_TOP_MARGIN_DP = -4
@@ -1770,9 +1833,13 @@ class ProgramOverlay(private val context: Context) {
 
         /** 进度模式闲置超时（毫秒）：没人动球就当取消，免得球冻在旧位置被误提交 */
         private const val SEEK_IDLE_TIMEOUT_MS = 60_000L
-        private const val LIVE_HINT_TV = "按返回键回到直播"
+        private const val LIVE_HINT_TV = "返回键回直播 · 双击 ▶ 节目单"
         private const val LIVE_ACTION_TOUCH = "回到直播"
         private const val LIVE_HINT_TV_SP = 14f
+        private const val TV_LIVE_CUE_CATCHUP = "确定 选台 · ◀ 回退 · ▶ 节目单"
+        private const val TV_LIVE_CUE_BASIC = "确定 选台 · 上下 换台"
+        private const val TV_LIVE_CUE_SP = 13.5f
+        private const val TV_LIVE_CUE_COLOR = 0xFF949494.toInt()
 
         /**
          * 直播态当前节目是否可回看（决定进度条是否展示圆球及响应回看拖动）：

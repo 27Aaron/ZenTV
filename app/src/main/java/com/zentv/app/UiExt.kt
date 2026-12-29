@@ -27,11 +27,10 @@ import android.widget.TextView
 // 全应用共享四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰
 internal const val BRAND_RED = 0xFFFF4D4F.toInt()
 internal const val BRAND_RED_SUB = 0xCCFF4D4F.toInt()
-internal const val BRAND_RED_MUTED = 0x88FF4D4F.toInt()
 internal const val GRAY_SUB = 0xFFC9C9C9.toInt()
 internal const val GRAY_MUTED = 0xFF9A9A9A.toInt()
 internal const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
-internal const val DISABLED_COLOR = 0xFF5C5C5C.toInt()
+internal const val DISABLED_COLOR = 0xFF757575.toInt()
 
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()

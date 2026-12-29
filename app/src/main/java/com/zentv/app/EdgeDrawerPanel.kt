@@ -35,6 +35,7 @@ internal class EdgeDrawerPanel(
         END,
     }
 
+    private val isTvDevice: Boolean = context.isTv()
     private val closedSign: Float = if (edge == Edge.START) -1f else 1f
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
     private var containerWidthPx: Int = context.resources.displayMetrics.widthPixels
@@ -97,13 +98,16 @@ internal class EdgeDrawerPanel(
     }
 
     private fun applyPanelPadding() {
-        val outer = context.dp(PANEL_OUTER_PADDING_DP) + outerCutoutPx
+        val outerDp = if (isTvDevice) TV_PANEL_OUTER_PADDING_DP else PANEL_OUTER_PADDING_DP
+        val topDp = if (isTvDevice) TV_PANEL_TOP_PADDING_DP else PANEL_TOP_PADDING_DP
+        val bottomDp = if (isTvDevice) TV_PANEL_BOTTOM_PADDING_DP else PANEL_BOTTOM_PADDING_DP
+        val outer = context.dp(outerDp) + outerCutoutPx
         val inner = context.dp(PANEL_INNER_PADDING_DP)
         panelView.setPadding(
             if (edge == Edge.START) outer else inner,
-            context.dp(PANEL_TOP_PADDING_DP) + cutoutTop,
+            context.dp(topDp) + cutoutTop,
             if (edge == Edge.START) inner else outer,
-            context.dp(PANEL_BOTTOM_PADDING_DP) + cutoutBottom,
+            context.dp(bottomDp) + cutoutBottom,
         )
     }
 
@@ -202,8 +206,10 @@ internal class EdgeDrawerPanel(
             ?: containerWidthPx.takeIf { it > 0 }
             ?: context.resources.displayMetrics.widthPixels
 
-    private fun computePanelWidth(): Int =
-        (containerWidthPx * PANEL_WIDTH_RATIO).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
+    private fun computePanelWidth(): Int {
+        val ratio = if (isTvDevice) TV_PANEL_WIDTH_RATIO else PANEL_WIDTH_RATIO
+        return (containerWidthPx * ratio).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
+    }
 
     private inner class PanelView : LinearLayout(context) {
         /**
@@ -360,14 +366,18 @@ internal class EdgeDrawerPanel(
     }
 
     private companion object {
-        /** 面板宽度占比（约 35.5%），左右两侧栏对称 */
+        /** 面板宽度占比：手机 35.5%，电视 37%（抵消 5% Overscan 外边距增量不挤台名），左右两侧栏对称 */
         const val PANEL_WIDTH_RATIO = 0.355f
+        const val TV_PANEL_WIDTH_RATIO = 0.37f
         const val MIN_PANEL_WIDTH_DP = 216
         const val COMPACT_PANEL_THRESHOLD_DP = 310
         const val PANEL_OUTER_PADDING_DP = 18
+        const val TV_PANEL_OUTER_PADDING_DP = 28
         const val PANEL_INNER_PADDING_DP = 6
         const val PANEL_TOP_PADDING_DP = 18
+        const val TV_PANEL_TOP_PADDING_DP = 26
         const val PANEL_BOTTOM_PADDING_DP = 10
+        const val TV_PANEL_BOTTOM_PADDING_DP = 22
         /** 横滑收起：纵向位移是横向的 1.5 倍以上就归内部滚轮/列表，不拦 */
         const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */

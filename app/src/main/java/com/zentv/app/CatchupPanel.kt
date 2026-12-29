@@ -6,6 +6,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.SpannedString
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -36,6 +40,10 @@ internal class CatchupPanel(
 ) {
 
     private val selectOnTap = !context.isTv()
+    private val focusStrokePx = context.dp(1).coerceAtLeast(1)
+    private val liveRowTitle: CharSequence = SpannableStringBuilder("● 回到直播").apply {
+        setSpan(ForegroundColorSpan(BRAND_RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }.let(::SpannedString)
 
     private sealed class Entry {
         class DayHeader(
@@ -100,12 +108,21 @@ internal class CatchupPanel(
         var appliedCompact: Boolean = false,
     )
 
-    private val headerTitleView = context.singleLineText(SECTION_TEXT_SP, SECTION_TITLE_COLOR, ellipsizeEnd = true).apply {
+    private val headerTitleView = context.singleLineText(
+        if (selectOnTap) SECTION_TEXT_SP else TV_SECTION_TEXT_SP,
+        SECTION_TITLE_COLOR,
+        ellipsizeEnd = true,
+    ).apply {
         letterSpacing = 0.04f
     }
 
-    private val headerLiveAction = context.singleLineText(SECTION_TEXT_SP, BRAND_RED, bold = true).apply {
-        text = "回到直播"
+    /** 手机端回看态展示可点「回到直播」；电视端节目单有数据时复用为静谧暗灰「◀▶ 按天」提示（零新增 View） */
+    private val headerLiveAction = context.singleLineText(
+        if (selectOnTap) SECTION_TEXT_SP else TV_DAY_HINT_SP,
+        if (selectOnTap) BRAND_RED else TV_DAY_HINT_COLOR,
+        bold = selectOnTap,
+    ).apply {
+        text = if (selectOnTap) "回到直播" else "◀▶ 按天"
         visibility = View.GONE
         isFocusable = false
         if (selectOnTap) {
@@ -307,7 +324,7 @@ internal class CatchupPanel(
         scrollToFocus: Boolean = !selectOnTap && resetFocus,
     ) {
         val inCatchup = watchingStartAtSec != null
-        bindHeader(channelName, inCatchup = inCatchup)
+        bindHeader(channelName, inCatchup = inCatchup, showDayHint = true)
         val now = ProgramGuide.nowSec()
         val timeZone = TimeZone.getDefault()
         val watching = watchingStartAtSec?.let { start ->
@@ -395,7 +412,7 @@ internal class CatchupPanel(
         isLiveRow = true,
         dayKey = null,
         clockText = "现在",
-        titleText = "回到直播",
+        titleText = liveRowTitle,
     )
 
     private fun updateExistingRows(
@@ -523,10 +540,14 @@ internal class CatchupPanel(
         }
     }
 
-    private fun bindHeader(channelName: String, inCatchup: Boolean) {
+    private fun bindHeader(channelName: String, inCatchup: Boolean, showDayHint: Boolean = false) {
         val name = channelName.ifEmpty { "节目单" }
         headerTitleView.text = Typography.format("$name · 7 天回看")
-        headerLiveAction.visibility = if (selectOnTap && inCatchup) View.VISIBLE else View.GONE
+        headerLiveAction.visibility = if ((selectOnTap && inCatchup) || (!selectOnTap && showDayHint)) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
     }
 
     private fun bindHeaderView(convertView: View?, entry: Entry.DayHeader): View {
@@ -576,25 +597,35 @@ internal class CatchupPanel(
             focused -> View.VISIBLE
             else -> View.INVISIBLE
         }
-        holder.focusBg?.setColor(
+        holder.focusBg?.let { bg ->
             when {
-                !focused -> Color.TRANSPARENT
-                row.active || row.isLiveRow -> FOCUS_ACTIVE_BG
-                else -> FOCUS_BG
-            },
-        )
+                !focused -> {
+                    bg.setColor(Color.TRANSPARENT)
+                    bg.setStroke(0, Color.TRANSPARENT)
+                }
+                row.active -> {
+                    bg.setColor(FOCUS_ACTIVE_BG)
+                    bg.setStroke(focusStrokePx, FOCUS_ACTIVE_STROKE)
+                }
+                else -> {
+                    bg.setColor(FOCUS_BG)
+                    bg.setStroke(focusStrokePx, FOCUS_STROKE)
+                }
+            }
+        }
 
-        val bold = if (selectOnTap) row.active || row.isLiveRow else focused
+        val bold = if (selectOnTap) row.active || row.isLiveRow else focused || row.isLiveRow
         val titleColor = when {
             !row.selectable -> DISABLED_COLOR
-            row.active || row.isLiveRow -> BRAND_RED
+            row.isLiveRow -> Color.WHITE
+            row.active -> BRAND_RED
             focused -> TEXT_FOCUSED
             else -> TEXT_MAIN
         }
         val timeColor = when {
             !row.selectable -> DISABLED_COLOR
-            row.active || row.isLiveRow -> BRAND_RED_SUB
-            focused -> TIME_FOCUSED
+            row.active -> BRAND_RED_SUB
+            focused || row.isLiveRow -> TIME_FOCUSED
             else -> GRAY_MUTED
         }
         val statusColor = when {
@@ -693,6 +724,7 @@ internal class CatchupPanel(
 
     private fun createHeaderView(): HeaderHolder {
         val tv = context.panelSectionHeader(ROW_H_PADDING_DP, DAY_TOP_PADDING_DP, DAY_BOTTOM_PADDING_DP).apply {
+            if (!selectOnTap) setTextSize(TypedValue.COMPLEX_UNIT_SP, TV_SECTION_TEXT_SP)
             layoutParams = AbsListView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -703,29 +735,45 @@ internal class CatchupPanel(
         return holder
     }
 
+    private fun timeTextSp(): Float = when {
+        compact -> COMPACT_TIME_TEXT_SP
+        !selectOnTap -> TV_TIME_TEXT_SP
+        else -> TIME_TEXT_SP
+    }
+
+    private fun timeColWidthDp(): Int = when {
+        compact -> COMPACT_TIME_COL_WIDTH_DP
+        !selectOnTap -> TV_TIME_COL_WIDTH_DP
+        else -> TIME_COL_WIDTH_DP
+    }
+
+    private fun titleTextSp(): Float = when {
+        compact -> COMPACT_TITLE_TEXT_SP
+        !selectOnTap -> TV_TITLE_TEXT_SP
+        else -> TITLE_TEXT_SP
+    }
+
+    private fun statusTextSp(): Float = when {
+        compact -> COMPACT_STATUS_TEXT_SP
+        !selectOnTap -> TV_STATUS_TEXT_SP
+        else -> STATUS_TEXT_SP
+    }
+
     private fun createRowView(): RowHolder {
         val cursorBar = View(context).apply {
             background = roundedFill(BRAND_RED, context.dp(2).toFloat())
             visibility = if (selectOnTap) View.GONE else View.INVISIBLE
         }
-        val timeView = context.singleLineText(
-            if (compact) COMPACT_TIME_TEXT_SP else TIME_TEXT_SP,
-            GRAY_MUTED,
-        ).apply { fontFeatureSettings = "tnum" }
-        val titleView = context.singleLineText(
-            if (compact) COMPACT_TITLE_TEXT_SP else TITLE_TEXT_SP,
-            TEXT_MAIN,
-            ellipsizeEnd = true,
-        )
+        val timeView = context.singleLineText(timeTextSp(), GRAY_MUTED).apply {
+            fontFeatureSettings = "tnum"
+        }
+        val titleView = context.singleLineText(titleTextSp(), TEXT_MAIN, ellipsizeEnd = true)
         val playingBars = PlayingBarsView(context, BRAND_RED).apply {
             visibility = View.GONE
         }
-        val statusView = context.singleLineText(
-            if (compact) COMPACT_STATUS_TEXT_SP else STATUS_TEXT_SP,
-            BRAND_RED_SUB,
-        )
+        val statusView = context.singleLineText(statusTextSp(), BRAND_RED_SUB)
         val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
-        val timeWidth = context.dp(if (compact) COMPACT_TIME_COL_WIDTH_DP else TIME_COL_WIDTH_DP)
+        val timeWidth = context.dp(timeColWidthDp())
         val focusBg = if (selectOnTap) null else roundedFill(Color.TRANSPARENT, context.dp(FOCUS_BG_RADIUS_DP).toFloat())
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -790,16 +838,16 @@ internal class CatchupPanel(
         holder.appliedCompact = compact
         val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
         holder.root.setPadding(context.dp(ROW_H_PADDING_DP), vPad, context.dp(ROW_H_PADDING_DP), vPad)
-        holder.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) COMPACT_TIME_TEXT_SP else TIME_TEXT_SP)
-        val width = context.dp(if (compact) COMPACT_TIME_COL_WIDTH_DP else TIME_COL_WIDTH_DP)
+        holder.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, timeTextSp())
+        val width = context.dp(timeColWidthDp())
         (holder.timeView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             if (lp.width != width) {
                 lp.width = width
                 holder.timeView.layoutParams = lp
             }
         }
-        holder.titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) COMPACT_TITLE_TEXT_SP else TITLE_TEXT_SP)
-        holder.statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) COMPACT_STATUS_TEXT_SP else STATUS_TEXT_SP)
+        holder.titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleTextSp())
+        holder.statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusTextSp())
     }
 
     internal companion object {
@@ -808,23 +856,32 @@ internal class CatchupPanel(
         private const val EDGE_FADE_DP = 18
         private const val FOCUS_SCROLL_MS = 120
         private const val FOCUS_BG_RADIUS_DP = 8
-        private const val FOCUS_BG = 0x26FFFFFF
-        private const val FOCUS_ACTIVE_BG = 0x2EFF4D4F
+        private const val FOCUS_BG = 0x2EFFFFFF
+        private const val FOCUS_STROKE = 0x4DFFFFFF
+        private const val FOCUS_ACTIVE_BG = 0x38FF4D4F
+        private const val FOCUS_ACTIVE_STROKE = 0x73FF4D4F
         private const val WATCHING_TEXT = "回看中"
         private const val ON_AIR_TEXT = "正在播"
         private const val UNPLAYABLE_TEXT = "不可回看"
         private const val SECTION_TEXT_SP = 13f
+        private const val TV_SECTION_TEXT_SP = 14f
+        private const val TV_DAY_HINT_SP = 12f
+        private const val TV_DAY_HINT_COLOR = 0xFF7A7A7A.toInt()
         private const val TIME_TEXT_SP = 13f
+        private const val TV_TIME_TEXT_SP = 14f
         private const val COMPACT_TIME_TEXT_SP = 12f
         private const val TITLE_TEXT_SP = 15.5f
+        private const val TV_TITLE_TEXT_SP = 16.5f
         private const val COMPACT_TITLE_TEXT_SP = 14.5f
         private const val STATUS_TEXT_SP = 11.5f
+        private const val TV_STATUS_TEXT_SP = 12.5f
         private const val COMPACT_STATUS_TEXT_SP = 11f
         private const val HEADER_TOP_PADDING_DP = 4
         private const val ROW_H_PADDING_DP = 8
         private const val ROW_VERTICAL_PADDING_DP = 10
         private const val COMPACT_ROW_VERTICAL_PADDING_DP = 9
         private const val TIME_COL_WIDTH_DP = 44
+        private const val TV_TIME_COL_WIDTH_DP = 48
         private const val COMPACT_TIME_COL_WIDTH_DP = 40
         private const val CURSOR_BAR_W_DP = 3
         private const val CURSOR_BAR_H_DP = 16

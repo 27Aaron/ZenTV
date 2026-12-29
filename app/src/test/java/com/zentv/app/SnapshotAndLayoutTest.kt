@@ -180,6 +180,39 @@ class SnapshotAndLayoutTest {
         assertEquals(totalW - (leftPanelRect.left + leftPanelRect.width), rightPanelRect.left)
         assertEquals(outerPad, rightPanelRect.left)
         assertEquals(totalW - panelW - innerPad, rightPanelRect.left + rightPanelRect.width)
+
+        // TV 5% Overscan 安全区联动：37% 面板宽 + 32dp 外距 + 60/102dp 上下留白，左右依然对称且不贴字
+        val tvPanelW = (totalW * 0.37f).toInt() // 710
+        val tvInner = 36 // 18dp @ 2x
+        val tvOuter = 64 // 32dp @ 2x
+        val tvTop = 120 // 60dp @ 2x
+        val tvBottom = 204 // 102dp @ 2x
+        val tvLeft = PlayerActivity.computeShrunkVideoRect(
+            totalWidth = totalW,
+            totalHeight = totalH,
+            leftInset = tvPanelW,
+            leftPadding = tvInner,
+            rightPadding = tvOuter,
+            topReserved = tvTop,
+            bottomReserved = tvBottom,
+            aspectRatio = 16f / 9f,
+        )!!
+        val tvRight = PlayerActivity.computeShrunkVideoRect(
+            totalWidth = totalW,
+            totalHeight = totalH,
+            leftInset = 0,
+            leftPadding = tvOuter,
+            rightPadding = tvPanelW + tvInner,
+            topReserved = tvTop,
+            bottomReserved = tvBottom,
+            aspectRatio = 16f / 9f,
+        )!!
+        assertEquals(tvLeft.width, tvRight.width)
+        assertEquals(tvLeft.height, tvRight.height)
+        assertTrue(tvLeft.top >= tvTop)
+        assertTrue(tvLeft.top + tvLeft.height <= totalH - tvBottom)
+        assertEquals(tvOuter, tvRight.left)
+        assertEquals(totalW - tvPanelW - tvInner, tvRight.left + tvRight.width)
     }
 
     @Test

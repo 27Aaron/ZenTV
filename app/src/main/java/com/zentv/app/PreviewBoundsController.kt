@@ -29,6 +29,7 @@ internal class PreviewBoundsController(
     /** 正数 = 左侧抽屉宽，负数 = 右侧节目单宽，0 = 无面板 */
     private val panelInset: () -> Int,
 ) {
+    private val isTvDevice = context.isTv()
     private val shrunkCoverBackground = roundedFill(SHRUNK_COVER_COLOR, context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat())
 
     private var previewAnimator: ValueAnimator? = null
@@ -191,15 +192,19 @@ internal class PreviewBoundsController(
         val onRight = inset < 0
         val panelW = abs(inset)
         val innerPad = context.dp(SHRUNK_VIDEO_INNER_PAD_DP)
-        val outerPad = context.dp(SHRUNK_VIDEO_OUTER_PAD_DP)
+        val outerPad = context.dp(if (isTvDevice) TV_SHRUNK_VIDEO_OUTER_PAD_DP else SHRUNK_VIDEO_OUTER_PAD_DP)
+        val topReserve = context.dp(if (isTvDevice) TV_SHRUNK_VIDEO_TOP_RESERVE_DP else SHRUNK_VIDEO_TOP_RESERVE_DP)
+        val bottomReserve = context.dp(
+            if (isTvDevice) TV_SHRUNK_VIDEO_BOTTOM_RESERVE_DP else SHRUNK_VIDEO_BOTTOM_RESERVE_DP,
+        )
         return PlayerActivity.computeShrunkVideoRect(
             totalWidth = totalW,
             totalHeight = totalH,
             leftInset = if (onRight) 0 else panelW,
             leftPadding = if (onRight) outerPad else innerPad,
             rightPadding = if (onRight) panelW + innerPad else outerPad,
-            topReserved = context.dp(SHRUNK_VIDEO_TOP_RESERVE_DP),
-            bottomReserved = context.dp(SHRUNK_VIDEO_BOTTOM_RESERVE_DP),
+            topReserved = topReserve,
+            bottomReserved = bottomReserve,
             aspectRatio = player.videoAspectRatio,
         )
     }
@@ -279,8 +284,11 @@ internal class PreviewBoundsController(
         const val SHRUNK_VIDEO_RADIUS_DP = 10
         const val SHRUNK_VIDEO_INNER_PAD_DP = 18
         const val SHRUNK_VIDEO_OUTER_PAD_DP = 22
+        const val TV_SHRUNK_VIDEO_OUTER_PAD_DP = 32
         const val SHRUNK_VIDEO_TOP_RESERVE_DP = 52
+        const val TV_SHRUNK_VIDEO_TOP_RESERVE_DP = 60
         const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 94
+        const val TV_SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 102
         const val COVER_SHRUNK_SCALE = 0.80f
     }
 }
