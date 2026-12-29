@@ -1,10 +1,7 @@
 package com.zentv.app.player
 
 import android.util.Log
-import java.io.ByteArrayOutputStream
-import java.util.Calendar
 import java.util.Locale
-import java.util.TimeZone
 
 /**
  * 把回看 CDN 的「直播形态」m3u8 改写成从回看点开始、一路放到直播头附近的 VOD 播放列表。
@@ -52,23 +49,13 @@ class CatchupPlaylistRewriter(
 
     fun rewrite(upstream: ByteArray, playlistUri: String): Result {
         val parsed = parse(String(upstream, Charsets.UTF_8)) ?: return passthrough(upstream)
-        val anchor = parsed.segments.firstOrNull { it.pdtMs != null }
-        if (parsed.mediaSequence < 0 || anchor == null || parsed.segments.isEmpty()) {
+        if (parsed.mediaSequence < 0 || parsed.anchorIndex < 0 || parsed.segments.isEmpty()) {
             return passthrough(upstream)
         }
-        anchorSeq = anchor.sequence
-        anchorPdtMs = anchor.pdtMs ?: return passthrough(upstream)
-        val observedAbsUris = HashMap<Long, ByteArray>(parsed.segments.size * 2)
-        val observedExtInfs = HashMap<Long, ByteArray>(parsed.segments.size * 2)
-        var minObsSeq = Long.MAX_VALUE
-        var maxObsSeq = Long.MIN_VALUE
+        anchorSeq = parsed.mediaSequence + parsed.anchorIndex
+        anchorPdtMs = parsed.anchorPdtMs
         var durationSum = 0.0
         for (segment in parsed.segments) {
-            val seq = segment.sequence
-            if (seq < minObsSeq) minObsSeq = seq
-            if (seq > maxObsSeq) maxObsSeq = seq
-            observedExtInfs[seq] = formatExtInfLine(segment.durationSec)
-            observedAbsUris[seq] = (absolutize(segment.uri, playlistUri) + "\n").toByteArray(Charsets.UTF_8)
             durationSum += segment.durationSec
         }
         avgSegmentMs = if (durationSum <= 0.0) {
@@ -95,18 +82,18 @@ class CatchupPlaylistRewriter(
             seqEnd = seqStart + MAX_PLAYLIST_SEGMENTS - 1
         }
         val template = parsed.segments.first().uri
-        val seqMatch = SEQ_PATTERN.find(template) ?: return passthrough(upstream)
-        val prefixBytes = (absolutize(template.substring(0, seqMatch.range.first), playlistUri) + "-")
+        val span = findSequenceSpan(template)
+        if (span < 0L) return passthrough(upstream)
+        val dash = (span ushr 32).toInt()
+        val dot = span.toInt()
+        val prefixBytes = (absolutize(template.substring(0, dash), playlistUri) + "-")
             .toByteArray(Charsets.UTF_8)
-        val suffixLineBytes = (".ts" + template.substring(seqMatch.range.last + 1) + "\n")
+        val suffixLineBytes = (template.substring(dot) + "\n")
             .toByteArray(Charsets.UTF_8)
         return Result(
             bytes = synthesizeBytes(
                 parsed = parsed,
-                observedExtInfs = observedExtInfs,
-                observedAbsUris = observedAbsUris,
-                minObsSeq = minObsSeq,
-                maxObsSeq = maxObsSeq,
+                playlistUri = playlistUri,
                 prefixBytes = prefixBytes,
                 suffixLineBytes = suffixLineBytes,
                 seqStart = seqStart,
@@ -130,10 +117,7 @@ class CatchupPlaylistRewriter(
 
     private fun synthesizeBytes(
         parsed: Parsed,
-        observedExtInfs: Map<Long, ByteArray>,
-        observedAbsUris: Map<Long, ByteArray>,
-        minObsSeq: Long,
-        maxObsSeq: Long,
+        playlistUri: String,
         prefixBytes: ByteArray,
         suffixLineBytes: ByteArray,
         seqStart: Long,
@@ -143,70 +127,109 @@ class CatchupPlaylistRewriter(
             parsed.targetDurationSec,
             ((avgSegmentMs + 999) / 1000).toInt(),
         ).coerceAtLeast(1)
+        val headerBytes = (
+            "#EXTM3U\n" +
+                "#EXT-X-VERSION:3\n" +
+                "#EXT-X-TARGETDURATION:$targetDuration\n" +
+                "#EXT-X-MEDIA-SEQUENCE:$seqStart\n"
+            ).toByteArray(Charsets.UTF_8)
         val defaultExtInf = formatExtInfLine(avgSegmentMs / 1000.0)
-        val segCount = (seqEnd - seqStart + 1).toInt()
-        val estPerSeg = defaultExtInf.size + prefixBytes.size + 12 + suffixLineBytes.size
-        val out = ByteArrayOutputStream(segCount * estPerSeg + 256)
-        val header = "#EXTM3U\n" +
-            "#EXT-X-VERSION:3\n" +
-            "#EXT-X-TARGETDURATION:$targetDuration\n" +
-            "#EXT-X-MEDIA-SEQUENCE:$seqStart\n"
-        out.write(header.toByteArray(Charsets.UTF_8))
-        val digitBuf = ByteArray(24)
-        var sequence = seqStart
-        while (sequence <= seqEnd) {
-            val inObsRange = sequence in minObsSeq..maxObsSeq
-            val extInf = if (inObsRange) observedExtInfs[sequence] ?: defaultExtInf else defaultExtInf
-            out.write(extInf)
-            val obsUri = if (inObsRange) observedAbsUris[sequence] else null
-            if (obsUri != null) {
-                out.write(obsUri)
-            } else {
-                out.write(prefixBytes)
-                writeLongAscii(out, sequence, digitBuf)
-                out.write(suffixLineBytes)
-            }
-            sequence++
+        val obsStart = parsed.mediaSequence
+        val obsCount = parsed.segments.size
+        val obsExtInfs = Array(obsCount) { formatExtInfLine(parsed.segments[it].durationSec) }
+        val obsAbsUris = Array(obsCount) {
+            (absolutize(parsed.segments[it].uri, playlistUri) + "\n").toByteArray(Charsets.UTF_8)
         }
-        out.write(ENDLIST_BYTES)
-        return out.toByteArray()
+
+        // 先精确计算输出总字节数再单次分配，彻底消除 ByteArrayOutputStream.toByteArray() 的双倍 2.6 MB 峰值堆
+        val synthFixedLen = defaultExtInf.size + prefixBytes.size + suffixLineBytes.size
+        var exactLen = headerBytes.size + ENDLIST_BYTES.size
+        var seq = seqStart
+        while (seq <= seqEnd) {
+            val obsIdx = seq - obsStart
+            exactLen += if (obsIdx in 0L until obsCount.toLong()) {
+                val idx = obsIdx.toInt()
+                obsExtInfs[idx].size + obsAbsUris[idx].size
+            } else {
+                synthFixedLen + longAsciiLength(seq)
+            }
+            seq++
+        }
+
+        val out = ByteArray(exactLen)
+        var cursor = writeBytes(out, 0, headerBytes)
+        seq = seqStart
+        while (seq <= seqEnd) {
+            val obsIdx = seq - obsStart
+            if (obsIdx in 0L until obsCount.toLong()) {
+                val idx = obsIdx.toInt()
+                cursor = writeBytes(out, cursor, obsExtInfs[idx])
+                cursor = writeBytes(out, cursor, obsAbsUris[idx])
+            } else {
+                cursor = writeBytes(out, cursor, defaultExtInf)
+                cursor = writeBytes(out, cursor, prefixBytes)
+                cursor = writeLongAscii(out, cursor, seq)
+                cursor = writeBytes(out, cursor, suffixLineBytes)
+            }
+            seq++
+        }
+        cursor = writeBytes(out, cursor, ENDLIST_BYTES)
+        check(cursor == exactLen)
+        return out
     }
 
     private fun formatExtInfLine(durationSec: Double): ByteArray =
         ("#EXTINF:" + String.format(Locale.US, "%.3f", durationSec) + ",\n").toByteArray(Charsets.UTF_8)
 
-    private fun writeLongAscii(out: ByteArrayOutputStream, value: Long, buf: ByteArray) {
-        if (value == 0L) {
-            out.write('0'.code)
-            return
-        }
-        var pos = buf.size
+    private fun writeBytes(dst: ByteArray, pos: Int, src: ByteArray): Int {
+        System.arraycopy(src, 0, dst, pos, src.size)
+        return pos + src.size
+    }
+
+    private fun longAsciiLength(value: Long): Int {
+        if (value == 0L) return 1
+        var len = if (value < 0L) 1 else 0
         var v = value
-        val negative = v < 0L
-        if (negative) {
+        while (v != 0L) {
+            v /= 10L
+            len++
+        }
+        return len
+    }
+
+    private fun writeLongAscii(dst: ByteArray, pos: Int, value: Long): Int {
+        val len = longAsciiLength(value)
+        var writeIdx = pos + len
+        if (value == 0L) {
+            dst[pos] = '0'.code.toByte()
+            return writeIdx
+        }
+        var v = value
+        if (v < 0L) {
             // 统一按负数取余，避免 Long.MIN_VALUE 溢出
             while (v != 0L) {
                 val q = v / 10L
                 val r = (q * 10L - v).toInt()
-                buf[--pos] = ('0'.code + r).toByte()
+                dst[--writeIdx] = ('0'.code + r).toByte()
                 v = q
             }
-            buf[--pos] = '-'.code.toByte()
+            dst[--writeIdx] = '-'.code.toByte()
         } else {
             while (v > 0L) {
                 val q = v / 10L
                 val r = (v - q * 10L).toInt()
-                buf[--pos] = ('0'.code + r).toByte()
+                dst[--writeIdx] = ('0'.code + r).toByte()
                 v = q
             }
         }
-        out.write(buf, pos, buf.size - pos)
+        return pos + len
     }
 
     private fun parse(text: String): Parsed? {
         var mediaSequence = -1L
         var targetDuration = 0
-        var ended = false
+        var anchorIndex = -1
+        var anchorPdtMs = 0L
         var pendingPdtMs: Long? = null
         var pendingDuration = Double.NaN
         val segments = ArrayList<ParsedSegment>(8)
@@ -217,42 +240,42 @@ class CatchupPlaylistRewriter(
                 mediaSequence = line.substringAfter(':').trim().toLongOrNull() ?: -1L
             } else if (line.startsWith("#EXT-X-TARGETDURATION:")) {
                 targetDuration = line.substringAfter(':').trim().toIntOrNull() ?: 0
-            } else if (line.startsWith("#EXT-X-ENDLIST")) {
-                ended = true
             } else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) {
-                pendingPdtMs = parseProgramDateTime(line.substringAfter(':').trim())
+                // 只锚定第一条带合法 PDT 的分片，跳过后续分片的日期解析
+                if (anchorIndex < 0) {
+                    pendingPdtMs = parseProgramDateTime(line.substringAfter(':').trim())
+                }
             } else if (line.startsWith("#EXTINF:")) {
                 pendingDuration = line.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: Double.NaN
             } else if (!line.startsWith("#")) {
-                val sequence = if (mediaSequence >= 0) mediaSequence + segments.size else -1L
-                val pdt = pendingPdtMs
+                if (anchorIndex < 0 && pendingPdtMs != null) {
+                    anchorIndex = segments.size
+                    anchorPdtMs = pendingPdtMs
+                }
                 segments.add(
                     ParsedSegment(
-                        sequence = sequence,
                         durationSec = if (pendingDuration.isNaN()) 0.0 else pendingDuration,
-                        pdtMs = pdt,
                         uri = line,
-                    )
+                    ),
                 )
                 pendingPdtMs = null
                 pendingDuration = Double.NaN
             }
         }
         if (segments.isEmpty()) return null
-        return Parsed(mediaSequence, targetDuration, ended, segments)
+        return Parsed(mediaSequence, targetDuration, anchorIndex, anchorPdtMs, segments)
     }
 
     private class Parsed(
         val mediaSequence: Long,
         val targetDurationSec: Int,
-        val ended: Boolean,
+        val anchorIndex: Int,
+        val anchorPdtMs: Long,
         val segments: List<ParsedSegment>,
     )
 
     private class ParsedSegment(
-        val sequence: Long,
         val durationSec: Double,
-        val pdtMs: Long?,
         val uri: String,
     )
 
@@ -277,11 +300,34 @@ class CatchupPlaylistRewriter(
 
         private val ENDLIST_BYTES = "#EXT-X-ENDLIST\n".toByteArray(Charsets.UTF_8)
 
-        private val SEQ_PATTERN = Regex("-\\d+\\.ts")
+        /** 查找首个 `-\d+\.ts` 片段，高 32 位为 `-` 下标，低 32 位为 `.ts` 下标；找不到返回 -1L */
+        private fun findSequenceSpan(text: String): Long {
+            var dot = text.indexOf(".ts")
+            while (dot >= 0) {
+                if (dot >= 2) {
+                    var i = dot - 1
+                    while (i >= 0 && text[i] in '0'..'9') i--
+                    if (i >= 0 && i < dot - 1 && text[i] == '-') {
+                        return (i.toLong() shl 32) or dot.toLong()
+                    }
+                }
+                dot = text.indexOf(".ts", dot + 3)
+            }
+            return -1L
+        }
 
         /** 把分片 URL 里的序号换成 [sequence]（模板是同一片源的路径，只有序号在变） */
-        internal fun rewriteSequence(template: String, sequence: Long): String =
-            template.replaceFirst(SEQ_PATTERN, "-$sequence.ts")
+        internal fun rewriteSequence(template: String, sequence: Long): String {
+            val span = findSequenceSpan(template)
+            if (span < 0L) return template
+            val dash = (span ushr 32).toInt()
+            val dot = span.toInt()
+            return buildString(template.length + 8) {
+                append(template, 0, dash + 1)
+                append(sequence)
+                append(template, dot, template.length)
+            }
+        }
 
         /** 相对分片地址按播放列表地址补全成绝对地址，查询串原样保留 */
         internal fun absolutize(uri: String, playlistUri: String): String {
@@ -298,36 +344,84 @@ class CatchupPlaylistRewriter(
 
         /**
          * 解析 EXT-X-PROGRAM-DATE-TIME（ISO 8601）成 epoch 毫秒。
-         * minSdk 21 没有 java.time，手拆固定格式：`yyyy-MM-dd'T'HH:mm:ss[.fff...][Z|±HH[:]MM]`。
+         * minSdk 21 没有 java.time，零正则字符扫描 + 纯整数公历公式：`yyyy-MM-dd'T'HH:mm:ss[.fff...][Z|±HH[:]MM]`。
          */
         internal fun parseProgramDateTime(text: String): Long? {
-            val m = PDT_PATTERN.matchEntire(text) ?: return null
-            val (year, month, day, hour, minute, second, frac, zone) = m.destructured
-            val base = Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.US).apply {
-                clear()
-                set(year.toInt(), month.toInt() - 1, day.toInt(), hour.toInt(), minute.toInt(), second.toInt())
-            }.timeInMillis
-            val fracMs = if (frac.isEmpty()) {
-                0
-            } else {
-                frac.take(3).padEnd(3, '0').toInt().coerceAtMost(999)
+            val len = text.length
+            if (len < 19) return null
+            if (text[4] != '-' || text[7] != '-' || text[10] != 'T' || text[13] != ':' || text[16] != ':') {
+                return null
             }
-            val offsetSec = when (zone) {
-                "", "Z" -> 0L
-                else -> {
-                    val sign = if (zone[0] == '-') -1L else 1L
-                    val h = zone.substring(1, 3).toIntOrNull() ?: return null
-                    val minStart = if (zone[3] == ':') 4 else 3
-                    val min = zone.substring(minStart, minStart + 2).toIntOrNull() ?: return null
-                    if (h > 23 || min > 59) return null
-                    sign * (h * 3600L + min * 60L)
+            val year = parseDigits(text, 0, 4)
+            val month = parseDigits(text, 5, 2)
+            val day = parseDigits(text, 8, 2)
+            val hour = parseDigits(text, 11, 2)
+            val minute = parseDigits(text, 14, 2)
+            val second = parseDigits(text, 17, 2)
+            if (year < 0 || month !in 1..12 || day !in 1..31 ||
+                hour !in 0..23 || minute !in 0..59 || second !in 0..59
+            ) {
+                return null
+            }
+
+            var pos = 19
+            var fracMs = 0
+            if (pos < len && text[pos] == '.') {
+                pos++
+                val fracStart = pos
+                while (pos < len && text[pos] in '0'..'9') pos++
+                if (pos == fracStart) return null
+                var weight = 100
+                var i = fracStart
+                while (i < pos && weight > 0) {
+                    fracMs += (text[i] - '0') * weight
+                    weight /= 10
+                    i++
                 }
             }
-            return base + fracMs - offsetSec * 1000
+
+            val offsetSec = when {
+                pos == len -> 0L
+                text[pos] == 'Z' && pos + 1 == len -> 0L
+                text[pos] == '+' || text[pos] == '-' -> {
+                    val sign = if (text[pos] == '-') -1L else 1L
+                    val rem = len - pos
+                    val minStart = when {
+                        rem == 5 -> pos + 3
+                        rem == 6 && text[pos + 3] == ':' -> pos + 4
+                        else -> return null
+                    }
+                    val tzH = parseDigits(text, pos + 1, 2)
+                    val tzM = parseDigits(text, minStart, 2)
+                    if (tzH !in 0..23 || tzM !in 0..59) return null
+                    sign * (tzH * 3600L + tzM * 60L)
+                }
+                else -> return null
+            }
+
+            val daySec = epochDays(year, month, day) * 86_400L + hour * 3600L + minute * 60L + second
+            return (daySec - offsetSec) * 1000L + fracMs
         }
 
-        private val PDT_PATTERN = Regex(
-            "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(Z|[+-]\\d{2}:?\\d{2})?",
-        )
+        private fun parseDigits(text: String, start: Int, count: Int): Int {
+            var result = 0
+            for (i in start until start + count) {
+                val c = text[i]
+                if (c !in '0'..'9') return -1
+                result = result * 10 + (c - '0')
+            }
+            return result
+        }
+
+        /** 公历日期转 Unix 纪元天数（1970-01-01 = 0），纯整数零分配且兼容 API 21 */
+        private fun epochDays(year: Int, month: Int, day: Int): Long {
+            val y = (if (month <= 2) year - 1 else year).toLong()
+            val era = (if (y >= 0) y else y - 399) / 400
+            val yoe = y - era * 400
+            val m = month.toLong()
+            val doy = (153 * (m + if (m > 2) -3 else 9) + 2) / 5 + day - 1
+            val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            return era * 146_097 + doe - 719_468
+        }
     }
 }

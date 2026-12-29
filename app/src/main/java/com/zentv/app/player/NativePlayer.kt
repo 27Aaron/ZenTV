@@ -2,9 +2,11 @@ package com.zentv.app.player
 
 import android.content.Context
 import android.graphics.Outline
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
@@ -21,6 +23,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DecoderCounters
@@ -162,9 +165,7 @@ class NativePlayer(
     private var lastPixelRatio = 1f
     private var surfaceResetForGen = -1
 
-    /** 当前给渲染器的缩放方式。默认拉满 Surface；「适应屏幕」时 Surface 本身已经是视频比例 */
-    private var videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-
+    private val httpFactory: DefaultHttpDataSource.Factory
     private val catchupDataSourceFactory: CatchupDataSourceFactory
 
     private val player: ExoPlayer
@@ -183,20 +184,20 @@ class NativePlayer(
     }.apply { allowCoreThreadTimeOut(true) }
 
     /**
-     * 换台预取单独一个线程池：滚动时提前取好的地址卡住也占不到换台那条路。
-     * 优先级压低，别和正在起播的流抢 CPU。
+     * 换台预取单独一条后台线程：全局只有 1 个预取槽位，单线程即可串行预热且免双线程争抢网络/CPU；
+     * 设内核级后台优先级，不和正在起播的流及 UI 动画抢调度。
      */
     private val prefetchExecutor = ThreadPoolExecutor(
-        2,
-        2,
+        1,
+        1,
         30L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue(),
     ) { r ->
-        Thread(r, "ysp-prefetch").apply {
-            isDaemon = true
-            priority = Thread.MIN_PRIORITY
-        }
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            r.run()
+        }, "ysp-prefetch").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
 
     private val prefetchLock = Any()
@@ -386,31 +387,18 @@ class NativePlayer(
         override fun onPlaybackStateChanged(state: Int) {
             if (!isAppliedCurrent()) return
             when (state) {
-                Player.STATE_IDLE -> {
-                    mainHandler.removeCallbacks(stallHintRunnable)
-                    mainHandler.removeCallbacks(stallCheckRunnable)
-                    if (stallReported) {
-                        stallReported = false
-                        listener.onBufferingRecovered()
+                Player.STATE_IDLE, Player.STATE_READY -> {
+                    if (state == Player.STATE_READY) {
+                        Log.d(TAG, "ready (gen=${generation.appliedGeneration})")
                     }
+                    clearStallState()
                 }
 
                 Player.STATE_BUFFERING -> {
                     Log.d(TAG, "buffering (gen=${generation.appliedGeneration})")
-                    val active = player.playWhenReady && !suppressedByFocus
-                    if (active) {
+                    if (player.playWhenReady && !suppressedByFocus) {
                         scheduleStallHintIfNeeded()
                         scheduleStallCheck()
-                    }
-                }
-
-                Player.STATE_READY -> {
-                    Log.d(TAG, "ready (gen=${generation.appliedGeneration})")
-                    mainHandler.removeCallbacks(stallHintRunnable)
-                    mainHandler.removeCallbacks(stallCheckRunnable)
-                    if (stallReported) {
-                        stallReported = false
-                        listener.onBufferingRecovered()
                     }
                 }
 
@@ -500,7 +488,7 @@ class NativePlayer(
         }
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector(codecSelector)
-        val httpFactory = DefaultHttpDataSource.Factory()
+        httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(Http.UA)
             .setAllowCrossProtocolRedirects(true)
         catchupDataSourceFactory = CatchupDataSourceFactory(httpFactory)
@@ -569,6 +557,7 @@ class NativePlayer(
                 LIVE_PLAYBACK_BUFFER_MS,
                 LIVE_REBUFFER_MS,
             )
+            .setTargetBufferBytes(LIVE_TARGET_BUFFER_BYTES)
             .build()
         player = ExoPlayer.Builder(appContext, renderersFactory, mediaSourceFactory)
             .setLooper(Looper.getMainLooper())
@@ -583,11 +572,14 @@ class NativePlayer(
             )
             .build()
             .also {
-                it.setVideoSurfaceView(surfaceView)
                 it.playWhenReady = true
                 it.addListener(playerListener)
                 it.addAnalyticsListener(decoderListener)
             }
+        attachSurfaceView()
+    }
+
+    private fun attachSurfaceView() {
         videoContainer.addView(
             surfaceView,
             FrameLayout.LayoutParams(
@@ -595,6 +587,7 @@ class NativePlayer(
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
+        player.setVideoSurfaceView(surfaceView)
     }
 
     private fun createSurfaceView(context: Context): SurfaceView = SurfaceView(context).also {
@@ -625,18 +618,13 @@ class NativePlayer(
     /** 重建 SurfaceView + 释放解码器：解决部分硬解在分辨率缩小（1080p→720p→540p）时残留旧尺寸画面在底下的问题 */
     private fun resetSurfaceAndCodec() {
         player.stop()
-        clearCodecAndVideoSize()
+        // 保留刚刚测出的 lastVideoWidth/Height/PixelRatio，避免重连窗口内侧栏预览框在 4:3 ↔ 16:9 之间闪跳
+        videoDecoder = null
+        videoMimeType = null
         player.clearVideoSurfaceView(surfaceView)
         videoContainer.removeView(surfaceView)
         surfaceView = createSurfaceView(videoContainer.context)
-        videoContainer.addView(
-            surfaceView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ),
-        )
-        player.setVideoSurfaceView(surfaceView)
+        attachSurfaceView()
     }
 
     private fun clearCodecAndVideoSize() {
@@ -767,11 +755,12 @@ class NativePlayer(
                     timeoutMs = PREFETCH_TIMEOUT_MS,
                 ) { released || slot.canceled || prefetchSlot !== slot }
                 slot.complete(info)
-                // 地址到手后再摸一下 CDN：DNS、TLS、首个 m3u8 都热起来，换台时首片能早一点。
+                // 地址到手后再摸一下 CDN：走与 ExoPlayer 同源的 httpFactory（支持跨协议 302 跳转），
+                // 把边缘节点的 DNS、TLS 与首个 m3u8 热起来，换台时首片能早一点。
                 // 若换台线程已认领此槽位（prefetchSlot !== slot），跳过热身避免与 ExoPlayer 并发抢同一个 m3u8
                 if (!released && !slot.canceled && prefetchSlot === slot) {
                     runCatching {
-                        Http.getBytes(info.url, PREFETCH_WARM_TIMEOUT_MS, PREFETCH_WARM_MAX_BYTES)
+                        warmUpPlaylist(info.url) { released || slot.canceled || prefetchSlot !== slot }
                     }.onFailure {
                         Log.d(TAG, "prefetch warm-up for ${slot.channel.name} failed: ${it.message}")
                     }
@@ -785,10 +774,21 @@ class NativePlayer(
         }
     }
 
-    private class PrefetchResult(
-        val info: YspClient.PlayInfo,
-        val readyAtMs: Long,
-    )
+    private fun warmUpPlaylist(url: String, isCanceled: () -> Boolean) {
+        val dataSource = httpFactory.createDataSource()
+        try {
+            dataSource.open(DataSpec(Uri.parse(url)))
+            val buf = ByteArray(4096)
+            var total = 0
+            while (!isCanceled() && total < PREFETCH_WARM_MAX_BYTES) {
+                val n = dataSource.read(buf, 0, minOf(buf.size, PREFETCH_WARM_MAX_BYTES - total))
+                if (n == C.RESULT_END_OF_INPUT) break
+                total += n
+            }
+        } finally {
+            runCatching { dataSource.close() }
+        }
+    }
 
     /** 一次预取。`running == false` 说明任务还在队列里没开始跑，换台不用等它，自己取更快。 */
     private class Prefetch(val channel: Channel, val defn: String) {
@@ -804,11 +804,15 @@ class NativePlayer(
         var canceled = false
 
         @Volatile
-        var result: PrefetchResult? = null
+        var info: YspClient.PlayInfo? = null
+
+        @Volatile
+        var readyAtMs: Long = 0L
 
         fun complete(value: YspClient.PlayInfo) {
             if (canceled) return
-            result = PrefetchResult(value, SystemClock.elapsedRealtime())
+            readyAtMs = SystemClock.elapsedRealtime()
+            info = value
             latch.countDown()
         }
 
@@ -818,14 +822,14 @@ class NativePlayer(
         }
 
         /** 等结果；超时、被取消或 [isStale] 变真就返回 null */
-        fun await(timeoutMs: Long, isStale: () -> Boolean): PrefetchResult? {
+        fun await(timeoutMs: Long, isStale: () -> Boolean): YspClient.PlayInfo? {
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
             while (true) {
                 if (isStale() || canceled) return null
                 val left = deadline - SystemClock.elapsedRealtime()
                 if (left <= 0L) return null
                 if (latch.await(minOf(left, POLL_MS), TimeUnit.MILLISECONDS)) {
-                    return if (canceled) null else result
+                    return if (canceled) null else info
                 }
             }
         }
@@ -835,13 +839,6 @@ class NativePlayer(
             const val POLL_MS = 100L
         }
     }
-
-    /** 取流结果：地址、预取年龄，以及它是不是从预取里拿的 */
-    private class Resolved(
-        val info: YspClient.PlayInfo,
-        val ageMs: Long,
-        val prefetched: Boolean,
-    )
 
     /**
      * 真正的换台/续期开始了：和它无关的预取让路，别占网络。
@@ -876,7 +873,7 @@ class NativePlayer(
      * 有匹配的预取就用它。任务还没开始跑就直接作废——自己取比等队列快；
      * 已经开始跑了最多等 [PrefetchPolicy.JOIN_TIMEOUT_MS]，取到的地址太旧也重新取。
      */
-    private fun takePrefetched(channel: Channel, targetDefn: String, gen: Int): Resolved? {
+    private fun takePrefetched(channel: Channel, targetDefn: String, gen: Int): Pair<YspClient.PlayInfo, Long>? {
         val slot = synchronized(prefetchLock) {
             val current = prefetchSlot ?: return null
             if (current.channel != channel || current.defn != targetDefn) return null
@@ -887,7 +884,7 @@ class NativePlayer(
             slot.cancel()
             return null
         }
-        val prefetched = slot.await(PrefetchPolicy.JOIN_TIMEOUT_MS) {
+        val info = slot.await(PrefetchPolicy.JOIN_TIMEOUT_MS) {
             released || !generation.isResolveCurrent(gen)
         }
         synchronized(prefetchLock) { if (prefetchSlot === slot) prefetchSlot = null }
@@ -895,19 +892,18 @@ class NativePlayer(
             slot.cancel()
             throw CancellationException("superseded")
         }
-        if (prefetched == null) {
+        if (info == null) {
             slot.cancel()
             Log.d(TAG, "prefetch for ${channel.name} not ready in time or failed, resolve again")
             return null
         }
-        val info = prefetched.info
-        val ageMs = (SystemClock.elapsedRealtime() - prefetched.readyAtMs).coerceAtLeast(0L)
+        val ageMs = (SystemClock.elapsedRealtime() - slot.readyAtMs).coerceAtLeast(0L)
         if (!PrefetchPolicy.isFresh(ageMs, info.renewIntervalSec)) {
             Log.d(TAG, "prefetch for ${channel.name} too old (${ageMs}ms), resolve again")
             return null
         }
         Log.d(TAG, "prefetch hit for ${channel.name} defn=${info.defn} age=${ageMs}ms")
-        return Resolved(info, ageMs, prefetched = true)
+        return info to ageMs
     }
 
     private fun resolveFresh(
@@ -915,11 +911,8 @@ class NativePlayer(
         targetDefn: String,
         catchupStartAtSec: Long?,
         gen: Int,
-    ): Resolved {
-        val info = YspClient.resolve(channel, targetDefn, catchupStartAtSec) {
-            released || !generation.isResolveCurrent(gen)
-        }
-        return Resolved(info, 0L, prefetched = false)
+    ): YspClient.PlayInfo = YspClient.resolve(channel, targetDefn, catchupStartAtSec) {
+        released || !generation.isResolveCurrent(gen)
     }
 
     private fun resolveAsync(
@@ -943,16 +936,36 @@ class NativePlayer(
         resolveExecutor.execute {
             if (released || !generation.isResolveCurrent(gen)) return@execute
             try {
-                val resolved = if (liveSwitch) {
-                    takePrefetched(channel, targetDefn, gen)
-                        ?: resolveFresh(channel, targetDefn, catchupStartAtSec, gen)
+                var prefetchedAgeMs = -1L
+                var info = if (liveSwitch) {
+                    val hit = takePrefetched(channel, targetDefn, gen)
+                    if (hit != null) {
+                        prefetchedAgeMs = hit.second
+                        hit.first
+                    } else {
+                        resolveFresh(channel, targetDefn, catchupStartAtSec, gen)
+                    }
                 } else {
                     resolveFresh(channel, targetDefn, catchupStartAtSec, gen)
                 }
-                val info = resolved.info
+                // 不可播音轨（如 acode=16 AVS Audio Vivid 3A）：在后台取流线程就地回退一次，
+                // 保住无缝换台不黑闪，且不依赖页面回调重入（严格最多回退 1 次）。
+                var fallbackFn: String? = null
+                if (!(catchupStartAtSec != null && info.drmProtected)) {
+                    AudioCapability.pickPlayableFallback(info.definitions, info.defn)?.let { fn ->
+                        if (released || !generation.isResolveCurrent(gen)) return@execute
+                        Log.w(TAG, "quality ${info.defn} can't be played on this device, fall back to $fn")
+                        fallbackFn = fn
+                        prefetchedAgeMs = -1L
+                        info = resolveFresh(channel, fn, catchupStartAtSec, gen)
+                    }
+                }
+                val finalInfo = info
+                val finalAgeMs = prefetchedAgeMs
+                val finalFallbackFn = fallbackFn
                 mainHandler.post {
                     if (released || !generation.isResolveCurrent(gen)) return@post
-                    if (catchupStartAtSec != null && info.drmProtected) {
+                    if (catchupStartAtSec != null && finalInfo.drmProtected) {
                         // DRM 回看流：没有许可密钥，密文交给解码器只会花屏、停在旧帧上。
                         // 取消这次无缝切换，旧流（通常是同一频道的直播）继续放；
                         // 续期定时器在开头被停了，这里补回去。
@@ -964,17 +977,18 @@ class NativePlayer(
                         listener.onCatchupDrmProtected()
                         return@post
                     }
-                    listener.onDefinitions(info.definitions, info.defn)
-                    // 页面可能在 onDefinitions 里当场又起了一路（这一档放不出来，退回默认档），这一路就作废了
+                    if (finalFallbackFn != null) defn = finalFallbackFn
+                    listener.onDefinitions(finalInfo.definitions, finalInfo.defn)
+                    // 页面可能在 onDefinitions 里当场又起了一路，这一路就作废了
                     if (released || !generation.isResolveCurrent(gen)) return@post
-                    applyUrl(info.url, gen, catchupStartAtSec)
+                    applyUrl(finalInfo.url, gen, catchupStartAtSec)
                     // 每次成功取到新的 net video info 都按新间隔重排续期（官方 TVK 也在 onNetVideoInfo 里重排）。
                     // 预取来的地址已经放了一会儿，续期点要相应提前
                     scheduleVkeyRenewal(
-                        if (resolved.prefetched) {
-                            PrefetchPolicy.renewDelayMs(info.renewIntervalSec, resolved.ageMs)
+                        if (finalAgeMs >= 0L) {
+                            PrefetchPolicy.renewDelayMs(finalInfo.renewIntervalSec, finalAgeMs)
                         } else {
-                            VkeyRenewal.delayMs(info.renewIntervalSec)
+                            VkeyRenewal.delayMs(finalInfo.renewIntervalSec)
                         },
                     )
                 }
@@ -1098,20 +1112,7 @@ class NativePlayer(
      * 「适应屏幕」的留黑边靠缩小画面区域实现，不走这里。
      */
     fun setVideoScalingMode(@C.VideoScalingMode mode: Int) {
-        if (videoScalingMode == mode) return
-        val renderer = videoRenderer() ?: return
-        videoScalingMode = mode
-        player.createMessage(renderer)
-            .setType(Renderer.MSG_SET_SCALING_MODE)
-            .setPayload(mode)
-            .send()
-    }
-
-    private fun videoRenderer(): Renderer? {
-        for (i in 0 until player.rendererCount) {
-            if (player.getRendererType(i) == C.TRACK_TYPE_VIDEO) return player.getRenderer(i)
-        }
-        return null
+        player.videoScalingMode = mode
     }
 
     /**
@@ -1213,14 +1214,7 @@ class NativePlayer(
         val now = SystemClock.uptimeMillis()
         syncPlaybackActive(now)
         when (player.playbackState) {
-            Player.STATE_IDLE, Player.STATE_READY -> {
-                mainHandler.removeCallbacks(stallHintRunnable)
-                mainHandler.removeCallbacks(stallCheckRunnable)
-                if (stallReported) {
-                    stallReported = false
-                    listener.onBufferingRecovered()
-                }
-            }
+            Player.STATE_IDLE, Player.STATE_READY -> clearStallState()
 
             Player.STATE_BUFFERING -> {
                 if (playbackActive) {
@@ -1301,6 +1295,15 @@ class NativePlayer(
         mainHandler.postDelayed(stallCheckRunnable, WATCHDOG_TIMEOUT_MS)
     }
 
+    private fun clearStallState() {
+        mainHandler.removeCallbacks(stallHintRunnable)
+        mainHandler.removeCallbacks(stallCheckRunnable)
+        if (stallReported) {
+            stallReported = false
+            listener.onBufferingRecovered()
+        }
+    }
+
     private fun cancelWatchdogs() {
         firstFrameTimer.disarm()
         mainHandler.removeCallbacks(stallHintRunnable)
@@ -1322,18 +1325,18 @@ class NativePlayer(
         private const val LIVE_EDGE_SEEK_AFTER_MS = 5_000L
         private const val BUFFERING_AFTER_SEEK_MS = 2_000L
 
-        /** 预取是尽力而为：liveinfo 和预热各给这么长，超时就放弃，不拖正常换台 */
+        /** 预取是尽力而为：liveinfo 超时就放弃，不拖正常换台；直播 m3u8 仅几百字节，预热 32 KB 封顶 */
         private const val PREFETCH_TIMEOUT_MS = 4_000
-        private const val PREFETCH_WARM_TIMEOUT_MS = 4_000
-        private const val PREFETCH_WARM_MAX_BYTES = 256 * 1024
+        private const val PREFETCH_WARM_MAX_BYTES = 32 * 1024
 
         /** 滚动停下多久后开始预取：换台去抖 140 ms，留 80 ms 给它先跑 */
         private const val PREFETCH_DEBOUNCE_MS = 60L
 
-        // 直播缓冲参数：比默认 50s/2.5s 更贴合直播换台，减少起播等待和老设备内存压力
+        // 直播缓冲参数：比默认 50s/2.5s 更贴合直播换台，16 MB 字节上限防回看 VOD / 4K 高码率冲垮老盒子堆内存
         private const val LIVE_MIN_BUFFER_MS = 15_000
         private const val LIVE_MAX_BUFFER_MS = 30_000
         private const val LIVE_PLAYBACK_BUFFER_MS = 800
-        private const val LIVE_REBUFFER_MS = 3_000
+        private const val LIVE_REBUFFER_MS = 2_000
+        private const val LIVE_TARGET_BUFFER_BYTES = 16 * 1024 * 1024
     }
 }

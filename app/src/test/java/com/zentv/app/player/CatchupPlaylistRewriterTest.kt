@@ -53,10 +53,19 @@ class CatchupPlaylistRewriterTest {
         assertEquals(ANCHOR_MS + 6_500, plus08FractionMs)
         assertEquals(ANCHOR_MS + 6_500, microsecCompactOffset)
         assertEquals(ANCHOR_MS + 500, singleDigitFrac)
+        // 纯整数历法边界：Unix 纪元、闰年 2/29、负时区偏移、无时区、世纪平年 2100
+        assertEquals(0L, CatchupPlaylistRewriter.parseProgramDateTime("1970-01-01T00:00:00Z"))
+        assertEquals(1_709_251_199_999L, CatchupPlaylistRewriter.parseProgramDateTime("2024-02-29T23:59:59.999Z"))
+        assertEquals(1_709_251_200_000L, CatchupPlaylistRewriter.parseProgramDateTime("2024-03-01T00:00:00Z"))
+        assertEquals(ANCHOR_MS, CatchupPlaylistRewriter.parseProgramDateTime("2026-12-07T23:00:00-05:00"))
+        assertEquals(ANCHOR_MS, CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T04:00:00"))
+        assertEquals(4_107_542_400_000L, CatchupPlaylistRewriter.parseProgramDateTime("2100-03-01T00:00:00Z"))
         assertNull(CatchupPlaylistRewriter.parseProgramDateTime("not-a-date"))
         assertNull(CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08 12:00:00"))
         assertNull(CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T12:00:00+25:00"))
         assertNull(CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T12:00:00+08:60"))
+        assertNull(CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T12:00:00.Z"))
+        assertNull(CatchupPlaylistRewriter.parseProgramDateTime("2026-12-08T12:00:00Zextra"))
     }
 
     @Test
@@ -95,6 +104,10 @@ class CatchupPlaylistRewriterTest {
         val result = rewriter.rewrite(upstream().toByteArray(), playlistUri)
         assertEquals(MAX_PLAYLIST_SEGMENTS.toLong(), result.segmentCount.toLong())
         assertEquals(1786988000L - 1, result.firstSequence)
+        // 精确字节分配不可带尾部 NUL 填充
+        val text = String(result.bytes, Charsets.UTF_8)
+        assertFalse(text.contains('\u0000'))
+        assertTrue(text.endsWith("#EXT-X-ENDLIST\n"))
     }
 
     @Test
@@ -134,6 +147,13 @@ class CatchupPlaylistRewriterTest {
             1786987446L,
         )
         assertEquals("83vod/path/0-47-1786987446.ts?timeshift=1&starttime=1", rewritten)
+        // 路径前置含无数字的 .ts 时仍能命中后续 -<digits>.ts
+        assertEquals(
+            "foo.ts/0-47-200.ts?k=1",
+            CatchupPlaylistRewriter.rewriteSequence("foo.ts/0-47-100.ts?k=1", 200L),
+        )
+        assertEquals("-.ts", CatchupPlaylistRewriter.rewriteSequence("-.ts", 1L))
+        assertEquals("chunk.ts", CatchupPlaylistRewriter.rewriteSequence("chunk.ts", 1L))
     }
 
     @Test

@@ -262,20 +262,15 @@ internal class QualityState(initialFn: String) {
     }
 
     /** 反悔点回稳定档位 */
-    fun cancelToStable(isPlaying: Boolean): RevertDecision? {
-        val target = revertFn ?: return null
-        val reload = switchApplied || !isPlaying
-        revertFn = null
-        switchApplied = false
-        return RevertDecision(target, reload)
-    }
+    fun cancelToStable(isPlaying: Boolean): RevertDecision? = revertToStable(isPlaying)
 
     /** 当前换画质失败，若处于换画质过程则返回回退决策，否则返回 null 走常规故障恢复 */
-    fun onFailure(isPlaying: Boolean): RevertDecision? {
+    fun onFailure(isPlaying: Boolean): RevertDecision? = revertToStable(isPlaying)
+
+    private fun revertToStable(isPlaying: Boolean): RevertDecision? {
         val target = revertFn ?: return null
         val reload = switchApplied || !isPlaying
-        revertFn = null
-        switchApplied = false
+        clearPendingSwitch()
         return RevertDecision(target, reload)
     }
 

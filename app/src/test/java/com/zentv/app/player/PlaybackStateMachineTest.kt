@@ -1,5 +1,6 @@
 package com.zentv.app.player
 
+import com.zentv.app.data.YspClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -450,5 +451,26 @@ class PlaybackStateMachineTest {
         // 时长过短或未就绪
         assertNull(CatchupSeekWindow.inWindowOffsetMs(start, start, CatchupSeekWindow.TAIL_MARGIN_MS))
         assertNull(CatchupSeekWindow.inWindowOffsetMs(start, start, 0L))
+    }
+
+    @Test
+    fun audioCapabilityPicksPlayableFallbackForAv3aAndAudioOnly() {
+        val sfhdAv3a = YspClient.Definition(fn = "sfhd", name = "菁彩声", acode = AudioCapability.AC_AV3A)
+        val fhd = YspClient.Definition(fn = "fhd", name = "蓝光", acode = 1)
+        val hd = YspClient.Definition(fn = "hd", name = "超清", acode = 1)
+        val audioOnly = YspClient.Definition(fn = "audio", name = "仅声音", acode = 1)
+
+        // 当前档位可播或不在清单里：不回退
+        assertNull(AudioCapability.pickPlayableFallback(listOf(sfhdAv3a, fhd, hd), "fhd"))
+        assertNull(AudioCapability.pickPlayableFallback(listOf(sfhdAv3a, fhd, hd), "unknown"))
+
+        // 服务端下发了不可播的 acode=16：优先回退到默认档 fhd
+        assertEquals("fhd", AudioCapability.pickPlayableFallback(listOf(sfhdAv3a, hd, fhd), "sfhd"))
+        // 无默认档 fhd 时回退到第一个可播档位
+        assertEquals("hd", AudioCapability.pickPlayableFallback(listOf(sfhdAv3a, audioOnly, hd), "sfhd"))
+        // 纯音频档位同样回退到可播视频档位
+        assertEquals("hd", AudioCapability.pickPlayableFallback(listOf(audioOnly, hd), "audio"))
+        // 全部档位均不可播：返回 null（避免循环重取）
+        assertNull(AudioCapability.pickPlayableFallback(listOf(sfhdAv3a, audioOnly), "sfhd"))
     }
 }

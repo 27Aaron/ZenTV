@@ -20,4 +20,18 @@ object AudioCapability {
     /** 这一档在这台设备上放得出来吗：侧边栏只列放得出来的，播放前也拿它把关 */
     fun isPlayable(definition: YspClient.Definition): Boolean =
         definition.fn != FN_AUDIO && definition.acode != AC_AV3A
+
+    /**
+     * 当前服务端下发的档位 [actualFn] 放不出来时，挑一个能放的回退档位名：
+     * 优先默认档 [YspClient.DEFAULT_DEFN]，否则取清单里第一个可播档位；
+     * 当前档位可播、不在清单里、或清单里没有其他可播档位时返回 null。
+     */
+    fun pickPlayableFallback(definitions: List<YspClient.Definition>, actualFn: String): String? {
+        val applied = definitions.firstOrNull { it.fn == actualFn } ?: return null
+        if (isPlayable(applied)) return null
+        val fallback = definitions.firstOrNull {
+            it.fn == YspClient.DEFAULT_DEFN && isPlayable(it)
+        } ?: definitions.firstOrNull { isPlayable(it) }
+        return fallback?.fn?.takeIf { it != actualFn }
+    }
 }

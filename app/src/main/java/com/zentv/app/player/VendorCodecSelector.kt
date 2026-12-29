@@ -81,22 +81,14 @@ class VendorCodecSelector(
         ranked = Ranked(failed)
         if (alreadyFailed) return false
         val currentMode = mode
-        val queries = before.lists.keys.filter {
-            it.mode == currentMode && (mimeType == null || it.mimeType == mimeType)
-        }
-        return queries.any { query ->
-            val was = before.lists.getValue(query).map { it.name }
-            if (codecName !in was) return@any false
-            val now = namesOf(query)
-            was != now && now.isNotEmpty() && now.first() !in failed
+        return before.lists.entries.any { (query, was) ->
+            if (query.mode != currentMode || (mimeType != null && query.mimeType != mimeType)) return@any false
+            if (was.none { it.name == codecName }) return@any false
+            val now = runCatching { rankedInfos(query) }.getOrDefault(emptyList())
+            val changed = was.size != now.size || was.withIndex().any { (i, info) -> info.name != now[i].name }
+            changed && now.isNotEmpty() && now.first().name !in failed
         }
     }
-
-    /** 这份查询现在排好的名字。解码器清单问不到（极少见）就当没有 */
-    private fun namesOf(query: Query): List<String> =
-        runCatching { rankedInfos(query) }
-            .getOrDefault(emptyList())
-            .map { it.name }
 
     /**
      * 排出优先顺序。出过事的解码器按最早出事的在前排在兜底位：
@@ -138,28 +130,28 @@ class VendorCodecSelector(
                 ) + software
             }
 
-        if (ordered.isEmpty()) {
-            val restart = triedOldestFirst + knownBad
-            Log.w(
-                TAG,
-                "every decoder for ${query.mimeType} failed in this run, start over from the one that failed first: " +
-                    restart.joinToString(", ") { it.name },
-            )
-            return restart
-        }
-        Log.i(
-            TAG,
-            "codec discovery mode=${query.mode} mime=${query.mimeType} secure=${query.secure} " +
-                "tunneling=${query.tunneling} candidates=[" +
-                ordered.joinToString(", ") {
-                    "${it.name}[rank=${rankFor(it.name)},hw=${it.hardwareAccelerated},sw=${it.softwareOnly}]"
-                } + "]",
-        )
-        return buildList(ordered.size + triedOldestFirst.size + knownBad.size) {
+        val result = buildList(ordered.size + triedOldestFirst.size + knownBad.size) {
             addAll(ordered)
             addAll(triedOldestFirst)
             addAll(knownBad)
         }
+        if (ordered.isEmpty()) {
+            Log.w(
+                TAG,
+                "every decoder for ${query.mimeType} failed in this run, start over from the one that failed first: " +
+                    result.joinToString(", ") { it.name },
+            )
+        } else {
+            Log.i(
+                TAG,
+                "codec discovery mode=${query.mode} mime=${query.mimeType} secure=${query.secure} " +
+                    "tunneling=${query.tunneling} candidates=[" +
+                    ordered.joinToString(", ") {
+                        "${it.name}[rank=${rankFor(it.name)},hw=${it.hardwareAccelerated},sw=${it.softwareOnly}]"
+                    } + "]",
+            )
+        }
+        return result
     }
 
     /**
@@ -222,11 +214,9 @@ class VendorCodecSelector(
             "omx.intel.hw_vd.h264" to RANK_PREFERRED,
             "omx.intel.videodecoder.avc" to RANK_TESTED,
             "omx.qcom.video.decoder.avc" to RANK_TESTED,
-            "omx.ittiam.video.decoder.avc" to RANK_NO_SENSE,
             "omx.sec.avc.dec" to RANK_TESTED,
             "omx.sec.avc.decoder" to RANK_TESTED - 1,
             "omx.sec.avcdec" to RANK_TESTED - 2,
-            "omx.sec.avc.sw.dec" to RANK_SOFTWARE,
             "omx.exynos.avc.dec" to RANK_TESTED,
             "omx.exynos.avc.decoder" to RANK_TESTED - 1,
             "omx.k3.video.decoder.avc" to RANK_TESTED,
@@ -236,13 +226,6 @@ class VendorCodecSelector(
             "omx.amlogic.avc.decoder.awesome" to RANK_TESTED,
             "omx.marvell.video.hw.coda7542decoder" to RANK_TESTED,
             "omx.marvell.video.h264decoder" to RANK_SOFTWARE,
-            "omx.google.h264.decoder" to RANK_SOFTWARE,
-            "omx.google.h264.lc.decoder" to RANK_SOFTWARE,
-            "omx.k3.ffmpeg.decoder" to RANK_SOFTWARE,
-            "omx.ffmpeg.video.decoder" to RANK_SOFTWARE,
-            "omx.sprd.soft.h264.decoder" to RANK_SOFTWARE,
-            "c2.android.avc.decoder" to RANK_SOFTWARE,
-            "c2.android.hevc.decoder" to RANK_SOFTWARE,
             "c2.rk.avc.decoder" to RANK_TESTED,
             "c2.rk.hevc.decoder" to RANK_TESTED,
             "c2.qti.avc.decoder" to RANK_TESTED,
@@ -261,7 +244,8 @@ class VendorCodecSelector(
             val lower = codecName.lowercase(Locale.US)
             KNOWN_CODEC_RANKS[lower]?.let { return it }
             when {
-                lower.startsWith("omx.pv") ||
+                lower.startsWith("c2.android.") ||
+                    lower.startsWith("omx.pv") ||
                     lower.startsWith("omx.google.") ||
                     lower.startsWith("omx.ffmpeg.") ||
                     lower.startsWith("omx.k3.ffmpeg.") ||

@@ -306,9 +306,16 @@ class VendorCodecSelectorTest {
     fun codec2HardwareRanksAboveUnknownAndCodec2AndroidIsSoftware() {
         val c2Qti = TestCodecInfo.video("c2.qti.avc.decoder", hardware = true)
         val c2Android = TestCodecInfo.video("c2.android.avc.decoder", hardware = false)
-        videoDecoders = listOf(vendor, c2Android, c2Qti)
+        val c2AndroidMpeg2 = TestCodecInfo.video("c2.android.mpeg2.decoder", hardware = true)
+        videoDecoders = listOf(vendor, c2Android, c2AndroidMpeg2, c2Qti)
 
-        assertEquals(listOf(c2Qti.name, vendor.name, c2Android.name), videoOrder())
+        assertEquals(listOf(c2Qti.name, vendor.name, c2Android.name, c2AndroidMpeg2.name), videoOrder())
+        assertTrue(VendorCodecSelector.isSoftwareName("c2.android.mpeg2.decoder"))
+        assertTrue(VendorCodecSelector.isSoftwareName("c2.android.vp9.decoder"))
+        selector.setMode(DecoderMode.HARDWARE)
+        assertEquals(listOf(c2Qti.name, vendor.name), videoOrder())
+        selector.setMode(DecoderMode.SOFTWARE)
+        assertEquals(listOf(c2Android.name, c2AndroidMpeg2.name), videoOrder())
     }
 
     @Test
