@@ -4,9 +4,12 @@ import com.tencent.videolite.android.datamodel.cctvjce.QUA
 import com.tencent.videolite.android.datamodel.cctvjce.RequestCommand
 import com.tencent.videolite.android.datamodel.cctvjce.RequestHead
 import com.tencent.videolite.android.datamodel.cctvjce.ResponseCommand
+import com.tencent.videolite.android.datamodel.cctvjce.ResponseHead
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramRecentListRequest
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramRecentListResponse
+import com.tencent.videolite.android.datamodel.cctvjce.TVTimeShiftProgramRequest
+import com.tencent.videolite.android.datamodel.cctvjce.TVTimeShiftProgramResponse
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -26,7 +29,7 @@ class JceCodecTest {
 
     // ---- 供测试用的结构体 ----
 
-    private class Point(var x: Int = 0, var y: Int = 0) : JceStruct() {
+    private class Point(var x: Int = 0, var y: Int = 0) : JceReadable, JceWritable {
         override fun writeTo(output: JceOutputStream) {
             output.writeInt(x, 0)
             output.writeInt(y, 1)
@@ -51,7 +54,7 @@ class JceCodecTest {
         var list: List<String> = emptyList(),
         var map: Map<String, List<Point>> = emptyMap(),
         var inner: Point? = null,
-    ) : JceStruct() {
+    ) : JceReadable, JceWritable {
         override fun writeTo(output: JceOutputStream) {
             output.writeByte(b, 0)
             output.writeShort(s.toShort(), 1)
@@ -86,15 +89,13 @@ class JceCodecTest {
     }
 
     /** 只取 [Everything] 里几个字段：中间不认识的字段都得跳过去 */
-    private class Sparse : JceStruct() {
+    private class Sparse : JceReadable {
         var i = 0
         var d = 0.0
         var mapKeys = emptyList<String>()
         var absentString: String? = "x"
         var absentBoolean = true
         var absentStruct: Point? = Point()
-
-        override fun writeTo(output: JceOutputStream) = Unit
 
         override fun readFrom(input: JceInputStream) {
             i = input.readInt(2, true)
@@ -117,18 +118,16 @@ class JceCodecTest {
     }
 
     /** 只认 tag 0 的读法：写的时候多写了字段，靠它验「没读的尾巴要跳过去」 */
-    private class FirstOnly : JceStruct() {
+    private class FirstOnly : JceReadable {
         var first = 0
-        override fun writeTo(output: JceOutputStream) = Unit
         override fun readFrom(input: JceInputStream) {
             first = input.readInt(0, true)
         }
     }
 
     /** 在内层结构体里找 tag 7：内层没有，不能越过内层的结束标记去拿外层的 */
-    private class LookingForSeven : JceStruct() {
+    private class LookingForSeven : JceReadable {
         var seven = -1
-        override fun writeTo(output: JceOutputStream) = Unit
         override fun readFrom(input: JceInputStream) {
             seven = input.readInt(7, false)
         }
@@ -138,11 +137,7 @@ class JceCodecTest {
 
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 
-    private fun encode(struct: JceStruct): ByteArray {
-        val os = JceOutputStream()
-        struct.writeTo(os)
-        return os.toByteArray()
-    }
+    private fun encode(struct: JceWritable): ByteArray = CctvJceTestCodec.encode(struct)
 
     private fun expectDecodeError(bytes: ByteArray, block: (JceInputStream) -> Unit) {
         val shown = bytes.take(16).joinToString(" ") { "%02X".format(it.toInt() and 255) } +
@@ -262,9 +257,8 @@ class JceCodecTest {
             assertEquals(7L, input.readLong(2, true))
         }
         // 浮点跟整数、双精度跟单精度在协议里是不同的类型，不互相兼容
-        expectDecodeError(encode(object : JceStruct() {
+        expectDecodeError(encode(object : JceWritable {
             override fun writeTo(output: JceOutputStream) = output.writeDouble(7.0, 0)
-            override fun readFrom(input: JceInputStream) = Unit
         })) { it.readFloat(0, true) }
         expectDecodeError(bytes(0x00, 0x07)) { it.readFloat(0, true) }
     }
@@ -365,9 +359,8 @@ class JceCodecTest {
         os.writeStruct(Point(1, 2), 0)
         os.writeInt(99, 7)
         val inner = LookingForSeven()
-        val outer = object : JceStruct() {
+        val outer = object : JceReadable {
             var seven = 0
-            override fun writeTo(output: JceOutputStream) = Unit
             override fun readFrom(input: JceInputStream) {
                 // 内层没有 tag 7：读到内层的结束标记就该停下，不能拿外层那个 99 顶上
                 assertEquals(0, input.readStruct(0) { inner }.seven)
@@ -382,7 +375,7 @@ class JceCodecTest {
     @Test
     fun unreadTailInsideStructIsSkipped() {
         // 内层比读的一方认识的字段多：多出来的要在读完之后跳过去，不能留在流上
-        val inner = object : JceStruct() {
+        val inner = object : JceWritable {
             override fun writeTo(output: JceOutputStream) {
                 output.writeInt(1, 0)
                 output.writeString("尾巴", 1)
@@ -391,8 +384,6 @@ class JceCodecTest {
                 output.writeStruct(Point(4, 5), 4)
                 output.writeMap(mapOf("k" to 1), 5)
             }
-
-            override fun readFrom(input: JceInputStream) = Unit
         }
         val os = JceOutputStream()
         os.writeStruct(inner, 0)
@@ -406,8 +397,94 @@ class JceCodecTest {
     // ---- 节目单真正用到的报文 ----
 
     @Test
+    fun requestWireBytesMatchGoldenBaseline() {
+        // 1. QUA 默认值与自定义 clientKey（按 tag 0..29 升序，省略 15/19）
+        val expectedEmptyQua = bytes(
+            0x06, 0x00, // tag 0: ""
+            0x16, 0x00, // tag 1: ""
+            0x2C, 0x3C, 0x4C, // tags 2..4: 0
+            0x56, 0x00, // tag 5: ""
+            0x6C, 0x7C, 0x8C, // tags 6..8: 0
+            0x96, 0x00, 0xA6, 0x00, 0xB6, 0x00, 0xC6, 0x00, 0xD6, 0x00, 0xE6, 0x00, // tags 9..14: ""
+            0xF6, 0x10, 0x00, // tag 16: clientKey ""
+            0xF6, 0x11, 0x00, 0xF6, 0x12, 0x00, // tags 17..18: ""
+            0xF6, 0x14, 0x00, 0xF6, 0x15, 0x00, // tags 20..21: ""
+            0xFC, 0x16, 0xFC, 0x17, 0xFC, 0x18, 0xFC, 0x19, 0xFC, 0x1A, // tags 22..26: 0
+            0xF6, 0x1B, 0x00, 0xF6, 0x1C, 0x00, 0xF6, 0x1D, 0x00, // tags 27..29: ""
+        )
+        assertArrayEquals(expectedEmptyQua, encode(QUA()))
+
+        val expectedKeyedQua = bytes(
+            0x06, 0x00, 0x16, 0x00, 0x2C, 0x3C, 0x4C, 0x56, 0x00, 0x6C, 0x7C, 0x8C,
+            0x96, 0x00, 0xA6, 0x00, 0xB6, 0x00, 0xC6, 0x00, 0xD6, 0x00, 0xE6, 0x00,
+            0xF6, 0x10, 0x03, 'k'.code, 'e'.code, 'y'.code,
+            0xF6, 0x11, 0x00, 0xF6, 0x12, 0x00, 0xF6, 0x14, 0x00, 0xF6, 0x15, 0x00,
+            0xFC, 0x16, 0xFC, 0x17, 0xFC, 0x18, 0xFC, 0x19, 0xFC, 0x1A,
+            0xF6, 0x1B, 0x00, 0xF6, 0x1C, 0x00, 0xF6, 0x1D, 0x00,
+        )
+        assertArrayEquals(expectedKeyedQua, encode(QUA().apply { clientKey = "key" }))
+
+        // 2. TVProgramRecentListRequest
+        val recentBody = encode(TVProgramRecentListRequest().apply { tvpids = listOf("600001859", "600001801") })
+        val expectedRecentBody = bytes(0x09, 0x00, 0x02) +
+            bytes(0x06, 0x09) + "600001859".toByteArray(Charsets.UTF_8) +
+            bytes(0x06, 0x09) + "600001801".toByteArray(Charsets.UTF_8)
+        assertArrayEquals(expectedRecentBody, recentBody)
+
+        // 3. TVTimeShiftProgramRequest（tag 1/2 始终写空串）
+        val catchupBody = encode(TVTimeShiftProgramRequest().apply { pid = "600001859" })
+        val expectedCatchupBody = bytes(0x06, 0x09) + "600001859".toByteArray(Charsets.UTF_8) +
+            bytes(0x16, 0x00, 0x26, 0x00)
+        assertArrayEquals(expectedCatchupBody, catchupBody)
+
+        // 4. RequestHead + RequestCommand 完整封包（25801 与 24897）
+        val guid = "0123456789abcdef0123456789abcdef"
+        val head = RequestHead().apply {
+            requestId = -1
+            cmdId = 25801
+            appId = "1200013"
+            this.guid = guid
+            qua = QUA().apply { clientKey = "key" }
+            oemPlatform = 0
+        }
+        val expectedHead = bytes(0x00, 0xFF, 0x11, 0x64, 0xC9, 0x2A) +
+            expectedKeyedQua +
+            bytes(0x0B, 0x36, 0x07) + "1200013".toByteArray(Charsets.UTF_8) +
+            bytes(0x46, 0x20) + guid.toByteArray(Charsets.UTF_8) +
+            bytes(0x59, 0x0C, 0x79, 0x0C, 0x8C, 0x9C, 0xAC)
+        assertArrayEquals(expectedHead, encode(head))
+
+        val recentCmd = encode(RequestCommand().apply {
+            this.head = head
+            body = recentBody
+        })
+        val expectedRecentCmd = bytes(0x0A) + expectedHead + bytes(0x0B, 0x1D, 0x00, 0x00, recentBody.size) + recentBody
+        assertArrayEquals(expectedRecentCmd, recentCmd)
+
+        val catchupHead = RequestHead().apply {
+            requestId = -1
+            cmdId = 24897
+            appId = "1200013"
+            this.guid = guid
+            qua = QUA().apply { clientKey = "key" }
+            oemPlatform = 0
+        }
+        val expectedCatchupHead = bytes(0x00, 0xFF, 0x11, 0x61, 0x41, 0x2A) +
+            expectedKeyedQua +
+            bytes(0x0B, 0x36, 0x07) + "1200013".toByteArray(Charsets.UTF_8) +
+            bytes(0x46, 0x20) + guid.toByteArray(Charsets.UTF_8) +
+            bytes(0x59, 0x0C, 0x79, 0x0C, 0x8C, 0x9C, 0xAC)
+        val catchupCmd = encode(RequestCommand().apply {
+            this.head = catchupHead
+            body = catchupBody
+        })
+        val expectedCatchupCmd = bytes(0x0A) + expectedCatchupHead + bytes(0x0B, 0x1D, 0x00, 0x00, catchupBody.size) + catchupBody
+        assertArrayEquals(expectedCatchupCmd, catchupCmd)
+    }
+
+    @Test
     fun programGuideMessagesRoundTrip() {
-        // 请求：和 ProgramClient 拼的是同一副样子。最外层的结构体不带结束标记
+        // 请求：按字段解码核验 RequestCommand -> RequestHead -> QUA 及请求体
         val head = RequestHead().apply {
             requestId = -1
             cmdId = 25801
@@ -422,38 +499,59 @@ class JceCodecTest {
             body = encode(request)
         })
 
-        val command = RequestCommand()
-        decodeInto(wire) { command.readFrom(it) }
-        assertEquals(-1, command.head.requestId)
-        assertEquals(25801, command.head.cmdId)
-        assertEquals("1200013", command.head.appId)
-        assertEquals("0123456789abcdef0123456789abcdef", command.head.guid)
-        assertEquals("key", command.head.qua?.clientKey)
-        val decodedRequest = TVProgramRecentListRequest()
-        decodeInto(command.body!!) { decodedRequest.readFrom(it) }
-        assertEquals(listOf("600001859", "600001801"), decodedRequest.tvpids)
+        var decodedBody: ByteArray? = null
+        decodeInto(wire) { input ->
+            input.readStruct(0) {
+                object : JceReadable {
+                    override fun readFrom(input: JceInputStream) {
+                        assertEquals(-1, input.readInt(0, true))
+                        assertEquals(25801, input.readInt(1, true))
+                        input.readStruct(2) {
+                            object : JceReadable {
+                                override fun readFrom(input: JceInputStream) {
+                                    assertEquals("key", input.readString(16, true))
+                                }
+                            }
+                        }
+                        assertEquals("1200013", input.readString(3, true))
+                        assertEquals("0123456789abcdef0123456789abcdef", input.readString(4, true))
+                        assertTrue(input.readList(5, true) { it.readInt(0, true) }!!.isEmpty())
+                        assertTrue(input.readList(7, true) { it.readInt(0, true) }!!.isEmpty())
+                        assertEquals(0, input.readInt(8, true))
+                        assertEquals(0, input.readInt(9, true))
+                        assertEquals(0, input.readInt(10, true))
+                    }
+                }
+            }
+            decodedBody = input.readBytes(1, true)
+        }
+        decodeInto(decodedBody!!) { input ->
+            val pids = input.readList(0, true) { it.readString(0, true) ?: "" }
+            assertEquals(listOf("600001859", "600001801"), pids)
+        }
 
         // 应答：字典的值是结构体列表
-        val response = TVProgramRecentListResponse().apply {
-            errMsg = ""
-            intervalSec = 180
+        val responseBody = CctvJceTestCodec.encodeProgramRecentListResponse(
+            errMsg = "",
+            intervalSec = 180,
             programInfos = linkedMapOf(
                 "600001859" to listOf(
                     TVProgramInfo().apply { title = "新闻联播"; programTitle = ""; startTimestamp = 1700000000; duration = 1800 },
                     TVProgramInfo().apply { title = "天气预报"; startTimestamp = 1700001800; duration = 600 },
                 ),
                 "600001801" to emptyList(),
-            )
-        }
+            ),
+        )
         val decodedCommand = ResponseCommand()
-        decodeInto(encode(ResponseCommand().apply {
-            this.head = com.tencent.videolite.android.datamodel.cctvjce.ResponseHead().apply {
-                requestId = -1
-                cmdId = 25801
-                sUserid = ""
-            }
-            body = encode(response)
-        })) { decodedCommand.readFrom(it) }
+        decodeInto(
+            CctvJceTestCodec.encodeResponseCommand(
+                requestId = -1,
+                cmdId = 25801,
+                errCode = 0,
+                sUserid = "",
+                body = responseBody,
+            ),
+        ) { decodedCommand.readFrom(it) }
         assertEquals(0, decodedCommand.head?.errCode)
         val decoded = TVProgramRecentListResponse()
         decodeInto(decodedCommand.body!!) { decoded.readFrom(it) }
@@ -461,6 +559,89 @@ class JceCodecTest {
         assertEquals(listOf("新闻联播", "天气预报"), decoded.programInfos.getValue("600001859").map { it.title })
         assertEquals(1800L, decoded.programInfos.getValue("600001859")[0].duration)
         assertTrue(decoded.programInfos.getValue("600001801").isEmpty())
+    }
+
+    @Test
+    fun catchupResponseDecodesActiveFieldsAndSkipsPrunedFields() {
+        val raw = CctvJceTestCodec.encodeTimeShiftProgramResponse(
+            errcode = 0,
+            errmsg = "ok",
+            programs = listOf(
+                CctvJceTestCodec.writableTimeShiftProgram(
+                    id = "prog-1",
+                    startTimestamp = 1700000000L,
+                    epgTime = "19:00",
+                    name = "新闻联播",
+                    copyRight = 1,
+                    timeShiftFlag = 1,
+                    duration = 1800,
+                    picScreenFlag = 2,
+                    videoScreenFlag = 3,
+                    image = "https://img.example/1.jpg",
+                ),
+            ),
+            timeShiftFlag = 1,
+            currentServerTime = 1700001234L,
+            title = "CCTV1",
+        )
+        val decoded = TVTimeShiftProgramResponse()
+        decodeInto(raw) { decoded.readFrom(it) }
+        assertEquals(0, decoded.errcode)
+        assertEquals("ok", decoded.errmsg)
+        assertEquals(1, decoded.timeShiftFlag)
+        assertEquals(1700001234L, decoded.currentServerTime)
+        assertEquals(1, decoded.programs.size)
+        val p = decoded.programs[0]
+        assertEquals("prog-1", p.id)
+        assertEquals(1700000000L, p.startTimestamp)
+        assertEquals("新闻联播", p.name)
+        assertEquals(1, p.timeShiftFlag)
+        assertEquals(1800, p.duration)
+        assertEquals("https://img.example/1.jpg", p.image)
+    }
+
+    @Test
+    fun responseHeadStillValidatesRequiredTags() {
+        // 缺少 tag 3（sUserid）或 tag 0（requestId）必须照常抛异常
+        val missingUserId = JceOutputStream().apply {
+            writeInt(-1, 0)
+            writeInt(25801, 1)
+            writeInt(0, 2)
+        }.toByteArray()
+        expectDecodeError(missingUserId) { ResponseHead().readFrom(it) }
+
+        val missingReqId = JceOutputStream().apply {
+            writeInt(25801, 1)
+            writeInt(0, 2)
+            writeString("", 3)
+        }.toByteArray()
+        expectDecodeError(missingReqId) { ResponseHead().readFrom(it) }
+    }
+
+    @Test
+    fun typedListWritersAndEmptyStringMatchGenericWireFormat() {
+        for (tag in intArrayOf(0, 5, 14, 15, 29)) {
+            val genericEmpty = JceOutputStream().apply { writeList(emptyList<Any>(), tag) }.toByteArray()
+            val typedEmpty = JceOutputStream().apply { writeEmptyList(tag) }.toByteArray()
+            assertArrayEquals(genericEmpty, typedEmpty)
+
+            val list = listOf("", "CCTV1", "600001859")
+            val genericStrings = JceOutputStream().apply { writeList(list, tag) }.toByteArray()
+            val typedStrings = JceOutputStream().apply { writeStringList(list, tag) }.toByteArray()
+            assertArrayEquals(genericStrings, typedStrings)
+        }
+
+        // 小初始容量连续扩容写入大块数据不越界且往返一致
+        val big = "甲".repeat(400)
+        val os = JceOutputStream(16)
+        os.writeString("", 16)
+        os.writeString(big, 17)
+        os.writeBytes(ByteArray(700) { it.toByte() }, 18)
+        decodeInto(os.toByteArray()) { input ->
+            assertEquals("", input.readString(16, true))
+            assertEquals(big, input.readString(17, true))
+            assertArrayEquals(ByteArray(700) { it.toByte() }, input.readBytes(18, true))
+        }
     }
 
     // ---- 坏报文 ----
@@ -596,8 +777,7 @@ class JceCodecTest {
         )
         expectDecodeError(crafted) {
             it.readStruct(0) {
-                object : JceStruct() {
-                    override fun writeTo(output: JceOutputStream) = Unit
+                object : JceReadable {
                     override fun readFrom(input: JceInputStream) = Unit
                 }
             }
@@ -640,6 +820,7 @@ class JceCodecTest {
                 { Everything().readFrom(it) },
                 { ResponseCommand().readFrom(it) },
                 { TVProgramRecentListResponse().readFrom(it) },
+                { TVTimeShiftProgramResponse().readFrom(it) },
                 { it.readInt(rng.nextInt(256), false) },
                 { it.readString(rng.nextInt(256), false) },
             )

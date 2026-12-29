@@ -33,11 +33,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     // ---- 基础类型 ----
 
     fun readInt(tag: Int, required: Boolean): Int {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return 0
-        }
-        return when (val type = readHeadType()) {
+        if (!seekTag(tag, required)) return 0
+        return when (val type = headType) {
             TYPE_BYTE -> i8()
             TYPE_SHORT -> i16()
             TYPE_INT -> i32()
@@ -47,11 +44,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     }
 
     fun readLong(tag: Int, required: Boolean): Long {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return 0L
-        }
-        return when (val type = readHeadType()) {
+        if (!seekTag(tag, required)) return 0L
+        return when (val type = headType) {
             TYPE_BYTE -> i8().toLong()
             TYPE_SHORT -> i16().toLong()
             TYPE_INT -> i32().toLong()
@@ -62,11 +56,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     }
 
     fun readByte(tag: Int, required: Boolean): Byte {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return 0
-        }
-        return when (val type = readHeadType()) {
+        if (!seekTag(tag, required)) return 0
+        return when (val type = headType) {
             TYPE_BYTE -> i8().toByte()
             TYPE_ZERO -> 0
             else -> throw mismatch(type)
@@ -74,11 +65,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     }
 
     fun readBoolean(tag: Int, required: Boolean): Boolean {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return false
-        }
-        return when (val type = readHeadType()) {
+        if (!seekTag(tag, required)) return false
+        return when (val type = headType) {
             TYPE_BYTE -> i8() != 0
             TYPE_ZERO -> false
             else -> throw mismatch(type)
@@ -86,11 +74,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     }
 
     fun readFloat(tag: Int, required: Boolean): Float {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return 0f
-        }
-        return when (val type = readHeadType()) {
+        if (!seekTag(tag, required)) return 0f
+        return when (val type = headType) {
             TYPE_FLOAT -> f32()
             TYPE_ZERO -> 0f
             else -> throw mismatch(type)
@@ -98,11 +83,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     }
 
     fun readDouble(tag: Int, required: Boolean): Double {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return 0.0
-        }
-        return when (val type = readHeadType()) {
+        if (!seekTag(tag, required)) return 0.0
+        return when (val type = headType) {
             TYPE_FLOAT -> f32().toDouble()
             TYPE_DOUBLE -> f64()
             TYPE_ZERO -> 0.0
@@ -111,23 +93,17 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     }
 
     fun readString(tag: Int, required: Boolean): String? {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return null
-        }
-        return when (val type = readHeadType()) {
+        if (!seekTag(tag, required)) return null
+        return when (val type = headType) {
             TYPE_STRING1 -> readUtf8String(i8() and 0xFF)
-            TYPE_STRING4 -> readUtf8String(checkSize(i32()))
+            TYPE_STRING4 -> readUtf8String(i32())
             else -> throw mismatch(type)
         }
     }
 
     fun readBytes(tag: Int, required: Boolean): ByteArray? {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return null
-        }
-        return when (val type = readHeadType()) {
+        if (!seekTag(tag, required)) return null
+        return when (val type = headType) {
             TYPE_LIST -> {
                 // 每个字节各带一个字段头
                 val size = checkSize(readInt(0, true))
@@ -136,26 +112,26 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
             TYPE_SIMPLE_LIST -> {
                 val elemType = readHeadType()
                 if (elemType != TYPE_BYTE) throw mismatch(elemType)
-                readRaw(checkSize(readInt(0, true)))
+                readRaw(readInt(0, true))
             }
             else -> throw mismatch(type)
         }
     }
 
     /** 读一个必有的子结构体，[factory] 用来造一个空实例往里填。 */
-    fun <T : JceStruct> readStruct(tag: Int, factory: () -> T): T {
-        if (!skipToTag(tag)) throw JceDecodeException("require field not exist: tag $tag")
+    fun <T : JceReadable> readStruct(tag: Int, factory: () -> T): T {
+        seekTag(tag, required = true)
         return readStructBody(factory)
     }
 
     /** 读一个可选的子结构体，字段不存在返回 null。 */
-    fun <T : JceStruct> readStructOrNull(tag: Int, factory: () -> T): T? {
-        if (!skipToTag(tag)) return null
+    fun <T : JceReadable> readStructOrNull(tag: Int, factory: () -> T): T? {
+        if (!seekTag(tag, required = false)) return null
         return readStructBody(factory)
     }
 
-    private fun <T : JceStruct> readStructBody(factory: () -> T): T {
-        val type = readHeadType()
+    private fun <T : JceReadable> readStructBody(factory: () -> T): T {
+        val type = headType
         if (type != TYPE_STRUCT_BEGIN) throw mismatch(type)
         return withDepth {
             val value = factory()
@@ -167,11 +143,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
 
     /** 读一个列表，元素按 [element] 的定义逐个读。 */
     fun <T> readList(tag: Int, required: Boolean, element: JceFieldReader<T>): List<T>? {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return null
-        }
-        val type = readHeadType()
+        if (!seekTag(tag, required)) return null
+        val type = headType
         if (type != TYPE_LIST) throw mismatch(type)
         return withDepth {
             val size = checkSize(readInt(0, true))
@@ -189,11 +162,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
         key: JceFieldReader<K>,
         value: JceFieldReader<V>,
     ): Map<K, V> {
-        if (!skipToTag(tag)) {
-            if (required) throw JceDecodeException("require field not exist: tag $tag")
-            return emptyMap()
-        }
-        val type = readHeadType()
+        if (!seekTag(tag, required)) return emptyMap()
+        val type = headType
         if (type != TYPE_MAP) throw mismatch(type)
         return withDepth {
             val size = checkPairSize(readInt(0, true))
@@ -210,7 +180,7 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
     // ---- 内部 ----
 
     /**
-     * 集合和字符串的长度只能落在 0 到剩余字节数之间：内容至少每个元素占一个字节，
+     * 集合长度只能落在 0 到剩余字节数之间：内容至少每个元素占一个字节，
      * 比剩余字节还多的长度一定是坏报文。
      */
     private fun checkSize(size: Int): Int {
@@ -277,10 +247,8 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
 
     private fun readHeadType(): Int {
         val b = i8()
-        val type = b and 15
-        val tag = (b and 240) shr 4
-        if (tag == 15) i8()
-        return type
+        if ((b and 240) == 240) i8()
+        return b and 15
     }
 
     /**
@@ -292,10 +260,9 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
         val remaining = buffer.limit() - pos
         if (remaining <= 0) return false
         val b = buffer.get(pos).toInt()
-        val type = b and 15
+        headType = b and 15
         val tag = (b and 240) shr 4
         if (tag != 15) {
-            headType = type
             headTag = tag
             headSize = 1
             return true
@@ -303,27 +270,28 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
         if (remaining < 2) {
             throw JceDecodeException("数据不完整：两字节字段头被截断")
         }
-        headType = type
         headTag = buffer.get(pos + 1).toInt() and 255
         headSize = 2
         return true
     }
 
     /**
-     * 跳到 tag 指定的字段；字段不存在返回 false。
+     * 跳到 tag 指定的字段并消费已 peek 的字段头（类型留在 [headType]）；
+     * 不存在时必填抛异常、可选返回 false。
      *
      * 数据到头了算「不存在」：最外层的结构体不带结束标记，后面没有字段就是到头了。
      * 跳到一半发现某个字段的长度跟数据对不上，是报文坏了，照常抛异常。
      */
-    private fun skipToTag(tag: Int): Boolean {
+    private fun seekTag(tag: Int, required: Boolean): Boolean {
         while (peekHead()) {
             val type = headType
             val currentTag = headTag
-            if (type == TYPE_STRUCT_END) return false
-            if (tag <= currentTag) return tag == currentTag
+            if (type == TYPE_STRUCT_END || tag < currentTag) break
             buffer.position(buffer.position() + headSize)
+            if (tag == currentTag) return true
             skipField(type)
         }
+        if (required) throw JceDecodeException("require field not exist: tag $tag")
         return false
     }
 
@@ -340,12 +308,10 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
         when (type) {
             TYPE_BYTE -> skip(1)
             TYPE_SHORT -> skip(2)
-            TYPE_INT -> skip(4)
-            TYPE_LONG -> skip(8)
-            TYPE_FLOAT -> skip(4)
-            TYPE_DOUBLE -> skip(8)
-            TYPE_STRING1 -> skip(checkSize(i8() and 0xFF))
-            TYPE_STRING4 -> skip(checkSize(i32()))
+            TYPE_INT, TYPE_FLOAT -> skip(4)
+            TYPE_LONG, TYPE_DOUBLE -> skip(8)
+            TYPE_STRING1 -> skip(i8() and 0xFF)
+            TYPE_STRING4 -> skip(i32())
             TYPE_MAP -> withDepth {
                 repeat(checkPairSize(readInt(0, true))) {
                     skipFieldHead()
@@ -360,7 +326,7 @@ class JceInputStream private constructor(private val buffer: ByteBuffer) {
             TYPE_SIMPLE_LIST -> {
                 val elemType = readHeadType()
                 if (elemType != TYPE_BYTE) throw mismatch(elemType)
-                skip(checkSize(readInt(0, true)))
+                skip(readInt(0, true))
             }
             TYPE_STRUCT_END -> throw JceDecodeException("unexpected struct end")
             else -> throw JceDecodeException("invalid type: $type")

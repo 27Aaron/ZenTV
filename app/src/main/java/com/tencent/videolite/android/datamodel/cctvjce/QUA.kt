@@ -1,99 +1,25 @@
 package com.tencent.videolite.android.datamodel.cctvjce
 
-import com.qq.taf.jce.JceInputStream
 import com.qq.taf.jce.JceOutputStream
-import com.qq.taf.jce.JceStruct
+import com.qq.taf.jce.JceWritable
 
-/** 客户端环境信息。只保留线上会序列化出来的字段，原空结构体字段 15/19 始终缺省。 */
-class QUA : JceStruct() {
-    var versionName: String = ""
-    var versionCode: String = ""
-    var screenWidth: Int = 0
-    var screenHeight: Int = 0
-    var platform: Int = 0
-    var platformVersion: String? = ""
-    var markerId: Int = 0
-    var networkMode: Int = 0
-    var densityDpi: Int = 0
-    var channelId: String? = ""
-    var imei: String? = ""
-    var imsi: String? = ""
-    var idfa: String? = ""
-    var omgId: String? = ""
-    var extent: String? = ""
-    var clientKey: String? = ""
-    var mac: String? = ""
-    var serverid: String? = ""
-    var deviceId: String? = ""
-    var deviceModel: String? = ""
-    var deviceType: Int = 0
-    var mobileISP: Int = 0
-    var areaMode: Int = 0
-    var countryCode: Int = 0
-    var langCode: Int = 0
-    var appSubVersion: String? = ""
-    var v4ip: String? = ""
-    var qimei: String? = ""
-
-    override fun readFrom(input: JceInputStream) {
-        versionName = input.readString(0, true) ?: ""
-        versionCode = input.readString(1, true) ?: ""
-        screenWidth = input.readInt(2, false)
-        screenHeight = input.readInt(3, false)
-        platform = input.readInt(4, false)
-        platformVersion = input.readString(5, false)
-        markerId = input.readInt(6, false)
-        networkMode = input.readInt(7, false)
-        densityDpi = input.readInt(8, false)
-        channelId = input.readString(9, false)
-        imei = input.readString(10, false)
-        imsi = input.readString(11, false)
-        idfa = input.readString(12, false)
-        omgId = input.readString(13, false)
-        extent = input.readString(14, false)
-        clientKey = input.readString(16, false)
-        mac = input.readString(17, false)
-        serverid = input.readString(18, false)
-        deviceId = input.readString(20, false)
-        deviceModel = input.readString(21, false)
-        deviceType = input.readInt(22, false)
-        mobileISP = input.readInt(23, false)
-        areaMode = input.readInt(24, false)
-        countryCode = input.readInt(25, false)
-        langCode = input.readInt(26, false)
-        appSubVersion = input.readString(27, false)
-        v4ip = input.readString(28, false)
-        qimei = input.readString(29, false)
-    }
+/**
+ * 客户端环境信息：除 [clientKey]（tag 16）外其余字段恒为默认值，
+ * 按原 tag 升序写出完全一致的线上字节流（原空结构体字段 15/19 省略）。
+ */
+class QUA(var clientKey: String = "") : JceWritable {
 
     override fun writeTo(output: JceOutputStream) {
-        output.writeString(versionName, 0)
-        output.writeString(versionCode, 1)
-        output.writeInt(screenWidth, 2)
-        output.writeInt(screenHeight, 3)
-        output.writeInt(platform, 4)
-        platformVersion?.let { output.writeString(it, 5) }
-        output.writeInt(markerId, 6)
-        output.writeInt(networkMode, 7)
-        output.writeInt(densityDpi, 8)
-        channelId?.let { output.writeString(it, 9) }
-        imei?.let { output.writeString(it, 10) }
-        imsi?.let { output.writeString(it, 11) }
-        idfa?.let { output.writeString(it, 12) }
-        omgId?.let { output.writeString(it, 13) }
-        extent?.let { output.writeString(it, 14) }
-        clientKey?.let { output.writeString(it, 16) }
-        mac?.let { output.writeString(it, 17) }
-        serverid?.let { output.writeString(it, 18) }
-        deviceId?.let { output.writeString(it, 20) }
-        deviceModel?.let { output.writeString(it, 21) }
-        output.writeInt(deviceType, 22)
-        output.writeInt(mobileISP, 23)
-        output.writeInt(areaMode, 24)
-        output.writeInt(countryCode, 25)
-        output.writeInt(langCode, 26)
-        appSubVersion?.let { output.writeString(it, 27) }
-        v4ip?.let { output.writeString(it, 28) }
-        qimei?.let { output.writeString(it, 29) }
+        output.writeString("", 0)
+        output.writeString("", 1)
+        for (tag in 2..4) output.writeInt(0, tag)
+        output.writeString("", 5)
+        for (tag in 6..8) output.writeInt(0, tag)
+        for (tag in 9..14) output.writeString("", tag)
+        output.writeString(clientKey, 16)
+        for (tag in 17..18) output.writeString("", tag)
+        for (tag in 20..21) output.writeString("", tag)
+        for (tag in 22..26) output.writeInt(0, tag)
+        for (tag in 27..29) output.writeString("", tag)
     }
 }

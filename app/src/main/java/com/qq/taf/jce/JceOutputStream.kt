@@ -21,45 +21,34 @@ class JceOutputStream(capacity: Int = 128) {
 
     // ---- 基础类型 ----
 
-    fun writeByte(value: Byte, tag: Int) {
-        reserve(3)
-        if (value == 0.toByte()) {
-            writeHead(TYPE_ZERO, tag)
-        } else {
-            writeHead(TYPE_BYTE, tag)
-            buffer.put(value)
-        }
-    }
+    fun writeByte(value: Byte, tag: Int) = writeLong(value.toLong(), tag)
 
-    fun writeBoolean(value: Boolean, tag: Int) = writeByte(if (value) 1 else 0, tag)
+    fun writeBoolean(value: Boolean, tag: Int) = writeLong(if (value) 1L else 0L, tag)
 
-    fun writeShort(value: Short, tag: Int) {
-        reserve(4)
-        if (value in -128..127) {
-            writeByte(value.toByte(), tag)
-        } else {
-            writeHead(TYPE_SHORT, tag)
-            buffer.putShort(value)
-        }
-    }
+    fun writeShort(value: Short, tag: Int) = writeLong(value.toLong(), tag)
 
-    fun writeInt(value: Int, tag: Int) {
-        reserve(6)
-        if (value in -32768..32767) {
-            writeShort(value.toShort(), tag)
-        } else {
-            writeHead(TYPE_INT, tag)
-            buffer.putInt(value)
-        }
-    }
+    fun writeInt(value: Int, tag: Int) = writeLong(value.toLong(), tag)
 
     fun writeLong(value: Long, tag: Int) {
         reserve(10)
-        if (value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
-            writeInt(value.toInt(), tag)
-        } else {
-            writeHead(TYPE_LONG, tag)
-            buffer.putLong(value)
+        when (value) {
+            0L -> writeHead(TYPE_ZERO, tag)
+            in Byte.MIN_VALUE.toLong()..Byte.MAX_VALUE.toLong() -> {
+                writeHead(TYPE_BYTE, tag)
+                buffer.put(value.toByte())
+            }
+            in Short.MIN_VALUE.toLong()..Short.MAX_VALUE.toLong() -> {
+                writeHead(TYPE_SHORT, tag)
+                buffer.putShort(value.toShort())
+            }
+            in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() -> {
+                writeHead(TYPE_INT, tag)
+                buffer.putInt(value.toInt())
+            }
+            else -> {
+                writeHead(TYPE_LONG, tag)
+                buffer.putLong(value)
+            }
         }
     }
 
@@ -76,6 +65,12 @@ class JceOutputStream(capacity: Int = 128) {
     }
 
     fun writeString(value: String, tag: Int) {
+        if (value.isEmpty()) {
+            reserve(3)
+            writeHead(TYPE_STRING1, tag)
+            buffer.put(0)
+            return
+        }
         val bytes = value.toByteArray(Charsets.UTF_8)
         reserve(bytes.size + 10)
         if (bytes.size > 255) {
@@ -96,12 +91,25 @@ class JceOutputStream(capacity: Int = 128) {
         buffer.put(value)
     }
 
-    fun writeStruct(value: JceStruct, tag: Int) {
+    fun writeStruct(value: JceWritable, tag: Int) {
         reserve(2)
         writeHead(TYPE_STRUCT_BEGIN, tag)
         value.writeTo(this)
         reserve(2)
         writeHead(TYPE_STRUCT_END, 0)
+    }
+
+    fun writeEmptyList(tag: Int) {
+        reserve(3)
+        writeHead(TYPE_LIST, tag)
+        writeHead(TYPE_ZERO, 0)
+    }
+
+    fun writeStringList(value: List<String>, tag: Int) {
+        reserve(8)
+        writeHead(TYPE_LIST, tag)
+        writeInt(value.size, 0)
+        for (item in value) writeString(item, 0)
     }
 
     fun writeList(value: List<*>, tag: Int) {
@@ -135,7 +143,7 @@ class JceOutputStream(capacity: Int = 128) {
             is String -> writeString(value, tag)
             is Map<*, *> -> writeMap(value, tag)
             is List<*> -> writeList(value, tag)
-            is JceStruct -> writeStruct(value, tag)
+            is JceWritable -> writeStruct(value, tag)
             is ByteArray -> writeBytes(value, tag)
             else -> throw JceEncodeException("write object error: unsupport type. ${value?.javaClass}")
         }
@@ -156,7 +164,7 @@ class JceOutputStream(capacity: Int = 128) {
     private fun reserve(size: Int) {
         if (buffer.remaining() < size) {
             val needed = buffer.position().toLong() + size
-            val grownSize = maxOf(needed, (buffer.capacity().toLong() + size) * 2L)
+            val grownSize = maxOf(needed, buffer.capacity().toLong() * 2L)
                 .coerceAtMost(Int.MAX_VALUE.toLong())
             if (grownSize < needed) throw JceEncodeException("buffer overflow: $needed")
             val grown = ByteBuffer.allocate(grownSize.toInt())

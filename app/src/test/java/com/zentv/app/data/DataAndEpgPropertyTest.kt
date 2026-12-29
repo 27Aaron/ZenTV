@@ -1,10 +1,7 @@
 package com.zentv.app.data
 
-import com.qq.taf.jce.JceOutputStream
-import com.tencent.videolite.android.datamodel.cctvjce.ResponseCommand
-import com.tencent.videolite.android.datamodel.cctvjce.ResponseHead
+import com.qq.taf.jce.CctvJceTestCodec
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
-import com.tencent.videolite.android.datamodel.cctvjce.TVProgramRecentListResponse
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,9 +68,9 @@ class DataAndEpgPropertyTest {
 
     @Test
     fun programClientFiltersOverflowAndBlankPrograms() {
-        val resp = TVProgramRecentListResponse().apply {
-            errCode = 0
-            intervalSec = 180
+        val body = CctvJceTestCodec.encodeProgramRecentListResponse(
+            errCode = 0,
+            intervalSec = 180,
             programInfos = mapOf(
                 "600001859" to listOf(
                     TVProgramInfo().apply { title = "溢出节目"; startTimestamp = Long.MAX_VALUE - 5; duration = 100 },
@@ -81,14 +78,15 @@ class DataAndEpgPropertyTest {
                     TVProgramInfo().apply { title = "后一档"; programTitle = "真标题"; startTimestamp = 1700003600; duration = 1800 },
                     TVProgramInfo().apply { title = "前一档"; programTitle = ""; startTimestamp = 1700000000; duration = 1800 },
                 ),
-            )
-        }
-        val body = JceOutputStream().apply { resp.writeTo(this) }.toByteArray()
-        val cmd = ResponseCommand().apply {
-            head = ResponseHead().apply { requestId = -1; cmdId = ProgramClient.CMD; errCode = 0; sUserid = "" }
-            this.body = body
-        }
-        val wire = JceOutputStream().apply { cmd.writeTo(this) }.toByteArray()
+            ),
+        )
+        val wire = CctvJceTestCodec.encodeResponseCommand(
+            requestId = -1,
+            cmdId = ProgramClient.CMD,
+            errCode = 0,
+            sUserid = "",
+            body = body,
+        )
         val guide = client.parsePrograms(wire)
         val list = guide.programs.getValue("600001859")
         assertEquals(listOf("前一档", "真标题"), list.map { it.title })

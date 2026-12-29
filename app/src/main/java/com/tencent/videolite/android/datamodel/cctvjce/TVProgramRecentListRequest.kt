@@ -1,18 +1,13 @@
 package com.tencent.videolite.android.datamodel.cctvjce
 
-import com.qq.taf.jce.JceInputStream
 import com.qq.taf.jce.JceOutputStream
-import com.qq.taf.jce.JceStruct
+import com.qq.taf.jce.JceWritable
 
 /** 节目单请求：一次问多个频道。 */
-class TVProgramRecentListRequest : JceStruct() {
+class TVProgramRecentListRequest : JceWritable {
     var tvpids: List<String>? = null
 
-    override fun readFrom(input: JceInputStream) {
-        tvpids = input.readList(0, false) { it.readString(0, true) ?: "" }
-    }
-
     override fun writeTo(output: JceOutputStream) {
-        tvpids?.let { output.writeList(it, 0) }
+        tvpids?.let { output.writeStringList(it, 0) }
     }
 }

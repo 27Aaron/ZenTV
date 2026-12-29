@@ -1,7 +1,7 @@
 package com.zentv.app
 
+import com.qq.taf.jce.CctvJceTestCodec
 import com.qq.taf.jce.JceInputStream
-import com.qq.taf.jce.JceOutputStream
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.SnapshotLoader
@@ -24,11 +24,8 @@ class SnapshotAndLayoutTest {
             duration = 9000L
             programTitle = "世界杯决赛"
         }
-        val os = JceOutputStream(256)
-        src.writeTo(os)
-
         val decoded = TVProgramInfo()
-        decoded.readFrom(JceInputStream(os.toByteArray()))
+        decoded.readFrom(JceInputStream(CctvJceTestCodec.encodeProgramInfo(src)))
         assertEquals(src.imageUrl, decoded.imageUrl)
         assertEquals(src.title, decoded.title)
         assertEquals(src.startTimestamp, decoded.startTimestamp)

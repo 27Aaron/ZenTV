@@ -1,11 +1,10 @@
 package com.tencent.videolite.android.datamodel.cctvjce
 
 import com.qq.taf.jce.JceInputStream
-import com.qq.taf.jce.JceOutputStream
-import com.qq.taf.jce.JceStruct
+import com.qq.taf.jce.JceReadable
 
 /** 节目单应答：频道 pid → 该频道的节目列表。 */
-class TVProgramRecentListResponse : JceStruct() {
+class TVProgramRecentListResponse : JceReadable {
     var errCode: Int = 0
     var errMsg: String? = ""
     var programInfos: Map<String, List<TVProgramInfo>> = emptyMap()
@@ -20,12 +19,5 @@ class TVProgramRecentListResponse : JceStruct() {
             { it.readList(1, true) { s -> s.readStruct(0) { TVProgramInfo() } } ?: emptyList() },
         )
         intervalSec = input.readLong(3, false)
-    }
-
-    override fun writeTo(output: JceOutputStream) {
-        output.writeInt(errCode, 0)
-        errMsg?.let { output.writeString(it, 1) }
-        output.writeMap(programInfos, 2)
-        output.writeLong(intervalSec, 3)
     }
 }
