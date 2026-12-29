@@ -20,27 +20,31 @@ internal class NetSpeedMeter(
     private val sampleTx = LongArray(WINDOW_SLOTS)
     private var sampleCount: Int = 0
     private var headIndex: Int = 0
-    private var lastRxRate: Long = 0L
-    private var lastTxRate: Long = 0L
     private var hasFreshSample: Boolean = false
+
+    var rxBytesPerSec: Long = 0L
+        private set
+    var txBytesPerSec: Long = 0L
+        private set
 
     fun isSupported(): Boolean =
         TrafficStats.getUidRxBytes(uid) != UNSUPPORTED_BYTES &&
             TrafficStats.getUidTxBytes(uid) != UNSUPPORTED_BYTES
 
     /**
-     * 采样一次当前网速并返回格式化文本（如 `↓ 720 KB/s  ↑ 3 KB/s`）；
-     * 内核不支持 UID 统计时返回 null。
+     * 采样一次当前网速并更新 [rxBytesPerSec] / [txBytesPerSec]；
+     * 内核不支持 UID 统计时返回 false。
      */
-    fun sample(nowMs: Long = SystemClock.elapsedRealtime()): String? {
+    fun sampleRates(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
         val rx = TrafficStats.getUidRxBytes(uid)
         val tx = TrafficStats.getUidTxBytes(uid)
-        if (rx == UNSUPPORTED_BYTES || tx == UNSUPPORTED_BYTES) return null
-        return record(rx, tx, nowMs)
+        if (rx == UNSUPPORTED_BYTES || tx == UNSUPPORTED_BYTES) return false
+        recordRates(rx, tx, nowMs)
+        return true
     }
 
-    /** 记录一次原始 UID 累计字节快照并返回滑动窗口速率文本（便于单测直接验证状态机） */
-    internal fun record(rx: Long, tx: Long, nowMs: Long): String {
+    /** 记录一次原始 UID 累计字节快照并刷新滑动窗口速率（便于单测直接验证状态机） */
+    internal fun recordRates(rx: Long, tx: Long, nowMs: Long) {
         val lastDeltaMs = if (sampleCount > 0) nowMs - sampleTimes[headIndex] else -1L
         if (sampleCount == 0 || lastDeltaMs <= 0L || lastDeltaMs > STALE_BASELINE_MS) {
             sampleTimes[0] = nowMs
@@ -49,11 +53,9 @@ internal class NetSpeedMeter(
             sampleCount = 1
             headIndex = 0
             hasFreshSample = false
-            return formatDisplay(lastRxRate, lastTxRate)
+            return
         }
-        if (lastDeltaMs < MIN_INTERVAL_MS) {
-            return formatDisplay(lastRxRate, lastTxRate)
-        }
+        if (lastDeltaMs < MIN_INTERVAL_MS) return
 
         val next = (headIndex + 1) % WINDOW_SLOTS
         sampleTimes[next] = nowMs
@@ -64,12 +66,9 @@ internal class NetSpeedMeter(
 
         val anchor = findWindowAnchor(nowMs)
         val dtMs = nowMs - sampleTimes[anchor]
-        val rxRate = computeRateBytesPerSec(rx - sampleRx[anchor], dtMs)
-        val txRate = computeRateBytesPerSec(tx - sampleTx[anchor], dtMs)
-        lastRxRate = rxRate
-        lastTxRate = txRate
+        rxBytesPerSec = computeRateBytesPerSec(rx - sampleRx[anchor], dtMs)
+        txBytesPerSec = computeRateBytesPerSec(tx - sampleTx[anchor], dtMs)
         hasFreshSample = true
-        return formatDisplay(rxRate, txRate)
     }
 
     /** 在环形缓冲里挑出不超过窗口上限、时间跨度最长的锚点（至少保底取上一次采样点） */
@@ -92,8 +91,8 @@ internal class NetSpeedMeter(
     fun reset() {
         sampleCount = 0
         headIndex = 0
-        lastRxRate = 0L
-        lastTxRate = 0L
+        rxBytesPerSec = 0L
+        txBytesPerSec = 0L
         hasFreshSample = false
     }
 
@@ -120,19 +119,29 @@ internal class NetSpeedMeter(
         }
 
         /**
-         * 纯整数格式化速率（零 String.format 分配）：
+         * 纯整数拆分速率的数值部分（零 String.format 分配）：
          * - 0..999 KB/s 保留整数（最多 3 位数字，避免宽度跳动）；
-         * - ≥ 1000 KB/s 自动进位为一位小数 `MB/s`（如 `1.0 MB/s`、`12.4 MB/s`）。
+         * - ≥ 1000 KB/s 自动进位为一位小数（如 `1.0`、`12.4`）。
          */
-        internal fun formatRate(bytesPerSec: Long): String {
-            if (bytesPerSec <= 0L) return "0 KB/s"
+        internal fun formatValue(bytesPerSec: Long): String {
+            if (bytesPerSec <= 0L) return "0"
             val kb = (bytesPerSec + BYTES_PER_KB / 2L) / BYTES_PER_KB
-            if (kb < KB_THRESHOLD_MB) return "$kb KB/s"
+            if (kb < KB_THRESHOLD_MB) return kb.toString()
             val tenthsMb = ((bytesPerSec * 10L) + BYTES_PER_MB / 2L) / BYTES_PER_MB
             val whole = tenthsMb / 10L
             val frac = tenthsMb % 10L
-            return "$whole.$frac MB/s"
+            return "$whole.$frac"
         }
+
+        /** 与 [formatValue] 配对的单位字符串（`KB/s` 或 `MB/s`） */
+        internal fun formatUnit(bytesPerSec: Long): String {
+            if (bytesPerSec <= 0L) return "KB/s"
+            val kb = (bytesPerSec + BYTES_PER_KB / 2L) / BYTES_PER_KB
+            return if (kb < KB_THRESHOLD_MB) "KB/s" else "MB/s"
+        }
+
+        internal fun formatRate(bytesPerSec: Long): String =
+            "${formatValue(bytesPerSec)} ${formatUnit(bytesPerSec)}"
 
         internal fun formatDisplay(rxBytesPerSec: Long, txBytesPerSec: Long): String =
             "↓ ${formatRate(rxBytesPerSec)}  ↑ ${formatRate(txBytesPerSec)}"
