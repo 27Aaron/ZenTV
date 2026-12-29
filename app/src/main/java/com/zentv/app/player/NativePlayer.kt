@@ -53,6 +53,7 @@ import com.zentv.app.data.Channel
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.Http
 import com.zentv.app.data.YspClient
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -207,6 +208,9 @@ class NativePlayer(
 
     /** 最近解析或预取过的 3 路直播地址缓存（双台来回切、全屏方向扫台直接 0 ms 命中） */
     private val addressCache = PlayInfoCache()
+
+    /** 最新预取频道的 1 份 m3u8 + 1 个起播首片 TS 内存缓存，命中时 0 ms 直供 ExoPlayer */
+    private val prefetchMediaCache = PrefetchMediaCache()
 
     private val generation = StreamGeneration()
 
@@ -497,7 +501,7 @@ class NativePlayer(
         httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(Http.UA)
             .setAllowCrossProtocolRedirects(true)
-        catchupDataSourceFactory = CatchupDataSourceFactory(httpFactory)
+        catchupDataSourceFactory = CatchupDataSourceFactory(httpFactory, prefetchMediaCache)
         // vkey 过期或陈旧预取收到 CDN 403/410 时立刻失败让页面重新取流，不白等默认 6~15 秒重试退避
         val fastFailAuthPolicy = object : DefaultLoadErrorHandlingPolicy() {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -783,12 +787,13 @@ class NativePlayer(
                     slot.complete(fresh, readyAtMs = readyAt)
                     fresh
                 }
-                // 地址到手后再摸一下 CDN：走与 ExoPlayer 同源的 httpFactory（支持跨协议 302 跳转），
-                // 把边缘节点的 DNS、TLS 与首个 m3u8 热起来，换台时首片能早一点。
-                // 若换台线程已认领此槽位（prefetchSlot !== slot）或仅做地址预取，跳过热身避免抢带宽
+                // 地址到手后再预热 CDN 并把 m3u8 + 起播首片 TS 缓存在内存里，
+                // 真切台时 ExoPlayer 直接 0 ms 内存直供；若换台线程已认领此槽位或仅做地址预取则跳过
                 if (slot.warmMedia && !released && !slot.canceled && prefetchSlot === slot) {
                     runCatching {
-                        warmUpPlaylist(info.url) { released || slot.canceled || prefetchSlot !== slot }
+                        warmUpPlaylist(slot.channel.name, info.url) {
+                            released || slot.canceled || prefetchSlot !== slot
+                        }
                     }.onFailure {
                         Log.d(TAG, "prefetch warm-up for ${slot.channel.name} failed: ${it.message}")
                     }
@@ -802,17 +807,78 @@ class NativePlayer(
         }
     }
 
-    private fun warmUpPlaylist(url: String, isCanceled: () -> Boolean) {
+    private fun warmUpPlaylist(channelName: String, url: String, isCanceled: () -> Boolean) {
+        if (isCanceled() || prefetchMediaCache.hasFreshPlaylist(url)) return
+        val playlistResp = downloadToMemory(
+            url = url,
+            maxBytes = PREFETCH_WARM_MAX_BYTES,
+            initialCapacity = PREFETCH_PLAYLIST_INIT_BYTES,
+            chunkBytes = 4096,
+            isCanceled = isCanceled,
+        ) ?: return
+        val parsed = HlsPrefetchParser.parseStartSegment(playlistResp.bytes, playlistResp.effectiveUri)
+        if (isCanceled()) return
+        prefetchMediaCache.putPlaylist(
+            requestUrl = url,
+            effectiveUri = playlistResp.effectiveUri,
+            responseHeaders = playlistResp.headers,
+            bytes = playlistResp.bytes,
+            targetDurationSec = parsed?.targetDurationSec ?: 0,
+        )
+        val startSegmentUrl = parsed?.startSegmentUrl ?: return
+        if (isCanceled()) return
+        val segResp = downloadToMemory(
+            url = startSegmentUrl,
+            maxBytes = PREFETCH_SEGMENT_MAX_BYTES,
+            initialCapacity = PREFETCH_SEGMENT_INIT_BYTES,
+            chunkBytes = 16 * 1024,
+            isCanceled = isCanceled,
+        ) ?: return
+        if (isCanceled()) return
+        prefetchMediaCache.putSegment(
+            requestUrl = startSegmentUrl,
+            effectiveUri = segResp.effectiveUri,
+            responseHeaders = segResp.headers,
+            bytes = segResp.bytes,
+        )
+        Log.d(
+            TAG,
+            "prefetch warmed $channelName: m3u8=${playlistResp.bytes.size}B, startTs=${segResp.bytes.size}B",
+        )
+    }
+
+    private class DownloadedPayload(
+        val effectiveUri: String,
+        val headers: Map<String, List<String>>,
+        val bytes: ByteArray,
+    )
+
+    private fun downloadToMemory(
+        url: String,
+        maxBytes: Int,
+        initialCapacity: Int,
+        chunkBytes: Int,
+        isCanceled: () -> Boolean,
+    ): DownloadedPayload? {
         val dataSource = httpFactory.createDataSource()
-        try {
-            dataSource.open(DataSpec(Uri.parse(url)))
-            val buf = ByteArray(4096)
+        return try {
+            val contentLength = dataSource.open(DataSpec(Uri.parse(url)))
+            if (isCanceled() || contentLength > maxBytes.toLong()) return null
+            val effectiveUri = (dataSource.uri ?: Uri.parse(url)).toString()
+            val headers = dataSource.responseHeaders
+            val cap = if (contentLength in 1L..maxBytes.toLong()) contentLength.toInt() else initialCapacity
+            val out = ByteArrayOutputStream(cap)
+            val buf = ByteArray(chunkBytes)
             var total = 0
-            while (!isCanceled() && total < PREFETCH_WARM_MAX_BYTES) {
-                val n = dataSource.read(buf, 0, minOf(buf.size, PREFETCH_WARM_MAX_BYTES - total))
+            while (!isCanceled()) {
+                val n = dataSource.read(buf, 0, buf.size)
                 if (n == C.RESULT_END_OF_INPUT) break
                 total += n
+                if (total > maxBytes) return null
+                out.write(buf, 0, n)
             }
+            if (isCanceled() || total == 0) return null
+            DownloadedPayload(effectiveUri, headers, out.toByteArray())
         } finally {
             runCatching { dataSource.close() }
         }
@@ -887,9 +953,10 @@ class NativePlayer(
             }
         }
         stale?.cancel()
+        if (stale != null) prefetchMediaCache.clear()
     }
 
-    /** 停播、退后台时把预取一并放掉，不占网络也不留排着的任务 */
+    /** 停播、退后台时把预取一并放掉，不占网络也不留排着的任务与首片内存 */
     private fun cancelPrefetch() {
         mainHandler.removeCallbacks(prefetchLaunchRunnable)
         val slot = synchronized(prefetchLock) {
@@ -899,6 +966,12 @@ class NativePlayer(
         }
         slot?.cancel()
         prefetchExecutor.queue.clear()
+        prefetchMediaCache.clear()
+    }
+
+    /** 内存吃紧时释放预取的 m3u8 与起播首片缓冲，不影响当前播放 */
+    fun trimCaches() {
+        prefetchMediaCache.clear()
     }
 
     /**
@@ -1375,9 +1448,12 @@ class NativePlayer(
         private const val LIVE_EDGE_SEEK_AFTER_MS = 5_000L
         private const val BUFFERING_AFTER_SEEK_MS = 2_000L
 
-        /** 预取是尽力而为：liveinfo 超时就放弃，不拖正常换台；直播 m3u8 仅几百字节，预热 32 KB 封顶 */
+        /** 预取是尽力而为：liveinfo 超时就放弃，不拖正常换台；直播 m3u8 32 KB 封顶、起播首片 3 MB 封顶 */
         private const val PREFETCH_TIMEOUT_MS = 4_000
         private const val PREFETCH_WARM_MAX_BYTES = 32 * 1024
+        private const val PREFETCH_PLAYLIST_INIT_BYTES = 2 * 1024
+        private const val PREFETCH_SEGMENT_MAX_BYTES = 3 * 1024 * 1024
+        private const val PREFETCH_SEGMENT_INIT_BYTES = 256 * 1024
 
         /** 滚动停下多久后开始预取：换台去抖 140 ms，留 80 ms 给它先跑 */
         private const val PREFETCH_DEBOUNCE_MS = 60L

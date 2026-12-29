@@ -2358,6 +2358,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             SnapshotLoader.trim()
             CatchupGuides.trim()
+            player.trimCaches()
             if (!drawerOpen) channelDrawer?.clearSnapshots()
         }
     }
@@ -2366,6 +2367,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         super.onLowMemory()
         SnapshotLoader.trim()
         CatchupGuides.trim()
+        player.trimCaches()
         if (!drawerOpen) channelDrawer?.clearSnapshots()
     }
 
