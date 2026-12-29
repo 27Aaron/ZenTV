@@ -387,21 +387,21 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        clockView = context.singleLineText(CLOCK_TEXT_SP, CLOCK_COLOR).apply {
-            fontFeatureSettings = "tnum"
-            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
-        }
-
         // 仿安卓状态栏紧凑双行叠排（上行在上、下行在下），画布直绘精确对齐时钟字面高度，
-        // 并放在时钟右侧；预留常规带宽防数字跳动引起左侧时钟左右晃动
+        // 紧贴时钟左侧；预留常规带宽防速率每秒跳动时箭头左右晃动
         speedView = NetSpeedView(
             context = context,
             clockSp = CLOCK_TEXT_SP,
             speedSp = if (isTvDevice) TV_SPEED_TEXT_SP else PHONE_SPEED_TEXT_SP,
         ).apply {
             visibility = if (speedSupported) View.VISIBLE else View.GONE
+        }
+
+        clockView = context.singleLineText(CLOCK_TEXT_SP, CLOCK_COLOR).apply {
+            fontFeatureSettings = "tnum"
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-                if (right - left != oldRight - oldLeft && clockPersistent && !speedPersistent && infoAlpha < 1f) {
+                if (right - left != oldRight - oldLeft && speedPersistent && !clockPersistent && infoAlpha < 1f) {
                     applyInfoAlpha(infoAlpha)
                 }
             }
@@ -412,20 +412,20 @@ class ProgramOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             addView(
-                clockView,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-            addView(
                 speedView,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    marginStart = speedGapPx
+                    marginEnd = speedGapPx
                 },
+            )
+            addView(
+                clockView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
             )
         }
 
@@ -771,8 +771,8 @@ class ProgramOverlay(private val context: Context) {
         leftHeader.translationY = 0f
         bottomBar.translationY = 0f
         clockView.translationY = 0f
-        clockView.translationX = 0f
         speedView.translationY = 0f
+        speedView.translationX = 0f
         clockPersistent = clock
         speedPersistent = speed
         if (hasPersistentHeader) {
@@ -1285,8 +1285,8 @@ class ProgramOverlay(private val context: Context) {
             leftHeader.translationY = 0f
             bottomBar.translationY = 0f
             clockView.translationY = 0f
-            clockView.translationX = 0f
             speedView.translationY = 0f
+            speedView.translationX = 0f
             root.animate().cancel()
             root.alpha = 0f
             root.visibility = View.GONE
@@ -1345,8 +1345,8 @@ class ProgramOverlay(private val context: Context) {
         } else if (!wasShown || root.alpha < 1f) {
             leftHeader.translationY = 0f
             clockView.translationY = 0f
-            clockView.translationX = 0f
             speedView.translationY = 0f
+            speedView.translationX = 0f
             if (!wasShown) {
                 topBar.translationY = -barSlidePx
                 bottomBar.translationY = barSlidePx
@@ -1425,20 +1425,20 @@ class ProgramOverlay(private val context: Context) {
             leftHeader.translationY = -shift
             bottomBar.translationY = shift
             clockView.translationY = if (clockPersistent) 0f else -shift
-            // 仅开时间常显、未开网速常显时，浮层淡出过程把时钟平滑滑回最右上角原位，不悬空留白；
-            // 仅开网速常显或两者同开时时钟与网速各就其位（左时间、右网速）
-            clockView.translationX = if (clockPersistent && !speedPersistent && speedSupported) {
-                (speedView.width + speedGapPx) * (1f - alpha)
-            } else {
-                0f
-            }
             if (speedSupported) {
                 speedView.translationY = if (speedPersistent) 0f else -shift
+                // 仅开网速常显、未开时间常显时，浮层淡出过程把网速平滑滑到最右上角时钟位，不悬空留白；
+                // 仅开时间常显或两者同开时时钟稳居最右侧、网速紧贴左侧
+                speedView.translationX = if (speedPersistent && !clockPersistent) {
+                    (clockView.width + speedGapPx) * (1f - alpha)
+                } else {
+                    0f
+                }
             }
         } else {
             clockView.translationY = 0f
-            clockView.translationX = 0f
             speedView.translationY = 0f
+            speedView.translationX = 0f
         }
         if (topBar.background === topScrim) {
             topScrim.alpha = (dockScrimAlpha * alpha).roundToInt()
@@ -1946,9 +1946,9 @@ class ProgramOverlay(private val context: Context) {
 
     /**
      * 仿安卓状态栏紧凑双行网速视图（上行在上、下行在下）：
-     * - 画布直绘并将双行字面高度精确对齐左侧时钟 [CLOCK_TEXT_SP] 的数字字高，彻底消除 TextView 行框留白；
+     * - 画布直绘并将双行字面高度精确对齐右侧时钟 [CLOCK_TEXT_SP] 的数字字高，彻底消除 TextView 行框留白；
      * - 矢量细线绘制 `↑`/`↓` 箭头，笔画粗细与 `sans-serif-medium` 等宽数字协调一致；
-     * - 预留 `888 KB/s` / `9.9 MB/s` 常规宽度，数值每秒变化时不触发重排、左侧时钟稳如磐石不晃动。
+     * - 预留 `888 KB/s` / `9.9 MB/s` 常规宽度，数值每秒变化时不触发重排、箭头稳如磐石不晃动。
      */
     private class NetSpeedView(
         context: Context,
