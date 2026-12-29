@@ -31,14 +31,10 @@ internal class FullscreenTouchController(
     interface Callbacks {
         fun hideTouchGuide()
         fun resumeIfPaused(): Boolean
-        fun onSingleTap()
         fun onDoubleTap()
-        fun onDrawerPullBegin(): Int
-        fun onDrawerPullUpdate(openFraction: Float)
-        fun onDrawerPullFinish(commit: Boolean)
-        fun onGuidePullBegin(): Int
-        fun onGuidePullUpdate(openFraction: Float)
-        fun onGuidePullFinish(commit: Boolean)
+        fun onPanelPullBegin(fromRight: Boolean): Int
+        fun onPanelPullUpdate(fromRight: Boolean, openFraction: Float)
+        fun onPanelPullFinish(fromRight: Boolean, commit: Boolean)
     }
 
     private val audioManager: AudioManager by lazy {
@@ -58,6 +54,7 @@ internal class FullscreenTouchController(
         val slop = viewConfig.scaledTouchSlop.toFloat()
         val doubleTapSlop = viewConfig.scaledDoubleTapSlop.toFloat()
         val verticalEdgeGuard = activity.dp(EDGE_GESTURE_GUARD_DP).toFloat()
+        val pullFlingVelocityPx = PULL_OPEN_VELOCITY_DP * activity.resources.displayMetrics.density
         var downX = 0f
         var downY = 0f
         var dragStartX = 0f
@@ -72,18 +69,12 @@ internal class FullscreenTouchController(
         var gestureMaxVolume = 1
         var resumedOnDown = false
         var activePanelWidth = 1
+        var pullFromRight = false
         var pullOpenFraction = 0f
         var pullCrossedThreshold = false
 
-        fun finishDrawerPull(commit: Boolean) {
-            callbacks.onDrawerPullFinish(commit)
-            pullOpenFraction = 0f
-            pullCrossedThreshold = false
-            recyclePullTracker()
-        }
-
-        fun finishGuidePull(commit: Boolean) {
-            callbacks.onGuidePullFinish(commit)
+        fun finishPanelPull(commit: Boolean) {
+            callbacks.onPanelPullFinish(pullFromRight, commit)
             pullOpenFraction = 0f
             pullCrossedThreshold = false
             recyclePullTracker()
@@ -91,8 +82,6 @@ internal class FullscreenTouchController(
 
         return View(activity).apply {
             isFocusable = false
-            isClickable = true
-            setOnClickListener { callbacks.onSingleTap() }
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -115,8 +104,7 @@ internal class FullscreenTouchController(
 
                     MotionEvent.ACTION_POINTER_DOWN -> {
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
-                        if (mode == TOUCH_DRAWER) finishDrawerPull(commit = false)
-                        if (mode == TOUCH_GUIDE) finishGuidePull(commit = false)
+                        if (mode == TOUCH_PANEL) finishPanelPull(commit = false)
                         mode = TOUCH_IGNORED
                         recyclePullTracker()
                     }
@@ -159,8 +147,9 @@ internal class FullscreenTouchController(
                                     levelIndicator.hide()
                                     dragStartX = event.x
                                     dragStartY = event.y
-                                    activePanelWidth = callbacks.onDrawerPullBegin().coerceAtLeast(1)
-                                    TOUCH_DRAWER
+                                    pullFromRight = false
+                                    activePanelWidth = callbacks.onPanelPullBegin(fromRight = false).coerceAtLeast(1)
+                                    TOUCH_PANEL
                                 }
 
                                 // 右半屏往中间滑出节目单；贴着屏幕右边缘那一小条留给系统返回手势
@@ -169,8 +158,9 @@ internal class FullscreenTouchController(
                                     levelIndicator.hide()
                                     dragStartX = event.x
                                     dragStartY = event.y
-                                    activePanelWidth = callbacks.onGuidePullBegin().coerceAtLeast(1)
-                                    TOUCH_GUIDE
+                                    pullFromRight = true
+                                    activePanelWidth = callbacks.onPanelPullBegin(fromRight = true).coerceAtLeast(1)
+                                    TOUCH_PANEL
                                 }
 
                                 else -> TOUCH_IGNORED
@@ -207,24 +197,15 @@ internal class FullscreenTouchController(
                                 }
                             }
 
-                            TOUCH_DRAWER -> {
-                                pullOpenFraction = (activeDx / activePanelWidth).coerceIn(0f, 1f)
+                            TOUCH_PANEL -> {
+                                val signedDx = if (pullFromRight) -activeDx else activeDx
+                                pullOpenFraction = (signedDx / activePanelWidth).coerceIn(0f, 1f)
                                 val crossed = pullOpenFraction >= PULL_OPEN_FRACTION
                                 if (crossed != pullCrossedThreshold) {
                                     pullCrossedThreshold = crossed
                                     if (crossed) v.hapticTick()
                                 }
-                                callbacks.onDrawerPullUpdate(pullOpenFraction)
-                            }
-
-                            TOUCH_GUIDE -> {
-                                pullOpenFraction = (-activeDx / activePanelWidth).coerceIn(0f, 1f)
-                                val crossed = pullOpenFraction >= PULL_OPEN_FRACTION
-                                if (crossed != pullCrossedThreshold) {
-                                    pullCrossedThreshold = crossed
-                                    if (crossed) v.hapticTick()
-                                }
-                                callbacks.onGuidePullUpdate(pullOpenFraction)
+                                callbacks.onPanelPullUpdate(pullFromRight, pullOpenFraction)
                             }
                         }
                     }
@@ -249,24 +230,15 @@ internal class FullscreenTouchController(
                             }
                         }
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
-                        when (mode) {
-                            TOUCH_DRAWER -> {
-                                pullTracker?.addMovement(event)
-                                pullTracker?.computeCurrentVelocity(1000)
-                                val vx = pullTracker?.xVelocity ?: 0f
-                                val commit = pullOpenFraction >= PULL_OPEN_FRACTION || vx >= PULL_OPEN_VELOCITY
-                                finishDrawerPull(commit)
-                            }
-
-                            TOUCH_GUIDE -> {
-                                pullTracker?.addMovement(event)
-                                pullTracker?.computeCurrentVelocity(1000)
-                                val vx = pullTracker?.xVelocity ?: 0f
-                                val commit = pullOpenFraction >= PULL_OPEN_FRACTION || vx <= -PULL_OPEN_VELOCITY
-                                finishGuidePull(commit)
-                            }
-
-                            else -> recyclePullTracker()
+                        if (mode == TOUCH_PANEL) {
+                            pullTracker?.addMovement(event)
+                            pullTracker?.computeCurrentVelocity(1000)
+                            val vx = pullTracker?.xVelocity ?: 0f
+                            val signedVx = if (pullFromRight) -vx else vx
+                            val commit = pullOpenFraction >= PULL_OPEN_FRACTION || signedVx >= pullFlingVelocityPx
+                            finishPanelPull(commit)
+                        } else {
+                            recyclePullTracker()
                         }
                         resumedOnDown = false
                         mode = TOUCH_IDLE
@@ -274,8 +246,7 @@ internal class FullscreenTouchController(
 
                     MotionEvent.ACTION_CANCEL -> {
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
-                        if (mode == TOUCH_DRAWER) finishDrawerPull(commit = false)
-                        if (mode == TOUCH_GUIDE) finishGuidePull(commit = false)
+                        if (mode == TOUCH_PANEL) finishPanelPull(commit = false)
                         recyclePullTracker()
                         resumedOnDown = false
                         mode = TOUCH_IDLE
@@ -349,14 +320,13 @@ internal class FullscreenTouchController(
         const val TOUCH_IDLE = 0
         const val TOUCH_LEVEL = 1
         const val TOUCH_IGNORED = 2
-        const val TOUCH_DRAWER = 3
-        const val TOUCH_GUIDE = 4
+        const val TOUCH_PANEL = 3
         /** 全屏边缘安全带：避免横滑/竖滑误触发系统通知栏、返回桌面和侧滑返回 */
         const val EDGE_GESTURE_GUARD_DP = 32
         /** 双击切换画面比例的时间窗口 */
         const val DOUBLE_TAP_WINDOW_MS = 220L
-        /** 全屏横滑拉出侧边栏/节目单：超过四分之一宽度或向右/左甩得够快就展开 */
+        /** 全屏横滑拉出侧边栏/节目单：超过四分之一宽度或向右/左甩得够快（与 EdgeDrawerPanel 统一 280dp/s）就展开 */
         const val PULL_OPEN_FRACTION = 0.25f
-        const val PULL_OPEN_VELOCITY = 700f
+        const val PULL_OPEN_VELOCITY_DP = 280f
     }
 }

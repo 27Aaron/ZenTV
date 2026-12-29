@@ -61,7 +61,6 @@ import com.zentv.app.player.NativePlayer
 import com.zentv.app.player.QualityState
 import com.zentv.app.player.RetryBackoff
 import com.zentv.app.update.UpdateManager
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -98,8 +97,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var statusSubtitle: TextView
     private lateinit var statusAccent: View
     private lateinit var channelCard: TextView
-    private lateinit var touchGuide: TextView
-    /** 首次操作提示显示过就不再显示；只在手机上有 */
+    private var touchGuide: TextView? = null
+    /** 首次操作提示显示过就不再显示；只在手机上有，按需懒创建并在淡出后移出视图树 */
     private var touchGuideShown = false
     private val hideTouchGuideRunnable = Runnable { hideTouchGuide() }
     private lateinit var levelIndicator: LevelIndicator
@@ -283,9 +282,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setVideoScalingMode(aspectMode.scalingMode())
         clockMode = PlaybackSettings.clockMode(this)
         autoStartMode = PlaybackSettings.autoStartMode(this)
-        // 旧版本升级上来时若已开过开机自启，把默认禁用的 BootReceiver 同步启用
+        // 旧版本升级上来时若已开过开机自启，把默认禁用的 BootReceiver 延后到主线程空闲时启用，不拖慢冷启动
         if (autoStartMode == AutoStartMode.ON) {
-            PlaybackSettings.syncBootReceiver(this, autoStartMode)
+            Looper.myQueue().addIdleHandler {
+                if (!isFinishing && !isDestroyed) {
+                    PlaybackSettings.syncBootReceiver(this, autoStartMode)
+                }
+                false
+            }
         }
 
         programOverlay = ProgramOverlay(this).apply {
@@ -363,7 +367,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onClockModeSelected = { selectClockMode(it) },
             onAutoStartModeSelected = { selectAutoStartMode(it) },
             onUpdateSelected = { UpdateManager.activate() },
-            onVisibilityChanged = { onDrawerVisibilityChanged(it) },
+            onVisibilityChanged = { onPanelVisibilityChanged(fromRight = false, open = it) },
             onFavoriteToggled = { channel, added ->
                 if (isTelevision) {
                     val action = if (added) "已收藏" else "已取消收藏"
@@ -371,11 +375,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 }
             },
             onDragProgress = { applyPanelDragProgress(it) },
-            onDragCanceled = {
-                drawerDragging = false
-                programOverlay.cancelDockDrag()
-                updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_SNAP_BACK_MS)
-            },
+            onDragCanceled = { onPanelDragCanceled(fromRight = false) },
         )
         created.setDefinitions(lastDefinitions, lastActualFn)
         created.setDecoderMode(decoderMode)
@@ -400,13 +400,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             this,
             onProgramSelected = { pid, program -> selectCatchupProgram(pid, program) },
             onLiveSelected = { exitCatchupToLive() },
-            onVisibilityChanged = { onGuideVisibilityChanged(it) },
+            onVisibilityChanged = { onPanelVisibilityChanged(fromRight = true, open = it) },
             onDragProgress = { applyPanelDragProgress(it) },
-            onDragCanceled = {
-                guideDragging = false
-                programOverlay.cancelDockDrag()
-                updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_SNAP_BACK_MS)
-            },
+            onDragCanceled = { onPanelDragCanceled(fromRight = true) },
         )
         created.setWatchingCatchup(currentCatchupTimeSec())
         created.setCutoutInsets(cutoutRight, cutoutTop, cutoutBottom)
@@ -608,18 +604,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             )
         }
 
-        channelCard = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTelevision) 18f else 16f)
-            gravity = Gravity.CENTER
-            setPadding(dp(22), dp(10), dp(22), dp(10))
-            background = GradientDrawable().apply {
-                setColor(0xE6000000.toInt())
-                setStroke(dp(1).coerceAtLeast(1), 0xFF262626.toInt())
-                cornerRadius = dp(20).toFloat()
-            }
-            visibility = View.GONE
-        }
+        channelCard = createPillTextView(if (isTelevision) 18f else 16f, hPadDp = 22, vPadDp = 10)
 
         pauseScrim = View(this).apply {
             setBackgroundColor(PAUSE_SCRIM_COLOR)
@@ -632,15 +617,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         previewBounds = PreviewBoundsController(
             context = this,
             rootView = root,
-            videoView = player.view,
+            player = player,
             cover = cover,
             coverContent = coverContent,
-            setVideoCornerRadius = { player.setVideoCornerRadius(it) },
-            videoAspectRatio = { player.videoAspectRatio },
             aspectMode = { aspectMode },
-            drawerPanelWidth = { channelDrawer?.panelWidth ?: 0 },
-            guidePanelWidth = { guidePanel?.panelWidth ?: 0 },
-            isPreviewOnRightPanel = { previewOnRightPanel },
+            panelInset = { activePanelInset() },
         )
 
         levelIndicator = LevelIndicator(this)
@@ -652,61 +633,43 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             callbacks = object : FullscreenTouchController.Callbacks {
                 override fun hideTouchGuide() = this@PlayerActivity.hideTouchGuide()
                 override fun resumeIfPaused(): Boolean = this@PlayerActivity.resumeIfPaused()
-                override fun onSingleTap() = onSingleTapFullscreen()
                 override fun onDoubleTap() = cycleAspectMode()
 
-                override fun onDrawerPullBegin(): Int {
-                    val drawer = ensureChannelDrawer()
+                override fun onPanelPullBegin(fromRight: Boolean): Int {
                     val channel = channels.getOrNull(channelIndex)
                     hideCardIf(CardKind.TRANSIENT)
-                    drawerDragging = true
-                    drawer.beginPullOpen(channel)
-                    programOverlay.beginPullDock(
-                        drawer.panelWidth,
-                        channel,
-                        ProgramOverlay.DockEdge.LEFT,
-                    )
-                    return drawer.panelWidth
-                }
-
-                override fun onDrawerPullUpdate(openFraction: Float) {
-                    channelDrawer?.updatePullOpen(openFraction)
-                    applyPanelDragProgress(1f - openFraction)
-                }
-
-                override fun onDrawerPullFinish(commit: Boolean) {
-                    drawerDragging = false
-                    channelDrawer?.finishPullOpen(commit)
-                    if (commit) {
-                        programOverlay.finishDockDrag()
+                    val width = if (fromRight) {
+                        val guide = ensureGuidePanel()
+                        guideDragging = true
+                        guide.beginPullOpen(channel, currentCatchupTimeSec())
+                        guide.panelWidth
                     } else {
-                        programOverlay.cancelPullDock()
-                        updatePreviewBounds(shrunk = false, animate = true, durationMs = Motion.DRAWER_SNAP_BACK_MS)
+                        val drawer = ensureChannelDrawer()
+                        drawerDragging = true
+                        drawer.beginPullOpen(channel)
+                        drawer.panelWidth
                     }
-                }
-
-                override fun onGuidePullBegin(): Int {
-                    val guide = ensureGuidePanel()
-                    val channel = channels.getOrNull(channelIndex)
-                    hideCardIf(CardKind.TRANSIENT)
-                    guideDragging = true
-                    guide.beginPullOpen(channel, currentCatchupTimeSec())
                     programOverlay.beginPullDock(
-                        guide.panelWidth,
+                        width,
                         channel,
-                        ProgramOverlay.DockEdge.RIGHT,
+                        if (fromRight) ProgramOverlay.DockEdge.RIGHT else ProgramOverlay.DockEdge.LEFT,
                     )
-                    return guide.panelWidth
+                    return width
                 }
 
-                override fun onGuidePullUpdate(openFraction: Float) {
-                    guidePanel?.updatePullOpen(openFraction)
+                override fun onPanelPullUpdate(fromRight: Boolean, openFraction: Float) {
+                    if (fromRight) guidePanel?.updatePullOpen(openFraction) else channelDrawer?.updatePullOpen(openFraction)
                     applyPanelDragProgress(1f - openFraction)
                 }
 
-                override fun onGuidePullFinish(commit: Boolean) {
-                    guideDragging = false
-                    guidePanel?.finishPullOpen(commit)
+                override fun onPanelPullFinish(fromRight: Boolean, commit: Boolean) {
+                    if (fromRight) {
+                        guideDragging = false
+                        guidePanel?.finishPullOpen(commit)
+                    } else {
+                        drawerDragging = false
+                        channelDrawer?.finishPullOpen(commit)
+                    }
                     if (commit) {
                         programOverlay.finishDockDrag()
                     } else {
@@ -761,29 +724,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 bottomMargin = dp(40)
             },
         )
-        touchGuide = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            gravity = Gravity.CENTER
-            setPadding(dp(20), dp(9), dp(20), dp(9))
-            background = GradientDrawable().apply {
-                setColor(0xE6000000.toInt())
-                setStroke(dp(1).coerceAtLeast(1), 0xFF262626.toInt())
-                cornerRadius = dp(20).toFloat()
-            }
-            text = TOUCH_GUIDE_TEXT
-            visibility = View.GONE
-        }
-        root.addView(
-            touchGuide,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,
-            ),
-        )
         return root
     }
+
+    private fun createPillTextView(textSizeSp: Float, hPadDp: Int, vPadDp: Int): TextView =
+        TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+            gravity = Gravity.CENTER
+            setPadding(dp(hPadDp), dp(vPadDp), dp(hPadDp), dp(vPadDp))
+            background = roundedFill(0xE6000000.toInt(), dp(20).toFloat()).apply {
+                setStroke(dp(1).coerceAtLeast(1), 0xFF262626.toInt())
+            }
+            visibility = View.GONE
+        }
 
     private fun fullScreenParams() = FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -796,12 +750,24 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         touchGuideShown = true
         Channels.markTouchGuideShown(this)
         handler.removeCallbacks(hideTouchGuideRunnable)
-        touchGuide.animate().cancel()
-        touchGuide.alpha = 0f
-        touchGuide.scaleX = CARD_ENTRY_SCALE
-        touchGuide.scaleY = CARD_ENTRY_SCALE
-        touchGuide.visibility = View.VISIBLE
-        touchGuide.animate()
+        val guide = touchGuide ?: createPillTextView(15f, hPadDp = 20, vPadDp = 9).also {
+            it.text = TOUCH_GUIDE_TEXT
+            rootView.addView(
+                it,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER,
+                ),
+            )
+            touchGuide = it
+        }
+        guide.animate().cancel()
+        guide.alpha = 0f
+        guide.scaleX = CARD_ENTRY_SCALE
+        guide.scaleY = CARD_ENTRY_SCALE
+        guide.visibility = View.VISIBLE
+        guide.animate()
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
@@ -813,26 +779,23 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun hideTouchGuide(immediate: Boolean = false) {
         handler.removeCallbacks(hideTouchGuideRunnable)
-        touchGuide.animate().cancel()
-        if (touchGuide.visibility != View.VISIBLE) return
-        if (immediate) {
-            touchGuide.alpha = 0f
-            touchGuide.scaleX = 1f
-            touchGuide.scaleY = 1f
-            touchGuide.visibility = View.GONE
+        val guide = touchGuide ?: return
+        guide.animate().cancel()
+        if (immediate || guide.visibility != View.VISIBLE) {
+            rootView.removeView(guide)
+            touchGuide = null
             return
         }
-        touchGuide.animate()
+        guide.animate()
             .alpha(0f)
             .scaleX(CARD_ENTRY_SCALE)
             .scaleY(CARD_ENTRY_SCALE)
             .setDuration(TOUCH_GUIDE_FADE_MS)
             .setInterpolator(Motion.FLUID_IN_OUT)
             .withEndAction {
-                if (touchGuide.alpha == 0f) {
-                    touchGuide.visibility = View.GONE
-                    touchGuide.scaleX = 1f
-                    touchGuide.scaleY = 1f
+                if (touchGuide === guide && guide.alpha == 0f) {
+                    rootView.removeView(guide)
+                    touchGuide = null
                 }
             }
             .start()
@@ -1342,16 +1305,32 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .start()
     }
 
+    private fun resetPlaybackAttempt(stopPlayer: Boolean = false) {
+        cancelDelayedRetry()
+        cancelSwitchHint()
+        setPauseScrimVisible(false, immediate = true)
+        clearStickyCard()
+        if (stopPlayer) player.stop()
+        isPlaying = false
+        loadingChannelPid = null
+    }
+
+    private fun showStaticErrorCover(channel: Channel?, title: String, subtitle: String) {
+        resetPlaybackAttempt(stopPlayer = true)
+        currentQualityName = ""
+        programOverlay.updateQuality("")
+        setCoverMessage(title, subtitle)
+        stopLoadingPulse()
+        showCover()
+        syncPreviewLayout(channel)
+    }
+
     private fun loadChannel(
         channel: Channel,
         title: String = loadingTitle(channel.name),
         subtitle: String = LOADING_SUBTITLE,
     ) {
-        cancelDelayedRetry()
-        cancelSwitchHint()
-        setPauseScrimVisible(false, immediate = true)
-        clearStickyCard()
-        isPlaying = false
+        resetPlaybackAttempt()
         loadingChannelPid = channel.pid
         showedInitialOverlay = false
         setCoverMessage(title, subtitle)
@@ -1370,25 +1349,24 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun showEngineUnavailable(reason: String) {
         Log.e(TAG, "can't play, cKey engine unavailable: $reason")
-        cancelDelayedRetry()
-        cancelSwitchHint()
-        setPauseScrimVisible(false, immediate = true)
-        clearStickyCard()
-        isPlaying = false
-        loadingChannelPid = null
-        currentQualityName = ""
-        programOverlay.updateQuality("")
-        player.stop()
-        setCoverMessage("播放器没准备好", "请退出应用后重新打开")
-        stopLoadingPulse()
-        showCover()
-        syncPreviewLayout(channels.getOrNull(channelIndex))
+        showStaticErrorCover(channels.getOrNull(channelIndex), "播放器没准备好", "请退出应用后重新打开")
     }
 
-    private fun onDrawerVisibilityChanged(open: Boolean) {
+    private fun onPanelDragCanceled(fromRight: Boolean) {
+        if (fromRight) guideDragging = false else drawerDragging = false
+        programOverlay.cancelDockDrag()
+        updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_SNAP_BACK_MS)
+    }
+
+    /** 左右面板开合共用编排：左侧选台栏靠左、右侧节目单靠右，画面与浮层镜像同步过渡 */
+    private fun onPanelVisibilityChanged(fromRight: Boolean, open: Boolean) {
         if (!open) {
-            drawerDragging = false
-            flushPendingDrawerSwitch()
+            if (fromRight) {
+                guideDragging = false
+            } else {
+                drawerDragging = false
+                flushPendingDrawerSwitch()
+            }
         }
         val channel = channels.getOrNull(channelIndex)
         updateChannelCardInset()
@@ -1396,56 +1374,34 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             levelIndicator.hide()
             hideCardIf(CardKind.TRANSIENT)
             updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_OPEN_MS)
-            programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
+            dockOverlayToActivePanel(channel)
         } else {
             updatePreviewBounds(shrunk = false, animate = true, durationMs = Motion.DRAWER_CLOSE_MS)
             programOverlay.setDocked(false, 0, null)
         }
     }
 
-    /** 右侧节目单开合：画面缩到面板左侧，浮层镜像停靠到面板左边 */
-    private fun onGuideVisibilityChanged(open: Boolean) {
-        if (!open) guideDragging = false
-        val channel = channels.getOrNull(channelIndex)
-        updateChannelCardInset()
-        if (open && channel != null) {
-            levelIndicator.hide()
-            hideCardIf(CardKind.TRANSIENT)
-            updatePreviewBounds(shrunk = true, animate = true, durationMs = Motion.DRAWER_OPEN_MS)
-            programOverlay.setDocked(
-                true,
-                guidePanel?.panelWidth ?: 0,
-                channel,
-                ProgramOverlay.DockEdge.RIGHT,
-            )
-        } else {
-            updatePreviewBounds(shrunk = false, animate = true, durationMs = Motion.DRAWER_CLOSE_MS)
-            programOverlay.setDocked(false, 0, null)
+    private fun dockOverlayToActivePanel(channel: Channel?): Boolean = when {
+        drawerOpen -> {
+            programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
+            true
         }
+
+        guideOpen -> {
+            programOverlay.setDocked(true, guidePanel?.panelWidth ?: 0, channel, ProgramOverlay.DockEdge.RIGHT)
+            true
+        }
+
+        else -> false
     }
 
     /** 根据左右面板是否展开，同步视频/状态遮罩的区域以及浮层停靠状态 */
     private fun syncPreviewLayout(channel: Channel?) {
-        when {
-            drawerOpen && channel != null -> {
-                updatePreviewBounds(shrunk = true)
-                programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
-            }
-
-            guideOpen && channel != null -> {
-                updatePreviewBounds(shrunk = true)
-                programOverlay.setDocked(
-                    true,
-                    guidePanel?.panelWidth ?: 0,
-                    channel,
-                    ProgramOverlay.DockEdge.RIGHT,
-                )
-            }
-
-            else -> {
-                updatePreviewBounds(shrunk = false)
-                if (!isPlaying) programOverlay.hide(immediate = true)
-            }
+        if (channel != null && dockOverlayToActivePanel(channel)) {
+            updatePreviewBounds(shrunk = true)
+        } else {
+            updatePreviewBounds(shrunk = false)
+            if (!isPlaying) programOverlay.hide(immediate = true)
         }
     }
 
@@ -1455,28 +1411,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         guidePanel?.updateLayoutForScreenWidth(rootView.width)
         updateChannelCardInset()
         val channel = channels.getOrNull(channelIndex)
-        when {
-            drawerOpen -> {
-                updatePreviewBounds(shrunk = true)
-                programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
-            }
-
-            guideOpen -> {
-                updatePreviewBounds(shrunk = true)
-                programOverlay.setDocked(
-                    true,
-                    guidePanel?.panelWidth ?: 0,
-                    channel,
-                    ProgramOverlay.DockEdge.RIGHT,
-                )
-            }
-
-            else -> updatePreviewBounds(shrunk = false)
+        if (dockOverlayToActivePanel(channel)) {
+            updatePreviewBounds(shrunk = true)
+        } else {
+            updatePreviewBounds(shrunk = false)
         }
     }
 
-    /** 缩小预览靠哪一边：右侧节目单（含跟手拉出过程）开着就靠左，否则靠右让出左侧选台栏 */
-    private val previewOnRightPanel: Boolean get() = guideOpen || guideDragging
+    /** 带符号面板宽度：正数 = 左侧选台栏宽，负数 = 右侧节目单宽（含跟手拉出过程） */
+    private fun activePanelInset(): Int = when {
+        guideOpen || guideDragging -> -(guidePanel?.panelWidth ?: 0)
+        else -> channelDrawer?.panelWidth ?: 0
+    }
 
     private fun updatePreviewBounds(
         shrunk: Boolean,
@@ -1673,39 +1619,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         val prog = programOverlay.displayedProgram()
-        if (isPlaying && player.channel?.pid == channel.pid && player.seekCatchup(targetSec)) {
-            // 目标落在当前回看 VOD 播放列表内：直接 seekTo，不重新取流也不重建 16384 片列表；
-            // 流基址仍保持 player.catchupStartAtSec，进度条靠 base + player.currentPositionSec 自然对齐
-            catchupStreamStartAtSec = player.catchupStartAtSec
-            catchupTitle = prog?.title.orEmpty()
-            catchupProgramStartAtSec = prog?.startAt ?: targetSec
-            catchupProgramDurationSec = prog?.durationSec ?: 0
-            bindCatchupOverlay()
-            guidePanel?.setWatchingCatchup(targetSec)
-            ensureCatchupGuide()
-            programOverlay.dropSeekPreview()
-            showProgramOverlay(channel)
-            return
-        }
-        if (catchupStreamStartAtSec != null) {
-            Log.d(TAG, "catchup seek -> from $catchupStreamStartAtSec to $targetSec")
-        } else {
-            Log.d(TAG, "catchup seek -> ${channel.name} from $targetSec")
-        }
-        catchupStreamStartAtSec = targetSec
-        catchupTitle = prog?.title.orEmpty()
-        catchupProgramStartAtSec = prog?.startAt ?: targetSec
-        catchupProgramDurationSec = prog?.durationSec ?: 0
-        bindCatchupOverlay()
-        guidePanel?.setWatchingCatchup(targetSec)
-        ensureCatchupGuide()
-        if (!isPlaying) {
-            loadChannel(channel)
-            return
-        }
-        showProgramOverlay(channel)
-        beginSwitchHint("正在跳转…", delayMs = SEEK_SWITCH_HINT_MS)
-        player.switch(channel, targetSec)
+        openOrSeekCatchup(
+            channel = channel,
+            targetSec = targetSec,
+            title = prog?.title.orEmpty(),
+            progStartSec = prog?.startAt ?: targetSec,
+            progDurationSec = prog?.durationSec ?: 0L,
+            loadingTitle = loadingTitle(channel.name),
+            switchHint = "正在跳转…",
+            switchHintDelayMs = SEEK_SWITCH_HINT_MS,
+        )
     }
 
     /** 底部居中的轻量状态提示。[durationMs] 不大于 0 就一直留着，直到下次调用或状态恢复 */
@@ -1896,16 +1819,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (drawerOpen || guideOpen) {
                 showedInitialOverlay = true
                 if (!drawerDragging && !guideDragging) updatePreviewBounds(shrunk = true)
-                if (drawerOpen) {
-                    programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
-                } else {
-                    programOverlay.setDocked(
-                        true,
-                        guidePanel?.panelWidth ?: 0,
-                        channel,
-                        ProgramOverlay.DockEdge.RIGHT,
-                    )
-                }
+                dockOverlayToActivePanel(channel)
             } else if (drawerDragging || guideDragging) {
                 showedInitialOverlay = true
             } else if (!showedInitialOverlay || wasSlowSwitch) {
@@ -2058,18 +1972,57 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     // ---------- 回看 ----------
 
+    private fun applyCatchupSession(
+        streamStartSec: Long?,
+        watchingSec: Long,
+        title: String,
+        progStartSec: Long,
+        progDurationSec: Long,
+    ) {
+        catchupStreamStartAtSec = streamStartSec
+        catchupTitle = title
+        catchupProgramStartAtSec = progStartSec
+        catchupProgramDurationSec = progDurationSec
+        bindCatchupOverlay()
+        guidePanel?.setWatchingCatchup(watchingSec)
+        ensureCatchupGuide()
+    }
+
+    /** 窗口内直接 seekTo，否则无缝切流/冷载入回看，共用一套会话绑定逻辑 */
+    private fun openOrSeekCatchup(
+        channel: Channel,
+        targetSec: Long,
+        title: String,
+        progStartSec: Long,
+        progDurationSec: Long,
+        loadingTitle: String,
+        switchHint: String,
+        switchHintDelayMs: Long = SLOW_SWITCH_HINT_MS,
+    ) {
+        if (isPlaying && player.channel?.pid == channel.pid && player.seekCatchup(targetSec)) {
+            applyCatchupSession(player.catchupStartAtSec, targetSec, title, progStartSec, progDurationSec)
+            programOverlay.dropSeekPreview()
+            showProgramOverlay(channel)
+            Log.d(TAG, "catchup in-window -> ${channel.name} 「$title」from $targetSec")
+            return
+        }
+        applyCatchupSession(targetSec, targetSec, title, progStartSec, progDurationSec)
+        Log.d(TAG, "catchup -> ${channel.name} 「$title」from $targetSec")
+        if (!isPlaying) {
+            loadChannel(channel, title = loadingTitle, subtitle = LOADING_SUBTITLE)
+            return
+        }
+        showProgramOverlay(channel)
+        beginSwitchHint(switchHint, delayMs = switchHintDelayMs)
+        player.switch(channel, targetSec)
+    }
+
     /**
      * 记下回看起点（外部 intent 只带 playbacktime 时还没有节目名）：
      * 浮层先只挂「回看」徽标，节目单到了由 [resolveCatchupTitle] 补上节目块。
      */
     private fun beginCatchupState(playbacktime: Long) {
-        catchupStreamStartAtSec = playbacktime
-        catchupTitle = ""
-        catchupProgramStartAtSec = playbacktime
-        catchupProgramDurationSec = 0
-        bindCatchupOverlay()
-        guidePanel?.setWatchingCatchup(playbacktime)
-        ensureCatchupGuide()
+        applyCatchupSession(playbacktime, playbacktime, "", playbacktime, 0L)
     }
 
     /** 从一档节目的片头开始回看（节目单页选中、外部 intent 带回看起点） */
@@ -2082,34 +2035,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         clearPendingInteractionCallbacks()
         cancelDelayedRetry()
         retryBackoff.reset()
-        if (isPlaying && player.channel?.pid == channel.pid && player.seekCatchup(program.startAt)) {
-            catchupStreamStartAtSec = player.catchupStartAtSec
-            catchupTitle = program.title
-            catchupProgramStartAtSec = program.startAt
-            catchupProgramDurationSec = program.durationSec
-            bindCatchupOverlay()
-            guidePanel?.setWatchingCatchup(program.startAt)
-            ensureCatchupGuide()
-            programOverlay.dropSeekPreview()
-            showProgramOverlay(channel)
-            Log.d(TAG, "catchup in-window -> ${channel.name} 「${program.title}」from ${program.startAt}")
-            return
-        }
-        catchupStreamStartAtSec = program.startAt
-        catchupTitle = program.title
-        catchupProgramStartAtSec = program.startAt
-        catchupProgramDurationSec = program.durationSec
-        bindCatchupOverlay()
-        guidePanel?.setWatchingCatchup(program.startAt)
-        ensureCatchupGuide()
-        Log.d(TAG, "catchup -> ${channel.name} 「${program.title}」from ${program.startAt}")
-        if (!isPlaying) {
-            loadChannel(channel, title = "回看 ${program.title}", subtitle = LOADING_SUBTITLE)
-            return
-        }
-        showProgramOverlay(channel)
-        beginSwitchHint("正在打开…")
-        player.switch(channel, program.startAt)
+        openOrSeekCatchup(
+            channel = channel,
+            targetSec = program.startAt,
+            title = program.title,
+            progStartSec = program.startAt,
+            progDurationSec = program.durationSec,
+            loadingTitle = "回看 ${program.title}",
+            switchHint = "正在打开…",
+        )
     }
 
     /** 回到直播：清掉回看状态重新取流；本来就在直播就什么都不做 */
@@ -2244,19 +2178,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 服务端因版权/停播拒绝下发直播信号：直接展示官方停播文案，隔 60 秒后台静默重查一次 */
     private fun showCopyrightRestricted(channel: Channel) {
-        cancelDelayedRetry()
-        cancelSwitchHint()
-        setPauseScrimVisible(false, immediate = true)
-        clearStickyCard()
-        player.stop()
-        isPlaying = false
-        loadingChannelPid = null
-        currentQualityName = ""
-        programOverlay.updateQuality("")
-        setCoverMessage(COPYRIGHT_TITLE, copyrightSubtitle())
-        stopLoadingPulse()
-        showCover()
-        syncPreviewLayout(channel)
+        showStaticErrorCover(channel, COPYRIGHT_TITLE, copyrightSubtitle())
         retryScheduled = true
         handler.postDelayed(delayedRetryRunnable, RetryBackoff.MAX_DELAY_MS)
     }
@@ -2277,12 +2199,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun recover(channel: Channel, retryTitle: String) {
-        cancelDelayedRetry()
-        cancelSwitchHint()
-        setPauseScrimVisible(false, immediate = true)
-        clearStickyCard()
-        // 这一次起播已经结束（下面要么立刻重来，要么进入退避等待）；用户再点同一个台应该重新取流
-        loadingChannelPid = null
         val delayMs = retryBackoff.onFailure(SystemClock.elapsedRealtime())
         if (delayMs == 0L) {
             Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name}")
@@ -2290,14 +2206,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name} in $delayMs ms")
-        player.stop()
-        isPlaying = false
-        currentQualityName = ""
-        programOverlay.updateQuality("")
-        setCoverMessage(GIVE_UP_TITLE, giveUpSubtitle())
-        stopLoadingPulse()
-        showCover()
-        syncPreviewLayout(channel)
+        showStaticErrorCover(channel, GIVE_UP_TITLE, giveUpSubtitle())
         updatePipParams()
         retryScheduled = true
         handler.postDelayed(delayedRetryRunnable, delayMs)
@@ -2496,7 +2405,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cover.animate().cancel()
         pauseScrim.animate().cancel()
         channelCard.animate().cancel()
-        touchGuide.animate().cancel()
+        touchGuide?.animate()?.cancel()
         programOverlay.destroy()
         levelIndicator.destroy()
         channelDrawer?.destroy()
@@ -2569,7 +2478,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         /** 折算回看位置的最小已播时长：更短的零头不值得折，直接从上次的起点重连 */
         private const val CATCHUP_FOLD_MIN_POS_SEC = 5L
 
-        private const val BRAND_RED = 0xFFFF4D4F.toInt()
         private const val GRAY_SUB = 0xFFB5B5B5.toInt()
         private const val COVER_TITLE_FULL_SP = 22f
         private const val COVER_SUB_FULL_SP = 15f
@@ -2605,20 +2513,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         ): VideoRect {
             if (screenWidth <= 0 || screenHeight <= 0) return VideoRect(0, 0, 0, 0)
             if (mode != AspectMode.FIT) return VideoRect(0, 0, screenWidth, screenHeight)
-            val safeRatio = if (aspectRatio.isFinite() && aspectRatio > 0.2f && aspectRatio < 5f) {
-                aspectRatio
-            } else {
-                16f / 9f
-            }
-            return if (screenWidth.toFloat() / screenHeight.toFloat() > safeRatio) {
-                // 屏幕比视频宽（长屏手机）：左右留黑边
-                val width = (screenHeight * safeRatio).toInt().coerceIn(1, screenWidth)
-                VideoRect((screenWidth - width) / 2, 0, width, screenHeight)
-            } else {
-                // 屏幕比视频窄（4:3 电视）：上下留黑边
-                val height = (screenWidth / safeRatio).toInt().coerceIn(1, screenHeight)
-                VideoRect(0, (screenHeight - height) / 2, screenWidth, height)
-            }
+            return computeShrunkVideoRect(
+                totalWidth = screenWidth,
+                totalHeight = screenHeight,
+                leftInset = 0,
+                leftPadding = 0,
+                rightPadding = 0,
+                topReserved = 0,
+                bottomReserved = 0,
+                aspectRatio = aspectRatio,
+            )!!
         }
 
         /**

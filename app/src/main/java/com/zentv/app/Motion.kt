@@ -111,6 +111,10 @@ internal object Motion {
             duration = COLOR_TRANSITION_MS
             interpolator = FLUID_IN_OUT
             addUpdateListener {
+                if (!view.isAttachedToWindow) {
+                    it.cancel()
+                    return@addUpdateListener
+                }
                 val f = it.animatedFraction
                 view.setTextColor(
                     Color.argb(
@@ -121,22 +125,14 @@ internal object Motion {
                     ),
                 )
             }
-        }
-        val detachListener = object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
-            override fun onViewDetachedFromWindow(v: View) {
-                anim.cancel()
-            }
-        }
-        anim.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                view.removeOnAttachStateChangeListener(detachListener)
-                if (view.getTag(COLOR_ANIM_TAG_KEY) === animation) {
-                    view.setTag(COLOR_ANIM_TAG_KEY, null)
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (view.getTag(COLOR_ANIM_TAG_KEY) === animation) {
+                        view.setTag(COLOR_ANIM_TAG_KEY, null)
+                    }
                 }
-            }
-        })
-        view.addOnAttachStateChangeListener(detachListener)
+            })
+        }
         view.setTag(COLOR_ANIM_TAG_KEY, anim)
         anim.start()
     }

@@ -10,15 +10,6 @@ import android.view.animation.LinearInterpolator
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** 音浪符号的尺寸，选台滚轮和设置页共用 */
-internal const val BARS_WIDTH_DP = 13
-internal const val BARS_HEIGHT_DP = 13
-internal const val BARS_MARGIN_START_DP = 8
-
-private const val BARS_CYCLE_MS = 900L
-private val BAR_PHASE_OFFSETS = doubleArrayOf(0.0, 2.1, 4.2)
-private val BARS_INTERPOLATOR = LinearInterpolator()
-
 /**
  * 正在播放频道/选项旁的三柱动态音浪符号（零三方依赖、onDraw 零分配）：
  * 懒创建动画，随视图实际可见性（含祖先与窗口可见性）自动启停，关闭或回收即停，不占后台电量和 CPU。
@@ -65,9 +56,9 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
             val anim = animator ?: ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = BARS_CYCLE_MS
                 repeatCount = ValueAnimator.INFINITE
-                interpolator = BARS_INTERPOLATOR
+                interpolator = LINEAR_INTERPOLATOR
                 addUpdateListener { a ->
-                    phase = a.animatedValue as Float
+                    phase = a.animatedFraction
                     invalidate()
                 }
             }.also { animator = it }
@@ -84,7 +75,7 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
         val barW = w / 5f
         val radius = barW / 2f
         for (i in 0 until 3) {
-            val angle = 2.0 * PI * phase + BAR_PHASE_OFFSETS[i]
+            val angle = 2.0 * PI * phase + i * PHASE_STEP
             val fraction = 0.25f + 0.75f * (0.5f + 0.5f * sin(angle).toFloat())
             val barH = (h * fraction).coerceAtLeast(barW)
             // 三根柱子和它们之间的两个间隙一样宽
@@ -92,5 +83,13 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
             barRect.set(left, h - barH, left + barW, h)
             canvas.drawRoundRect(barRect, radius, radius, paint)
         }
+    }
+
+    companion object {
+        const val BARS_SIZE_DP = 13
+        const val BARS_MARGIN_START_DP = 8
+        private const val BARS_CYCLE_MS = 900L
+        private const val PHASE_STEP = 2.1
+        private val LINEAR_INTERPOLATOR = LinearInterpolator()
     }
 }

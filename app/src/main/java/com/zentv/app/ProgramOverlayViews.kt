@@ -141,51 +141,22 @@ internal class ProgramProgressBar(context: Context) : View(context) {
 
     private var idleThumbVisible: Boolean = true
     private var seekable: Boolean = false
+    private var trackColor: Int = TRACK_COLOR
     private val rect = RectF()
-    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = TRACK_COLOR
-        style = Paint.Style.FILL
-    }
-    private val ghostFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = GHOST_FILL_COLOR
-        style = Paint.Style.FILL
-    }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = FILL_COLOR
-        style = Paint.Style.FILL
-    }
-    private val originTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ORIGIN_TICK_COLOR
-        style = Paint.Style.FILL
-    }
-    private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = FILL_COLOR
-        style = Paint.Style.FILL
-    }
-    private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = FILL_COLOR
-        style = Paint.Style.FILL
-    }
-    private val thumbRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = THUMB_RING_COLOR
-        style = Paint.Style.STROKE
-        strokeWidth = context.dp(THUMB_RING_DP).toFloat()
-    }
-    private val thumbShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = THUMB_SHADOW_COLOR
-        style = Paint.Style.STROKE
-        strokeWidth = context.dp(1).toFloat()
-    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val density = resources.displayMetrics.density
     private val baseBarHalfHeight = BAR_HEIGHT_DP * density / 2f
     private val idleThumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
     private val seekThumbRadius = SEEK_THUMB_RADIUS_DP * density
     private val haloExpandPx = HALO_EXPAND_DP * density
     private val originTickHalfWidth = ORIGIN_TICK_WIDTH_DP * density / 2f
+    private val thumbRingStroke = context.dp(THUMB_RING_DP).toFloat()
+    private val thumbShadowStroke = context.dp(1).toFloat()
 
     fun setTrackColor(color: Int) {
-        if (trackPaint.color == color) return
-        trackPaint.color = color
+        if (trackColor == color) return
+        trackColor = color
         invalidate()
     }
 
@@ -265,11 +236,11 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     ) {
         seekPosAnimator?.cancel()
         displayedSeekFraction = from
-        val anim = ValueAnimator.ofFloat(from, to).apply {
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = durationMs
             interpolator = Motion.FLUID_OUT
             addUpdateListener { a ->
-                displayedSeekFraction = a.animatedValue as Float
+                displayedSeekFraction = from + (to - from) * a.animatedFraction
                 invalidate()
             }
             addListener(object : AnimatorListenerAdapter() {
@@ -312,11 +283,12 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         targetSeekEmphasis = target
         emphasisAnimator?.cancel()
         if (seekEmphasis == target) return
-        emphasisAnimator = ValueAnimator.ofFloat(seekEmphasis, target).apply {
+        val start = seekEmphasis
+        emphasisAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = Motion.INDICATOR_FADE_MS
             interpolator = Motion.FLUID_OUT
             addUpdateListener { anim ->
-                seekEmphasis = anim.animatedValue as Float
+                seekEmphasis = start + (target - start) * anim.animatedFraction
                 invalidate()
             }
             start()
@@ -337,11 +309,12 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             invalidate()
             return
         }
-        animator = ValueAnimator.ofFloat(progress, clamped).apply {
+        val start = progress
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = Motion.PROGRESS_SMOOTH_MS
             interpolator = Motion.FLUID_OUT
             addUpdateListener { anim ->
-                progress = anim.animatedValue as Float
+                progress = start + (clamped - start) * anim.animatedFraction
                 invalidate()
             }
             start()
@@ -379,7 +352,8 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         val minFill = halfH * 2f
 
         rect.set(0f, barTop, w, barBottom)
-        canvas.drawRoundRect(rect, halfH, halfH, trackPaint)
+        fillPaint.color = trackColor
+        canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
 
         val activePreview = seekThumbFraction != null || seekReturning
         val activeFill = if (activePreview) displayedSeekFraction else progress
@@ -389,11 +363,13 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         if (reference != null && reference > activeFill + ORIGIN_TICK_THRESHOLD) {
             val refWidth = (w * reference).coerceAtLeast(minFill).coerceAtMost(w)
             rect.set(0f, barTop, refWidth, barBottom)
-            canvas.drawRoundRect(rect, halfH, halfH, ghostFillPaint)
+            fillPaint.color = GHOST_FILL_COLOR
+            canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
         }
         if (activeFill > 0f) {
             val fillWidth = (w * activeFill).coerceAtLeast(minFill).coerceAtMost(w)
             rect.set(0f, barTop, fillWidth, barBottom)
+            fillPaint.color = BRAND_RED
             canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
         }
         // 细白竖线常驻标出真实直播进度（定位往期节目时标出起跳前的播放位置）
@@ -409,7 +385,8 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             )
             val tickHalfH = halfH * ORIGIN_TICK_HEIGHT_RATIO
             rect.set(tickX - originTickHalfWidth, cy - tickHalfH, tickX + originTickHalfWidth, cy + tickHalfH)
-            canvas.drawRoundRect(rect, originTickHalfWidth, originTickHalfWidth, originTickPaint)
+            fillPaint.color = ORIGIN_TICK_COLOR
+            canvas.drawRoundRect(rect, originTickHalfWidth, originTickHalfWidth, fillPaint)
         }
 
         // 仅支持回看的节目显示圆球（停靠预览态隐藏）；定位态放大带柔和光晕更易瞄准
@@ -417,19 +394,24 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             val r = idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis
             val cx = (w * activeFill).coerceIn(r, (w - r).coerceAtLeast(r))
             if (emphasis > 0.02f) {
-                haloPaint.alpha = (HALO_MAX_ALPHA * emphasis).roundToInt()
-                canvas.drawCircle(cx, cy, r + haloExpandPx * emphasis, haloPaint)
+                fillPaint.color = BRAND_RED
+                fillPaint.alpha = (HALO_MAX_ALPHA * emphasis).roundToInt()
+                canvas.drawCircle(cx, cy, r + haloExpandPx * emphasis, fillPaint)
             }
-            canvas.drawCircle(cx, cy, r, thumbPaint)
-            canvas.drawCircle(cx, cy, r - thumbRingPaint.strokeWidth / 2f, thumbRingPaint)
-            canvas.drawCircle(cx, cy, r + thumbShadowPaint.strokeWidth / 2f, thumbShadowPaint)
+            fillPaint.color = BRAND_RED
+            canvas.drawCircle(cx, cy, r, fillPaint)
+            strokePaint.color = THUMB_RING_COLOR
+            strokePaint.strokeWidth = thumbRingStroke
+            canvas.drawCircle(cx, cy, r - thumbRingStroke / 2f, strokePaint)
+            strokePaint.color = THUMB_SHADOW_COLOR
+            strokePaint.strokeWidth = thumbShadowStroke
+            canvas.drawCircle(cx, cy, r + thumbShadowStroke / 2f, strokePaint)
         }
     }
 
     private companion object {
         const val TRACK_COLOR = 0x4DFFFFFF
         const val GHOST_FILL_COLOR = 0x59FF4D4F
-        const val FILL_COLOR = 0xFFFF4D4F.toInt()
         const val ORIGIN_TICK_COLOR = 0xCCFFFFFF.toInt()
         const val BAR_HEIGHT_DP = 4f
         const val THUMB_RADIUS_DP = 5

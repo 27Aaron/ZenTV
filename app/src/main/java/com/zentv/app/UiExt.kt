@@ -5,7 +5,16 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
@@ -13,6 +22,16 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.TextView
+
+// 全应用共享四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰
+internal const val BRAND_RED = 0xFFFF4D4F.toInt()
+internal const val BRAND_RED_SUB = 0xCCFF4D4F.toInt()
+internal const val BRAND_RED_MUTED = 0x88FF4D4F.toInt()
+internal const val GRAY_SUB = 0xFFC9C9C9.toInt()
+internal const val GRAY_MUTED = 0xFF9A9A9A.toInt()
+internal const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
+internal const val DISABLED_COLOR = 0xFF5C5C5C.toInt()
 
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
@@ -64,16 +83,16 @@ fun View.hapticConfirm() {
     performHapticFeedback(constant)
 }
 
-/** 手机端按压微缩放阻尼反馈；只观察触摸事件不消耗，不可点击行（如未来/不可回看节目）不响应 */
+private val PRESS_ANIM_TAG_KEY = R.string.app_name
+private val DEFAULT_PRESS_SCALE_LISTENER = createPressScaleListener(0.97f)
+
 @SuppressLint("ClickableViewAccessibility")
-fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
-    if (context.isTv()) return
-    var pressed = false
-    setOnTouchListener { v, event ->
+private fun createPressScaleListener(pressedScale: Float): View.OnTouchListener =
+    View.OnTouchListener { v, event ->
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (!v.isClickable) return@setOnTouchListener false
-                pressed = true
+                if (!v.isClickable) return@OnTouchListener false
+                v.setTag(PRESS_ANIM_TAG_KEY, true)
                 v.animate().cancel()
                 v.animate()
                     .scaleX(pressedScale)
@@ -84,8 +103,9 @@ fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (pressed || v.scaleX != 1f || v.scaleY != 1f) {
-                    pressed = false
+                val wasPressed = v.getTag(PRESS_ANIM_TAG_KEY) == true
+                if (wasPressed || v.scaleX != 1f || v.scaleY != 1f) {
+                    if (wasPressed) v.setTag(PRESS_ANIM_TAG_KEY, null)
                     v.animate().cancel()
                     if (v.scaleX != 1f || v.scaleY != 1f) {
                         v.animate()
@@ -99,6 +119,92 @@ fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
             }
         }
         false
+    }
+
+/** 手机端按压微缩放阻尼反馈；默认 0.97f 共享单例监听器，不可点击行不响应，中途失活也能回正 */
+@SuppressLint("ClickableViewAccessibility")
+fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
+    if (context.isTv()) return
+    setOnTouchListener(
+        if (pressedScale == 0.97f) DEFAULT_PRESS_SCALE_LISTENER else createPressScaleListener(pressedScale),
+    )
+}
+
+internal fun Context.singleLineText(
+    sizeSp: Float,
+    color: Int,
+    bold: Boolean = false,
+    ellipsizeEnd: Boolean = false,
+    includePad: Boolean = false,
+): TextView = TextView(this).apply {
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+    setTextColor(color)
+    if (bold) setTypeface(typeface, Typeface.BOLD)
+    if (!includePad) includeFontPadding = false
+    maxLines = 1
+    if (ellipsizeEnd) ellipsize = TextUtils.TruncateAt.END
+}
+
+internal fun Context.panelSectionHeader(
+    hPadDp: Int,
+    topPadDp: Int,
+    bottomPadDp: Int,
+    includePad: Boolean = false,
+): TextView = singleLineText(13f, SECTION_TITLE_COLOR, includePad = includePad).apply {
+    letterSpacing = 0.04f
+    setPadding(dp(hPadDp), dp(topPadDp), dp(hPadDp), dp(bottomPadDp))
+}
+
+internal fun Context.panelTipText(
+    hPadDp: Int,
+    topPadDp: Int,
+    bottomPadDp: Int,
+    includePad: Boolean = false,
+): TextView = singleLineText(15f, GRAY_MUTED, includePad = includePad).apply {
+    setPadding(dp(hPadDp), dp(topPadDp), dp(hPadDp), dp(bottomPadDp))
+}
+
+internal fun roundedFill(color: Int, radiusPx: Float): GradientDrawable = GradientDrawable().apply {
+    setColor(color)
+    cornerRadius = radiusPx
+}
+
+/**
+ * 纯黑面板上的上下渐隐遮罩绘制器：用 SRC_OVER 直绘两条渐变矩形替代系统 `isVerticalFadingEdgeEnabled`
+ * 的 DST_OUT 离屏 FBO，避免音浪 60fps 局部刷新时老盒子每秒 60 次整面板离屏合成。
+ */
+internal class BlackEdgeFadeHelper(private val fadePx: Int) {
+    private val topPaint = Paint()
+    private val bottomPaint = Paint()
+    private var cachedHeight = -1
+
+    fun draw(canvas: Canvas, width: Int, height: Int, showTop: Boolean, showBottom: Boolean) {
+        if (width <= 0 || height <= 0 || fadePx <= 0 || (!showTop && !showBottom)) return
+        val band = fadePx.coerceAtMost(height / 2)
+        if (band <= 0) return
+        if (height != cachedHeight) {
+            cachedHeight = height
+            topPaint.shader = LinearGradient(
+                0f,
+                0f,
+                0f,
+                band.toFloat(),
+                Color.BLACK,
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP,
+            )
+            bottomPaint.shader = LinearGradient(
+                0f,
+                (height - band).toFloat(),
+                0f,
+                height.toFloat(),
+                Color.TRANSPARENT,
+                Color.BLACK,
+                Shader.TileMode.CLAMP,
+            )
+        }
+        if (showTop) canvas.drawRect(0f, 0f, width.toFloat(), band.toFloat(), topPaint)
+        if (showBottom) canvas.drawRect(0f, (height - band).toFloat(), width.toFloat(), height.toFloat(), bottomPaint)
     }
 }
 
@@ -117,7 +223,7 @@ fun Activity.hideSystemBars() {
             window.setDecorFitsSystemWindows(false)
         }
         window.insetsController?.apply {
-            hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+            hide(WindowInsets.Type.systemBars())
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
     } else {

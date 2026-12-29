@@ -1,11 +1,11 @@
 package com.zentv.app
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -27,12 +27,6 @@ import java.util.TimeZone
  *
  * 采用原生 [ListView] 虚拟化复用：只保留屏幕内约十余个视图与 ViewHolder，
  * 避免 7 天 200+ 档节目一次性铺开上千个视图导致老盒子首开掉帧与内存飙升。
- *
- * 与频道滚轮、设置页共用严格的四色体系（纯黑、品牌红、纯白、中性灰）：
- * - 正在回看时顶行出现「回到直播」入口，普通直播时不占行；
- * - 往下按天分组列出节目（今天 / 昨天 / M月d日 周X），初次打开直接定位到正在回看或正在播的那档；
- * - 手机端只高亮正在观看的那档（红字加粗 + 音浪）；电视端光标行加左侧红色竖杠，与正在观看行区分开；
- * - 服务端标了不允许回看的和未开播节目置暗不可选，遥控器上下键自动跳过。
  */
 internal class CatchupPanel(
     private val context: Context,
@@ -57,12 +51,39 @@ internal class CatchupPanel(
             val dayKey: Long?,
             /** 格式化好的开播时刻（如 19:00 或「现在」） */
             val clockText: String,
+            /** 预排版标题（含混排光学对齐），滚动复用 getView 零锁零排版分配 */
+            val titleText: CharSequence,
             /** 光标能不能停在这一行、点下去有没有反应 */
-            var selectable: Boolean,
+            var selectable: Boolean = true,
             /** 当前正在看的那档（回看中那档，或直播时的正在播档） */
-            var active: Boolean,
-            var status: String,
-        ) : Entry()
+            var active: Boolean = false,
+            var status: String = "",
+        ) : Entry() {
+            fun syncState(
+                channelPlayable: Boolean,
+                now: Long,
+                watching: CatchupProgram?,
+                onAir: CatchupProgram?,
+            ) {
+                if (isLiveRow) {
+                    active = false
+                    return
+                }
+                val p = program ?: return
+                val future = p.startAt > now
+                val playable = channelPlayable && p.playable && !future
+                val isWatching = watching != null && p.startAt == watching.startAt
+                val isOnAir = onAir != null && p.startAt == onAir.startAt
+                selectable = playable
+                active = if (watching != null) isWatching else isOnAir
+                status = when {
+                    isWatching -> WATCHING_TEXT
+                    isOnAir -> ON_AIR_TEXT
+                    !playable && !future -> UNPLAYABLE_TEXT
+                    else -> ""
+                }
+            }
+        }
     }
 
     private class HeaderHolder(val labelView: TextView)
@@ -79,22 +100,12 @@ internal class CatchupPanel(
         var appliedCompact: Boolean = false,
     )
 
-    private val headerTitleView = TextView(context).apply {
-        setTextColor(SECTION_TITLE_COLOR)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, SECTION_TEXT_SP)
+    private val headerTitleView = context.singleLineText(SECTION_TEXT_SP, SECTION_TITLE_COLOR, ellipsizeEnd = true).apply {
         letterSpacing = 0.04f
-        includeFontPadding = false
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
     }
 
-    private val headerLiveAction = TextView(context).apply {
+    private val headerLiveAction = context.singleLineText(SECTION_TEXT_SP, BRAND_RED, bold = true).apply {
         text = "回到直播"
-        setTextColor(BRAND_RED)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, SECTION_TEXT_SP)
-        setTypeface(typeface, Typeface.BOLD)
-        includeFontPadding = false
-        maxLines = 1
         visibility = View.GONE
         isFocusable = false
         if (selectOnTap) {
@@ -113,24 +124,16 @@ internal class CatchupPanel(
             context.dp(ROW_H_PADDING_DP),
             context.dp(6),
         )
-        addView(
-            headerTitleView,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
+        addView(headerTitleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(
             headerLiveAction,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { marginStart = context.dp(10) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = context.dp(10)
+            },
         )
     }
 
-    private val tipView = TextView(context).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        setTextColor(GRAY_MUTED)
-        maxLines = 1
-        setPadding(context.dp(ROW_H_PADDING_DP), context.dp(14), context.dp(ROW_H_PADDING_DP), context.dp(8))
+    private val tipView = context.panelTipText(ROW_H_PADDING_DP, 14, 8).apply {
         visibility = View.GONE
     }
 
@@ -141,8 +144,8 @@ internal class CatchupPanel(
     private var hasLiveRow = false
     private var isVisible = false
     private var compact = false
-    private var pendingScrollToFocused = false
-    private var pendingScrollAlignDayHeader = false
+    /** null = 无待办滚动；false = 居中焦点行；true = 对齐日期标题顶 */
+    private var pendingAlignDayTop: Boolean? = null
 
     private val listAdapter = object : BaseAdapter() {
         override fun getCount(): Int = entries.size
@@ -161,12 +164,11 @@ internal class CatchupPanel(
         override fun isEnabled(position: Int): Boolean =
             (entries.getOrNull(position) as? Entry.ProgramRow)?.selectable == true
 
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            return when (val entry = entries[position]) {
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+            when (val entry = entries[position]) {
                 is Entry.DayHeader -> bindHeaderView(convertView, entry)
                 is Entry.ProgramRow -> bindProgramRowView(convertView, entry, position)
             }
-        }
     }
 
     private val listView = ListView(context).apply {
@@ -174,8 +176,6 @@ internal class CatchupPanel(
         dividerHeight = 0
         selector = ColorDrawable(Color.TRANSPARENT)
         isVerticalScrollBarEnabled = false
-        isVerticalFadingEdgeEnabled = true
-        setFadingEdgeLength(context.dp(18))
         overScrollMode = View.OVER_SCROLL_NEVER
         isFocusable = false
         itemsCanFocus = false
@@ -184,29 +184,37 @@ internal class CatchupPanel(
         adapter = listAdapter
         // 首次展开面板时 listView 可能尚未完成首轮测量，待有了真实高度后立刻补齐定位
         addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-            if (bottom - top > 0 && pendingScrollToFocused && isVisible) {
-                val alignHeader = pendingScrollAlignDayHeader
-                pendingScrollToFocused = false
-                pendingScrollAlignDayHeader = false
+            val alignHeader = pendingAlignDayTop
+            if (bottom - top > 0 && alignHeader != null && isVisible) {
+                pendingAlignDayTop = null
                 scrollToFocused(smooth = false, alignDayHeaderTop = alignHeader)
             }
         }
     }
 
-    private val bodyHost = FrameLayout(context).apply {
+    private val edgeFade = BlackEdgeFadeHelper(context.dp(EDGE_FADE_DP))
+
+    private val bodyHost = object : FrameLayout(context) {
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            if (listView.visibility == View.VISIBLE) {
+                edgeFade.draw(
+                    canvas,
+                    width,
+                    height,
+                    showTop = listView.canScrollVertically(-1),
+                    showBottom = listView.canScrollVertically(1),
+                )
+            }
+        }
+    }.apply {
         addView(
             listView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ),
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         addView(
             tipView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
     }
 
@@ -215,19 +223,9 @@ internal class CatchupPanel(
         visibility = View.GONE
         addView(
             headerView,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        addView(
-            bodyHost,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f,
-            ),
-        )
+        addView(bodyHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     val view: View get() = root
@@ -235,10 +233,7 @@ internal class CatchupPanel(
     fun setVisible(visible: Boolean) {
         isVisible = visible
         root.visibility = if (visible) View.VISIBLE else View.GONE
-        if (!visible) {
-            pendingScrollToFocused = false
-            pendingScrollAlignDayHeader = false
-        }
+        if (!visible) pendingAlignDayTop = null
         syncVisiblePlayingBars()
     }
 
@@ -256,9 +251,11 @@ internal class CatchupPanel(
         root.visibility = View.GONE
         for (i in 0 until listView.childCount) {
             val child = listView.getChildAt(i)
-            child.animate().cancel()
-            child.scaleX = 1f
-            child.scaleY = 1f
+            if (selectOnTap) {
+                child.animate().cancel()
+                child.scaleX = 1f
+                child.scaleY = 1f
+            }
             (child.tag as? RowHolder)?.playingBars?.setRunning(false)
         }
         entries.clear()
@@ -361,29 +358,17 @@ internal class CatchupPanel(
                 )
                 lastDayKey = key
             }
-            val future = program.startAt > now
-            val playable = guide.channelPlayable && program.playable && !future
-            val isWatching = watching != null && program.startAt == watching.startAt
-            val isOnAir = onAir != null && program.startAt == onAir.startAt
-            val active = if (watching != null) isWatching else isOnAir
-            val status = when {
-                isWatching -> WATCHING_TEXT
-                isOnAir -> ON_AIR_TEXT
-                !playable && !future -> UNPLAYABLE_TEXT
-                else -> ""
+            val row = Entry.ProgramRow(
+                program = program,
+                isLiveRow = false,
+                dayKey = key,
+                clockText = ChannelDrawer.formatClock(program.startAt, tzOffsetMs),
+                titleText = Typography.format(program.title),
+            ).apply {
+                syncState(guide.channelPlayable, now, watching, onAir)
             }
-            entries.add(
-                Entry.ProgramRow(
-                    program = program,
-                    isLiveRow = false,
-                    dayKey = key,
-                    clockText = ChannelDrawer.formatClock(program.startAt, tzOffsetMs),
-                    selectable = playable,
-                    active = active,
-                    status = status,
-                ),
-            )
-            if (wantLiveRow && !liveRowInserted && isOnAir) {
+            entries.add(row)
+            if (wantLiveRow && !liveRowInserted && onAir != null && program.startAt == onAir.startAt) {
                 entries.add(buildLiveRow())
                 liveRowInserted = true
             }
@@ -398,10 +383,9 @@ internal class CatchupPanel(
         focusedIndex = resolveInitialFocus(watching, prevFocusedStartAt, onAir)
         listAdapter.notifyDataSetChanged()
         if (wasEmpty || scrollToFocus || !selectOnTap) {
-            pendingScrollToFocused = true
-            pendingScrollAlignDayHeader = false
+            pendingAlignDayTop = false
             listView.post {
-                if (pendingScrollToFocused) requestScrollToFocused(smooth = false)
+                if (pendingAlignDayTop != null) requestScrollToFocused(smooth = false)
             }
         }
     }
@@ -411,9 +395,7 @@ internal class CatchupPanel(
         isLiveRow = true,
         dayKey = null,
         clockText = "现在",
-        selectable = true,
-        active = false,
-        status = "",
+        titleText = "回到直播",
     )
 
     private fun updateExistingRows(
@@ -425,24 +407,7 @@ internal class CatchupPanel(
         scrollToFocus: Boolean,
     ) {
         for (entry in entries) {
-            val row = entry as? Entry.ProgramRow ?: continue
-            if (row.isLiveRow) {
-                row.active = false
-                continue
-            }
-            val program = row.program ?: continue
-            val future = program.startAt > now
-            val playable = guide.channelPlayable && program.playable && !future
-            val isWatching = watching != null && program.startAt == watching.startAt
-            val isOnAir = onAir != null && program.startAt == onAir.startAt
-            row.selectable = playable
-            row.active = if (watching != null) isWatching else isOnAir
-            row.status = when {
-                isWatching -> WATCHING_TEXT
-                isOnAir -> ON_AIR_TEXT
-                !playable && !future -> UNPLAYABLE_TEXT
-                else -> ""
-            }
+            (entry as? Entry.ProgramRow)?.syncState(guide.channelPlayable, now, watching, onAir)
         }
         val currentRowValid = (entries.getOrNull(focusedIndex) as? Entry.ProgramRow)?.selectable == true
         if (resetFocus || !currentRowValid) {
@@ -459,22 +424,19 @@ internal class CatchupPanel(
         prevFocusedStartAt: Long?,
         onAir: CatchupProgram?,
     ): Int {
+        fun indexOfStartAt(startAt: Long): Int = entries.indexOfFirst {
+            it is Entry.ProgramRow && it.program?.startAt == startAt && it.selectable
+        }
         if (prevFocusedStartAt != null) {
-            val idx = entries.indexOfFirst {
-                it is Entry.ProgramRow && it.program?.startAt == prevFocusedStartAt && it.selectable
-            }
+            val idx = indexOfStartAt(prevFocusedStartAt)
             if (idx >= 0) return idx
         }
         if (watching != null) {
-            val idx = entries.indexOfFirst {
-                it is Entry.ProgramRow && it.program?.startAt == watching.startAt && it.selectable
-            }
+            val idx = indexOfStartAt(watching.startAt)
             if (idx >= 0) return idx
         }
         if (onAir != null) {
-            val idx = entries.indexOfFirst {
-                it is Entry.ProgramRow && it.program?.startAt == onAir.startAt && it.selectable
-            }
+            val idx = indexOfStartAt(onAir.startAt)
             if (idx >= 0) return idx
         }
         val lastPlayable = entries.indexOfLast { it is Entry.ProgramRow && it.selectable && !it.isLiveRow }
@@ -508,18 +470,12 @@ internal class CatchupPanel(
         if (delta == 0) return false
         val current = entries.getOrNull(focusedIndex) as? Entry.ProgramRow ?: return false
         val currentKey = current.dayKey ?: dayKeyFor(ProgramGuide.nowSec(), TimeZone.getDefault())
-        val dayKeys = ArrayList<Long?>(entries.size)
-        val selectable = ArrayList<Boolean>(entries.size)
-        for (entry in entries) {
-            val row = entry as? Entry.ProgramRow
-            dayKeys.add(row?.dayKey)
-            selectable.add(row?.selectable == true)
-        }
         val target = findDayStepTarget(
-            dayKeys = dayKeys,
-            selectable = selectable,
+            size = entries.size,
             currentKey = currentKey,
             delta = delta,
+            isSelectable = { (entries[it] as? Entry.ProgramRow)?.selectable == true },
+            dayKeyAt = { (entries[it] as? Entry.ProgramRow)?.dayKey },
         )
         if (target < 0) return false
         setFocus(target, smooth = false, alignDayHeaderTop = true)
@@ -560,12 +516,10 @@ internal class CatchupPanel(
     private fun requestScrollToFocused(smooth: Boolean, alignDayHeaderTop: Boolean = false) {
         if (!isVisible || focusedIndex !in entries.indices) return
         if (listView.height > 0) {
-            pendingScrollToFocused = false
-            pendingScrollAlignDayHeader = false
+            pendingAlignDayTop = null
             scrollToFocused(smooth = smooth, alignDayHeaderTop = alignDayHeaderTop)
         } else {
-            pendingScrollToFocused = true
-            pendingScrollAlignDayHeader = alignDayHeaderTop
+            pendingAlignDayTop = alignDayHeaderTop
         }
     }
 
@@ -595,12 +549,14 @@ internal class CatchupPanel(
         if (holder.appliedCompact != compact) {
             applyHolderDensity(holder)
         }
-        holder.root.animate().cancel()
-        holder.root.scaleX = 1f
-        holder.root.scaleY = 1f
+        if (selectOnTap) {
+            holder.root.animate().cancel()
+            holder.root.scaleX = 1f
+            holder.root.scaleY = 1f
+        }
         holder.boundRow = row
         holder.timeView.text = row.clockText
-        holder.titleView.text = if (row.isLiveRow) "回到直播" else Typography.format(row.program?.title.orEmpty())
+        holder.titleView.text = row.titleText
         holder.statusView.text = row.status
         holder.statusView.visibility = if (row.status.isEmpty()) View.GONE else View.VISIBLE
         holder.root.isClickable = row.selectable
@@ -662,8 +618,7 @@ internal class CatchupPanel(
 
     private fun refreshVisiblePosition(position: Int) {
         if (position !in entries.indices) return
-        val first = listView.firstVisiblePosition
-        val childIndex = position - first
+        val childIndex = position - listView.firstVisiblePosition
         if (childIndex !in 0 until listView.childCount) return
         val holder = listView.getChildAt(childIndex).tag as? RowHolder ?: return
         val row = entries[position] as? Entry.ProgramRow ?: return
@@ -692,16 +647,14 @@ internal class CatchupPanel(
     /**
      * 定位光标行：
      * - 跨天跳转（[alignDayHeaderTop]）：把目标日期标题和第一档节目精准对齐在顶部；
-     * - 上下相邻微调：目标在屏幕内且接近边缘时按精确像素 [ListView.smoothScrollBy] 轻滑，避免 AOSP
-     *   `smoothScrollToPositionFromTop` 在混合行高列表里频繁停偏或卡顿；
+     * - 上下相邻微调：目标在屏幕内且接近边缘时按精确像素 [ListView.smoothScrollBy] 轻滑；
      * - 首次打开或远距离跳转：直接居中落位。
      */
     private fun scrollToFocused(smooth: Boolean, alignDayHeaderTop: Boolean = false) {
         if (!isVisible || focusedIndex !in entries.indices) return
         val viewportH = listView.height
         if (viewportH <= 0) {
-            pendingScrollToFocused = true
-            pendingScrollAlignDayHeader = alignDayHeaderTop
+            pendingAlignDayTop = alignDayHeaderTop
             return
         }
         if (alignDayHeaderTop) {
@@ -713,26 +666,20 @@ internal class CatchupPanel(
             listView.setSelectionFromTop(anchor, context.dp(4))
             return
         }
-        val first = listView.firstVisiblePosition
-        val childIndex = focusedIndex - first
+        val childIndex = focusedIndex - listView.firstVisiblePosition
         if (childIndex in 0 until listView.childCount) {
             val child = listView.getChildAt(childIndex)
             val lookahead = child.height.coerceAtLeast(context.dp(36))
             if (child.top >= lookahead && child.bottom <= viewportH - lookahead) return
             if (smooth) {
-                val dy = when {
-                    child.top < lookahead -> child.top - lookahead
-                    else -> child.bottom - (viewportH - lookahead)
-                }
+                val dy = if (child.top < lookahead) child.top - lookahead else child.bottom - (viewportH - lookahead)
                 listView.smoothScrollBy(dy, FOCUS_SCROLL_MS)
             } else {
-                val offset = ((viewportH - child.height) / 2).coerceAtLeast(0)
-                listView.setSelectionFromTop(focusedIndex, offset)
+                listView.setSelectionFromTop(focusedIndex, ((viewportH - child.height) / 2).coerceAtLeast(0))
             }
             return
         }
-        val estimatedRowH = estimateRowHeightPx()
-        val offset = ((viewportH - estimatedRowH) / 2).coerceAtLeast(0)
+        val offset = ((viewportH - estimateRowHeightPx()) / 2).coerceAtLeast(0)
         listView.setSelectionFromTop(focusedIndex, offset)
     }
 
@@ -745,21 +692,10 @@ internal class CatchupPanel(
     }
 
     private fun createHeaderView(): HeaderHolder {
-        val tv = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, SECTION_TEXT_SP)
-            setTextColor(SECTION_TITLE_COLOR)
-            letterSpacing = 0.04f
-            includeFontPadding = false
-            maxLines = 1
+        val tv = context.panelSectionHeader(ROW_H_PADDING_DP, DAY_TOP_PADDING_DP, DAY_BOTTOM_PADDING_DP).apply {
             layoutParams = AbsListView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-            setPadding(
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(DAY_TOP_PADDING_DP),
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(DAY_BOTTOM_PADDING_DP),
             )
         }
         val holder = HeaderHolder(tv)
@@ -769,45 +705,28 @@ internal class CatchupPanel(
 
     private fun createRowView(): RowHolder {
         val cursorBar = View(context).apply {
-            background = GradientDrawable().apply {
-                setColor(BRAND_RED)
-                cornerRadius = context.dp(2).toFloat()
-            }
+            background = roundedFill(BRAND_RED, context.dp(2).toFloat())
             visibility = if (selectOnTap) View.GONE else View.INVISIBLE
         }
-        val timeView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) COMPACT_TIME_TEXT_SP else TIME_TEXT_SP)
-            setTextColor(GRAY_MUTED)
-            includeFontPadding = false
-            maxLines = 1
-            fontFeatureSettings = "tnum"
-        }
-        val titleView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) COMPACT_TITLE_TEXT_SP else TITLE_TEXT_SP)
-            setTextColor(TEXT_MAIN)
-            includeFontPadding = false
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
+        val timeView = context.singleLineText(
+            if (compact) COMPACT_TIME_TEXT_SP else TIME_TEXT_SP,
+            GRAY_MUTED,
+        ).apply { fontFeatureSettings = "tnum" }
+        val titleView = context.singleLineText(
+            if (compact) COMPACT_TITLE_TEXT_SP else TITLE_TEXT_SP,
+            TEXT_MAIN,
+            ellipsizeEnd = true,
+        )
         val playingBars = PlayingBarsView(context, BRAND_RED).apply {
             visibility = View.GONE
         }
-        val statusView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) COMPACT_STATUS_TEXT_SP else STATUS_TEXT_SP)
-            setTextColor(BRAND_RED_SUB)
-            includeFontPadding = false
-            maxLines = 1
-        }
+        val statusView = context.singleLineText(
+            if (compact) COMPACT_STATUS_TEXT_SP else STATUS_TEXT_SP,
+            BRAND_RED_SUB,
+        )
         val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
         val timeWidth = context.dp(if (compact) COMPACT_TIME_COL_WIDTH_DP else TIME_COL_WIDTH_DP)
-        val focusBg = if (selectOnTap) {
-            null
-        } else {
-            GradientDrawable().apply {
-                cornerRadius = context.dp(FOCUS_BG_RADIUS_DP).toFloat()
-                setColor(Color.TRANSPARENT)
-            }
-        }
+        val focusBg = if (selectOnTap) null else roundedFill(Color.TRANSPARENT, context.dp(FOCUS_BG_RADIUS_DP).toFloat())
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -817,13 +736,8 @@ internal class CatchupPanel(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
-            setPadding(
-                context.dp(ROW_H_PADDING_DP),
-                vPad,
-                context.dp(ROW_H_PADDING_DP),
-                vPad,
-            )
-            background = focusBg ?: context.resources.getDrawable(R.drawable.channel_bg, context.theme)
+            setPadding(context.dp(ROW_H_PADDING_DP), vPad, context.dp(ROW_H_PADDING_DP), vPad)
+            background = focusBg ?: context.getDrawable(R.drawable.channel_bg)
             attachTouchPressScale(0.97f)
             addView(
                 cursorBar,
@@ -832,10 +746,7 @@ internal class CatchupPanel(
                     context.dp(CURSOR_BAR_H_DP),
                 ).apply { marginEnd = context.dp(6) },
             )
-            addView(
-                timeView,
-                LinearLayout.LayoutParams(timeWidth, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
+            addView(timeView, LinearLayout.LayoutParams(timeWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(
                 titleView,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -894,6 +805,7 @@ internal class CatchupPanel(
     internal companion object {
         private const val TYPE_HEADER = 0
         private const val TYPE_ROW = 1
+        private const val EDGE_FADE_DP = 18
         private const val FOCUS_SCROLL_MS = 120
         private const val FOCUS_BG_RADIUS_DP = 8
         private const val FOCUS_BG = 0x26FFFFFF
@@ -921,12 +833,7 @@ internal class CatchupPanel(
         private const val DAY_TOP_PADDING_DP = 14
         private const val DAY_BOTTOM_PADDING_DP = 4
         private const val CONTENT_BOTTOM_PADDING_DP = 14
-        private const val BRAND_RED = 0xFFFF4D4F.toInt()
-        private const val BRAND_RED_SUB = 0xCCFF4D4F.toInt()
-        private const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
-        private const val GRAY_MUTED = 0xFF9A9A9A.toInt()
         private const val TIME_FOCUSED = 0xFFD9D9D9.toInt()
-        private const val DISABLED_COLOR = 0xFF5C5C5C.toInt()
         private const val TEXT_MAIN = 0xD9FFFFFF.toInt()
         private const val TEXT_FOCUSED = Color.WHITE
         private val WEEK_DAY_NAMES = arrayOf("日", "一", "二", "三", "四", "五", "六")
@@ -942,6 +849,37 @@ internal class CatchupPanel(
             return calendarDayKey(calendar)
         }
 
+        private inline fun findDayStepTarget(
+            size: Int,
+            currentKey: Long,
+            delta: Int,
+            isSelectable: (Int) -> Boolean,
+            dayKeyAt: (Int) -> Long?,
+        ): Int {
+            if (delta == 0) return -1
+            if (delta > 0) {
+                for (i in 0 until size) {
+                    if (isSelectable(i)) {
+                        val key = dayKeyAt(i)
+                        if (key != null && key > currentKey) return i
+                    }
+                }
+                return -1
+            }
+            var targetKey = Long.MIN_VALUE
+            var firstIdx = -1
+            for (i in 0 until size) {
+                if (isSelectable(i)) {
+                    val key = dayKeyAt(i)
+                    if (key != null && key < currentKey && key > targetKey) {
+                        targetKey = key
+                        firstIdx = i
+                    }
+                }
+            }
+            return firstIdx
+        }
+
         /**
          * 在按时间升序的节目列表里定位上一天（[delta] < 0）或下一天（[delta] > 0）的第一档可选节目。
          * 跳过整天都不可选的日期；没有目标日期返回 -1。
@@ -952,24 +890,14 @@ internal class CatchupPanel(
             currentKey: Long,
             delta: Int,
         ): Int {
-            if (delta == 0 || dayKeys.size != selectable.size) return -1
-            if (delta > 0) {
-                for ((index, key) in dayKeys.withIndex()) {
-                    if (selectable[index] && key != null && key > currentKey) return index
-                }
-                return -1
-            }
-            var targetKey = Long.MIN_VALUE
-            for ((index, key) in dayKeys.withIndex()) {
-                if (selectable[index] && key != null && key < currentKey) {
-                    targetKey = key
-                }
-            }
-            if (targetKey == Long.MIN_VALUE) return -1
-            for ((index, key) in dayKeys.withIndex()) {
-                if (selectable[index] && key == targetKey) return index
-            }
-            return -1
+            if (dayKeys.size != selectable.size) return -1
+            return findDayStepTarget(
+                size = dayKeys.size,
+                currentKey = currentKey,
+                delta = delta,
+                isSelectable = { selectable[it] },
+                dayKeyAt = { dayKeys[it] },
+            )
         }
 
         /** 复用已定位到目标时刻的 Calendar 生成日期分组标题，避免 7 天列表循环里反复建 Calendar */
@@ -989,13 +917,12 @@ internal class CatchupPanel(
 
         /** 日期分组标题：今天 / 昨天直观标注，其余显示「M月d日 周X」 */
         internal fun formatDayLabel(dayStartSec: Long, nowSec: Long, timeZone: TimeZone): String {
-            val target = Calendar.getInstance(timeZone).apply { timeInMillis = dayStartSec * 1000L }
-            val targetKey = calendarDayKey(target)
-            val todayCal = Calendar.getInstance(timeZone).apply { timeInMillis = nowSec * 1000L }
-            val todayKey = calendarDayKey(todayCal)
-            todayCal.add(Calendar.DAY_OF_YEAR, -1)
-            val yesterdayKey = calendarDayKey(todayCal)
-            return formatDayLabel(target, targetKey, todayKey, yesterdayKey)
+            val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowSec * 1000L }
+            val todayKey = calendarDayKey(cal)
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+            val yesterdayKey = calendarDayKey(cal)
+            cal.timeInMillis = dayStartSec * 1000L
+            return formatDayLabel(cal, calendarDayKey(cal), todayKey, yesterdayKey)
         }
     }
 }

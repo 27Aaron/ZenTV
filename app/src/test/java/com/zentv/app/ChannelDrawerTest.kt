@@ -1,12 +1,29 @@
 package com.zentv.app
 
+import com.zentv.app.data.YspClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Random
 
-/** 选台侧边栏时钟格式化的属性测试：覆盖负数时间戳与负时区偏移。 */
+/** 选台侧边栏时钟格式化、环形下标与设置页画质排序的单元测试。 */
 class ChannelDrawerTest {
+
+    @Test
+    fun settingsQualitiesSortDescendingWithoutRegex() {
+        val defs = listOf(
+            YspClient.Definition("sd", "标清", 1),
+            YspClient.Definition("hd", "高清 540 p", 2),
+            YspClient.Definition("shd", "超清 720P", 3),
+            YspClient.Definition("uhd", "超高清 4k", 4),
+            YspClient.Definition("fhd", "蓝光 1080P", 5),
+            YspClient.Definition("8k", "8K 菁彩", 6),
+        )
+        assertEquals(
+            listOf("8k", "uhd", "fhd", "shd", "hd", "sd"),
+            SettingsPanel.sortQualitiesDescending(defs).map { it.fn },
+        )
+    }
 
     @Test
     fun formatClockAlwaysProducesValidHHMMForAllTimestampsAndTimezones() {

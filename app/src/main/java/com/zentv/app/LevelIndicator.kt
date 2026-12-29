@@ -46,41 +46,35 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
     /** 字号固定，提前算好基线偏移，避免 onDraw 每帧分配 FontMetrics */
     private val valueBaselineOffset = (valuePaint.fontMetrics.ascent + valuePaint.fontMetrics.descent) / 2f
-    private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PILL_COLOR }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dpF(0.8f).coerceAtLeast(1f)
-        color = STROKE_COLOR
-    }
-    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TRACK_COLOR }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FILL_COLOR }
-    private val iconFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.FILL
-    }
-    private val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = dpF(1.6f).coerceAtLeast(1.8f)
     }
-    private val mutedCrossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = FILL_COLOR
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = dpF(1.7f).coerceAtLeast(2f)
-    }
+
+    private val pillStrokeW = dpF(0.8f).coerceAtLeast(1f)
+    private val iconStrokeW = dpF(1.6f).coerceAtLeast(1.8f)
+    private val mutedCrossW = dpF(1.7f).coerceAtLeast(2f)
+    private val sidePad = dpF(SIDE_PADDING_DP)
+    private val iconR = dpF(ICON_SIZE_DP) / 2f
+    private val barH = dpF(BAR_HEIGHT_DP).coerceAtLeast(2f)
+    private val barRadius = barH / 2f
+    private val barLeft = sidePad + iconR * 2f + dpF(ICON_BAR_GAP_DP)
+    private val valueSlotGap = dpF(VALUE_SLOT_WIDTH_DP) + dpF(BAR_VALUE_GAP_DP)
 
     private val pill = RectF()
     private val barTrack = RectF()
     private val barFill = RectF()
     private val waveArc = RectF()
     private val speakerPath = Path()
+    private var pillRadius = 0f
+    private var cy = 0f
+    private var valueRight = 0f
+    private var barWidth = 0f
 
     private var kind = Kind.BRIGHTNESS
     private var value = ""
-    private var targetFraction = 0f
     private var displayFraction = 0f
     private var fractionAnimator: ValueAnimator? = null
     private var showing = false
@@ -95,58 +89,58 @@ internal class LevelIndicator(context: Context) : View(context) {
         setMeasuredDimension(dp(WIDTH_DP), dp(HEIGHT_DP))
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        pill.set(pillStrokeW, pillStrokeW, w - pillStrokeW, h - pillStrokeW)
+        pillRadius = pill.height() / 2f
+        cy = h / 2f
+        valueRight = w - sidePad
+        val barRight = valueRight - valueSlotGap
+        barWidth = barRight - barLeft
+        barTrack.set(barLeft, cy - barRadius, barRight, cy + barRadius)
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val inset = strokePaint.strokeWidth
-        pill.set(inset, inset, width - inset, height - inset)
-        val radius = pill.height() / 2f
-        canvas.drawRoundRect(pill, radius, radius, pillPaint)
-        canvas.drawRoundRect(pill, radius, radius, strokePaint)
+        fillPaint.color = PILL_COLOR
+        canvas.drawRoundRect(pill, pillRadius, pillRadius, fillPaint)
+        strokePaint.color = STROKE_COLOR
+        strokePaint.strokeWidth = pillStrokeW
+        canvas.drawRoundRect(pill, pillRadius, pillRadius, strokePaint)
 
-        val cy = height / 2f
-        val sidePad = dpF(SIDE_PADDING_DP)
-        val iconSize = dpF(ICON_SIZE_DP)
-        val iconCx = sidePad + iconSize / 2f
-        drawIcon(canvas, iconCx, cy, iconSize / 2f)
+        drawIcon(canvas, sidePad + iconR, cy, iconR)
 
-        val valueRight = width - sidePad
-        val valueSlotW = dpF(VALUE_SLOT_WIDTH_DP)
-        val barLeft = sidePad + iconSize + dpF(ICON_BAR_GAP_DP)
-        val barRight = valueRight - valueSlotW - dpF(BAR_VALUE_GAP_DP)
-        val barH = dpF(BAR_HEIGHT_DP).coerceAtLeast(2f)
-        val barTop = cy - barH / 2f
-        val barBottom = cy + barH / 2f
-        val barRadius = barH / 2f
-
-        barTrack.set(barLeft, barTop, barRight, barBottom)
-        canvas.drawRoundRect(barTrack, barRadius, barRadius, trackPaint)
-        if (displayFraction > 0.001f) {
-            val fillWidth = ((barRight - barLeft) * displayFraction).coerceIn(barH, barRight - barLeft)
-            barFill.set(barLeft, barTop, barLeft + fillWidth, barBottom)
+        fillPaint.color = TRACK_COLOR
+        canvas.drawRoundRect(barTrack, barRadius, barRadius, fillPaint)
+        if (displayFraction > 0.001f && barWidth > 0f) {
+            val fillWidth = (barWidth * displayFraction).coerceIn(barH, barWidth)
+            barFill.set(barLeft, barTrack.top, barLeft + fillWidth, barTrack.bottom)
+            fillPaint.color = BRAND_RED
             canvas.drawRoundRect(barFill, barRadius, barRadius, fillPaint)
         }
 
         valuePaint.color = if (kind == Kind.MUTED) MUTED_TEXT_COLOR else Color.WHITE
-        val baseline = cy - valueBaselineOffset
-        canvas.drawText(value, valueRight, baseline, valuePaint)
+        canvas.drawText(value, valueRight, cy - valueBaselineOffset, valuePaint)
     }
 
     private fun drawIcon(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        fillPaint.color = Color.WHITE
         when (kind) {
             Kind.BRIGHTNESS -> {
                 // 中心圆与 8 道光芒随亮度微微旋转并舒展，手感更灵动
                 val coreR = r * (0.34f + 0.08f * displayFraction)
-                canvas.drawCircle(cx, cy, coreR, iconFillPaint)
+                canvas.drawCircle(cx, cy, coreR, fillPaint)
                 val inner = r * 0.60f
                 val outer = r * (0.76f + 0.22f * displayFraction)
                 val spinRad = displayFraction * (PI / 3.0)
-                iconStrokePaint.alpha = (185 + (70 * displayFraction).roundToInt()).coerceIn(0, 255)
+                strokePaint.color = Color.WHITE
+                strokePaint.strokeWidth = iconStrokeW
+                strokePaint.alpha = (185 + (70 * displayFraction).roundToInt()).coerceIn(0, 255)
                 for (i in 0 until 8) {
                     val angle = i * (PI / 4.0) + spinRad
                     val dx = cos(angle).toFloat()
                     val dy = sin(angle).toFloat()
-                    canvas.drawLine(cx + dx * inner, cy + dy * inner, cx + dx * outer, cy + dy * outer, iconStrokePaint)
+                    canvas.drawLine(cx + dx * inner, cy + dy * inner, cx + dx * outer, cy + dy * outer, strokePaint)
                 }
-                iconStrokePaint.alpha = 255
             }
 
             Kind.VOLUME, Kind.MUTED -> {
@@ -161,26 +155,27 @@ internal class LevelIndicator(context: Context) : View(context) {
                 speakerPath.lineTo(bodyRight, cy + r * 0.28f)
                 speakerPath.lineTo(bodyLeft, cy + r * 0.28f)
                 speakerPath.close()
-                canvas.drawPath(speakerPath, iconFillPaint)
+                canvas.drawPath(speakerPath, fillPaint)
 
                 if (kind == Kind.MUTED) {
                     val xLeft = cx + r * 0.30f
                     val xRight = cx + r * 0.84f
                     val xHalf = r * 0.27f
-                    canvas.drawLine(xLeft, cy - xHalf, xRight, cy + xHalf, mutedCrossPaint)
-                    canvas.drawLine(xRight, cy - xHalf, xLeft, cy + xHalf, mutedCrossPaint)
+                    strokePaint.color = BRAND_RED
+                    strokePaint.strokeWidth = mutedCrossW
+                    canvas.drawLine(xLeft, cy - xHalf, xRight, cy + xHalf, strokePaint)
+                    canvas.drawLine(xRight, cy - xHalf, xLeft, cy + xHalf, strokePaint)
                 } else {
                     val wave1 = r * 0.42f
-                    iconStrokePaint.alpha = 255
+                    strokePaint.color = Color.WHITE
+                    strokePaint.strokeWidth = iconStrokeW
                     waveArc.set(coneRight - wave1 * 0.48f, cy - wave1, coneRight + wave1 * 1.12f, cy + wave1)
-                    canvas.drawArc(waveArc, -46f, 92f, false, iconStrokePaint)
+                    canvas.drawArc(waveArc, -46f, 92f, false, strokePaint)
                     if (displayFraction > 0.35f) {
-                        val outerAlpha = (((displayFraction - 0.35f) / 0.35f).coerceIn(0f, 1f) * 255f).roundToInt()
-                        iconStrokePaint.alpha = outerAlpha
+                        strokePaint.alpha = (((displayFraction - 0.35f) / 0.35f).coerceIn(0f, 1f) * 255f).roundToInt()
                         val wave2 = r * 0.78f
                         waveArc.set(coneRight - wave2 * 0.44f, cy - wave2, coneRight + wave2 * 1.06f, cy + wave2)
-                        canvas.drawArc(waveArc, -46f, 92f, false, iconStrokePaint)
-                        iconStrokePaint.alpha = 255
+                        canvas.drawArc(waveArc, -46f, 92f, false, strokePaint)
                     }
                 }
             }
@@ -198,17 +193,17 @@ internal class LevelIndicator(context: Context) : View(context) {
         val nextFraction = fraction.coerceIn(0f, 1f)
         this.kind = kind
         this.value = value
-        this.targetFraction = nextFraction
 
         fractionAnimator?.cancel()
         if (!wasVisible || kind == Kind.BRIGHTNESS) {
             displayFraction = nextFraction
         } else if (displayFraction != nextFraction) {
-            fractionAnimator = ValueAnimator.ofFloat(displayFraction, nextFraction).apply {
+            val startFraction = displayFraction
+            fractionAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = Motion.HUD_BAR_SMOOTH_MS
                 interpolator = Motion.FLUID_OUT
                 addUpdateListener { anim ->
-                    displayFraction = anim.animatedValue as Float
+                    displayFraction = startFraction + (nextFraction - startFraction) * anim.animatedFraction
                     invalidate()
                 }
                 start()
@@ -309,7 +304,6 @@ internal class LevelIndicator(context: Context) : View(context) {
         const val PILL_COLOR = 0xD40A0A0A.toInt()
         const val STROKE_COLOR = 0x29FFFFFF
         const val TRACK_COLOR = 0x2EFFFFFF
-        const val FILL_COLOR = 0xFFFF4D4F.toInt()
         const val MUTED_TEXT_COLOR = 0xFFB0B0B0.toInt()
     }
 }

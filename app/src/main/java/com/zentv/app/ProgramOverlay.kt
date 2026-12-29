@@ -13,10 +13,8 @@ import android.os.Handler
 import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.text.Spanned
-import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.TouchDelegate
@@ -51,7 +49,6 @@ class ProgramOverlay(private val context: Context) {
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoHideRunnable = Runnable { hide() }
-    private val headerReflowRunnable = Runnable { updateChannelNameMaxWidth() }
     private val tickRunnable = object : Runnable {
         override fun run() {
             if (!isShown) return
@@ -60,18 +57,10 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
-    private val qualityBadgeBackground = GradientDrawable().apply {
-        setColor(QUALITY_BADGE_FILL)
-        cornerRadius = context.dp(5).toFloat()
-    }
-    private val statusBadgeBackground = GradientDrawable().apply {
-        setColor(QUALITY_BADGE_FILL)
-        cornerRadius = context.dp(5).toFloat()
-    }
-    private val liveActionBackground = GradientDrawable().apply {
-        setColor(QUALITY_BADGE_FILL)
-        cornerRadius = context.dp(5).toFloat()
-    }
+    private val qualityBadgeBackground = roundedFill(QUALITY_BADGE_FILL, context.dp(5).toFloat())
+    private val statusBadgeBackground = roundedFill(QUALITY_BADGE_FILL, context.dp(5).toFloat())
+    private val liveActionBackground = roundedFill(QUALITY_BADGE_FILL, context.dp(5).toFloat())
+    private var lastBadgeFill: Int = QUALITY_BADGE_FILL
     private val root: FrameLayout = FrameLayout(context).apply {
         isClickable = false
         isFocusable = false
@@ -87,20 +76,15 @@ class ProgramOverlay(private val context: Context) {
     private val menuIconView: View?
     private val topScrim = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
     private val bottomScrim = FeatheredScrimDrawable(BOTTOM_SCRIM_COLORS, SCRIM_STOPS, topToBottom = false)
-    private val channelNameView: TextView = TextView(context).apply {
-        setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, CHANNEL_TEXT_SP)
-        setTypeface(typeface, Typeface.BOLD)
-        includeFontPadding = false
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
+    private val channelNameView: TextView = context.singleLineText(
+        CHANNEL_TEXT_SP,
+        Color.WHITE,
+        bold = true,
+        ellipsizeEnd = true,
+    ).apply {
         setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
     }
-    private val qualityBadgeView: TextView = TextView(context).apply {
-        setTextColor(BADGE_TEXT_COLOR)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
-        includeFontPadding = false
-        maxLines = 1
+    private val qualityBadgeView: TextView = context.singleLineText(BADGE_TEXT_SP, BADGE_TEXT_COLOR).apply {
         gravity = Gravity.CENTER
         setPadding(context.dp(BADGE_H_PADDING_DP), 0, context.dp(BADGE_H_PADDING_DP), 0)
         background = qualityBadgeBackground
@@ -109,15 +93,11 @@ class ProgramOverlay(private val context: Context) {
     private val statusDotView: View = View(context).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(FILL_START_COLOR)
+            setColor(BRAND_RED)
         }
         visibility = View.GONE
     }
-    private val statusLabelView: TextView = TextView(context).apply {
-        setTextColor(BADGE_TEXT_COLOR)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, BADGE_TEXT_SP)
-        includeFontPadding = false
-        maxLines = 1
+    private val statusLabelView: TextView = context.singleLineText(BADGE_TEXT_SP, BADGE_TEXT_COLOR).apply {
         gravity = Gravity.CENTER
     }
     private val statusBadgeView: LinearLayout = LinearLayout(context).apply {
@@ -180,6 +160,7 @@ class ProgramOverlay(private val context: Context) {
     private var seekStartAtSec: Long = 0
     private var seekEndAtSec: Long = 0
     private var seekOriginAtSec: Long = 0
+    private var seekTzOffsetMs: Int = 0
     private var lastSeekEffectiveSec: Long = Long.MIN_VALUE
     private var seekLabelCache: CharSequence = ""
     private val isTvDevice: Boolean = context.isTv()
@@ -273,8 +254,7 @@ class ProgramOverlay(private val context: Context) {
 
     init {
         // ---- 顶部柔和羽化遮罩：左上「[☰] 频道名 + 画质标签 + 状态标签」，右上「时钟」 ----
-        val tv = context.isTv()
-        val menuIcon = if (tv) null else MenuIconView(context)
+        val menuIcon = if (isTvDevice) null else MenuIconView(context)
         menuIconView = menuIcon
         channelTrigger = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -305,7 +285,7 @@ class ProgramOverlay(private val context: Context) {
                 ),
             )
         }
-        if (!tv) {
+        if (!isTvDevice) {
             qualityBadgeView.isClickable = true
             qualityBadgeView.attachTouchPressScale(0.94f)
             qualityBadgeView.setOnClickListener {
@@ -319,7 +299,31 @@ class ProgramOverlay(private val context: Context) {
                 onOpenCatchupTapped?.invoke()
             }
         }
-        leftHeader = LinearLayout(context).apply {
+        // topBar 先量完右侧 clockView 再把剩余宽度交给 leftHeader.onMeasure，单遍同步约束 channelNameView.maxWidth，
+        // 消除停靠/归位过渡期每帧二次 measure+layout
+        leftHeader = object : LinearLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val avail = MeasureSpec.getSize(widthMeasureSpec)
+                if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && avail > 0) {
+                    var reserved = if (menuIconView?.visibility == View.VISIBLE) {
+                        context.dp(MENU_ICON_W_DP + MENU_ICON_GAP_DP)
+                    } else {
+                        0
+                    }
+                    if (qualityBadgeView.visibility == View.VISIBLE) {
+                        measureChildWithMargins(qualityBadgeView, widthMeasureSpec, 0, heightMeasureSpec, 0)
+                        reserved += qualityBadgeView.measuredWidth + context.dp(10)
+                    }
+                    if (statusBadgeView.visibility == View.VISIBLE) {
+                        measureChildWithMargins(statusBadgeView, widthMeasureSpec, 0, heightMeasureSpec, 0)
+                        reserved += statusBadgeView.measuredWidth + context.dp(8)
+                    }
+                    val cap = (avail - reserved).coerceAtLeast(context.dp(80))
+                    if (channelNameView.maxWidth != cap) channelNameView.maxWidth = cap
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             val badgeHeight = context.dp(BADGE_HEIGHT_DP)
@@ -350,11 +354,7 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        clockView = TextView(context).apply {
-            setTextColor(CLOCK_COLOR)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, CLOCK_TEXT_SP)
-            includeFontPadding = false
-            maxLines = 1
+        clockView = context.singleLineText(CLOCK_TEXT_SP, CLOCK_COLOR).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
         }
@@ -378,38 +378,12 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        // 频道名再长也要给画质/状态胶囊和时钟让位，超出用省略号收尾；
-        // 推迟到当前 layout 结束后再改 maxWidth，
-        // 避免在 OnLayoutChangeListener 里 requestLayout 被丢弃
-        val headerReflow = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val expected = computeChannelNameMaxWidth()
-            if (expected > 0 && channelNameView.maxWidth != expected) {
-                handler.removeCallbacks(headerReflowRunnable)
-                handler.post(headerReflowRunnable)
-            }
-        }
-        topBar.addOnLayoutChangeListener(headerReflow)
-        channelNameView.addOnLayoutChangeListener(headerReflow)
-        qualityBadgeView.addOnLayoutChangeListener(headerReflow)
-        statusBadgeView.addOnLayoutChangeListener(headerReflow)
-        clockView.addOnLayoutChangeListener(headerReflow)
-
         // ---- 底部柔和羽化遮罩：当前节目 + 起止时间、进度条、下一档 ----
-        programTitleView = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, PROGRAM_TEXT_SP)
-            setTypeface(typeface, Typeface.BOLD)
-            includeFontPadding = false
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+        programTitleView = context.singleLineText(PROGRAM_TEXT_SP, Color.WHITE, bold = true, ellipsizeEnd = true).apply {
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
         }
 
-        programTimeView = TextView(context).apply {
-            setTextColor(TIME_TEXT_COLOR)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, TIME_TEXT_SP)
-            includeFontPadding = false
-            maxLines = 1
+        programTimeView = context.singleLineText(TIME_TEXT_SP, TIME_TEXT_COLOR).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
         }
@@ -439,27 +413,21 @@ class ProgramOverlay(private val context: Context) {
             setOnTouchListener { v, ev -> handleBarTouch(v, ev) }
         }
 
-        seekLabelView = TextView(context).apply {
-            setTextColor(TIME_TEXT_COLOR)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, NEXT_TEXT_SP)
-            includeFontPadding = false
-            maxLines = 1
+        seekLabelView = context.singleLineText(NEXT_TEXT_SP, TIME_TEXT_COLOR).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             visibility = View.GONE
         }
 
-        liveActionView = TextView(context).apply {
-            val tv = context.isTv()
-            text = if (tv) LIVE_HINT_TV else LIVE_ACTION_TOUCH
-            setTextColor(if (tv) NEXT_TAG_COLOR else BADGE_TEXT_COLOR)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (tv) LIVE_HINT_TV_SP else BADGE_TEXT_SP)
-            includeFontPadding = false
-            maxLines = 1
+        liveActionView = context.singleLineText(
+            if (isTvDevice) LIVE_HINT_TV_SP else BADGE_TEXT_SP,
+            if (isTvDevice) NEXT_TAG_COLOR else BADGE_TEXT_COLOR,
+        ).apply {
+            text = if (isTvDevice) LIVE_HINT_TV else LIVE_ACTION_TOUCH
             gravity = Gravity.CENTER
             isFocusable = false
             visibility = View.GONE
-            if (tv) {
+            if (isTvDevice) {
                 setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             } else {
                 // 手机端采用与顶部画质/回看标签统一的深底圆角样式（无描边），任何亮暗画面都清晰可点
@@ -471,13 +439,8 @@ class ProgramOverlay(private val context: Context) {
             }
         }
 
-        nextProgramView = TextView(context).apply {
-            setTextColor(NEXT_TITLE_COLOR)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, NEXT_TEXT_SP)
-            includeFontPadding = false
+        nextProgramView = context.singleLineText(NEXT_TEXT_SP, NEXT_TITLE_COLOR, ellipsizeEnd = true).apply {
             minLines = 1
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
         }
 
@@ -514,7 +477,7 @@ class ProgramOverlay(private val context: Context) {
                 liveActionView,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    if (context.isTv()) ViewGroup.LayoutParams.WRAP_CONTENT else subRowHeight,
+                    if (isTvDevice) ViewGroup.LayoutParams.WRAP_CONTENT else subRowHeight,
                 ).apply {
                     marginStart = context.dp(16)
                 },
@@ -668,7 +631,6 @@ class ProgramOverlay(private val context: Context) {
         cancelInfoAnimation()
         // 切换常显前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
         topBar.animate().cancel()
-        leftHeader.animate().cancel()
         bottomBar.animate().cancel()
         topBar.translationY = 0f
         leftHeader.translationY = 0f
@@ -751,6 +713,7 @@ class ProgramOverlay(private val context: Context) {
         seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
         if (seekEndAtSec <= seekStartAtSec) return
         seekOriginAtSec = (originSec ?: catchup?.positionSec() ?: now).coerceIn(seekStartAtSec, seekEndAtSec)
+        seekTzOffsetMs = TimeZone.getDefault().getOffset(seekStartAtSec * 1000L)
         seekActive = true
         // 移动/拖动期间浮层不能自己淡掉；进度模式也不许无限期挂着，球冻在旧位置太久会被误提交
         handler.removeCallbacks(autoHideRunnable)
@@ -850,7 +813,7 @@ class ProgramOverlay(private val context: Context) {
     private fun buildSeekLabel(targetSec: Long, originSec: Long, nowSec: Long): CharSequence {
         if (isNearLiveEdge(targetSec, nowSec)) {
             val sb = SpannableStringBuilder("回到直播")
-            sb.setSpan(ForegroundColorSpan(FILL_START_COLOR), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan(BRAND_RED), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.append("  ")
             val textStart = sb.length
@@ -858,9 +821,8 @@ class ProgramOverlay(private val context: Context) {
             sb.setSpan(ForegroundColorSpan(NEXT_TITLE_COLOR), textStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             return sb
         }
-        val tz = TimeZone.getDefault().getOffset(targetSec * 1000L)
-        val sb = SpannableStringBuilder(formatClockWithSeconds(targetSec, tz))
-        sb.setSpan(ForegroundColorSpan(FILL_START_COLOR), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val sb = SpannableStringBuilder(formatClockWithSeconds(targetSec, seekTzOffsetMs))
+        sb.setSpan(ForegroundColorSpan(BRAND_RED), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         val lag = (nowSec - targetSec).coerceAtLeast(0L)
         sb.append("  ")
@@ -1028,13 +990,13 @@ class ProgramOverlay(private val context: Context) {
             if (morphHome) {
                 // 慢换台的加载胶囊只属于停靠态；收起后清掉加载态，回看态则继续保留「回看中」标签
                 renderStatusBadge()
-                animateDockingLayout(
+                val animMs = animateDockingLayout(
                     targetInset = 0,
                     targetFraction = 1f,
                     durationMs = Motion.DRAWER_CLOSE_MS,
                 )
                 // 归位落位后再停 1 秒就淡出：面板里已经看过这些信息，不用再占着画面
-                scheduleAutoHide(Motion.DRAWER_CLOSE_MS + HOME_LINGER_MS)
+                scheduleAutoHide(animMs + HOME_LINGER_MS)
             } else {
                 cancelDockAnimation()
                 applyDockingLayout()
@@ -1094,12 +1056,12 @@ class ProgramOverlay(private val context: Context) {
         docked = false
         dockedInset = 0
         dockDragging = false
-        animateDockingLayout(
+        val animMs = animateDockingLayout(
             targetInset = 0,
             targetFraction = 1f,
             durationMs = Motion.DRAWER_SNAP_BACK_MS,
         )
-        scheduleAutoHide(Motion.DRAWER_SNAP_BACK_MS + HOME_LINGER_MS)
+        scheduleAutoHide(animMs + HOME_LINGER_MS)
     }
 
     /**
@@ -1162,7 +1124,6 @@ class ProgramOverlay(private val context: Context) {
             cancelDockAnimation()
             cancelInfoAnimation()
             progressBar.cancelAnimation()
-            handler.removeCallbacks(headerReflowRunnable)
             handler.removeCallbacks(clockTickRunnable)
             if (!docked) setDockLayout(0, 1f)
             applyInfoAlpha(1f)
@@ -1186,31 +1147,7 @@ class ProgramOverlay(private val context: Context) {
             animateInfoAlpha(0f)
             scheduleMinuteClock()
         } else {
-            root.animate().cancel()
-            topBar.animate().cancel()
-            bottomBar.animate().cancel()
-            topBar.animate()
-                .translationY(-barSlidePx)
-                .setDuration(Motion.OVERLAY_FADE_OUT_MS)
-                .setInterpolator(Motion.FLUID_IN_OUT)
-                .start()
-            bottomBar.animate()
-                .translationY(barSlidePx)
-                .setDuration(Motion.OVERLAY_FADE_OUT_MS)
-                .setInterpolator(Motion.FLUID_IN_OUT)
-                .start()
-            root.animate()
-                .alpha(0f)
-                .setDuration(Motion.OVERLAY_FADE_OUT_MS)
-                .setInterpolator(Motion.FLUID_IN_OUT)
-                .withEndAction {
-                    if (!isShown) {
-                        root.visibility = View.GONE
-                        topBar.translationY = 0f
-                        bottomBar.translationY = 0f
-                    }
-                }
-                .start()
+            animateBars(enter = false)
         }
     }
 
@@ -1248,31 +1185,51 @@ class ProgramOverlay(private val context: Context) {
             animateInfoAlpha(1f)
         } else if (!wasShown || root.alpha < 1f) {
             leftHeader.translationY = 0f
-            topBar.animate().cancel()
-            bottomBar.animate().cancel()
             if (!wasShown) {
                 topBar.translationY = -barSlidePx
                 bottomBar.translationY = barSlidePx
             }
-            topBar.animate()
-                .translationY(0f)
-                .setDuration(Motion.OVERLAY_FADE_IN_MS)
-                .setInterpolator(Motion.FLUID_OUT)
-                .start()
-            bottomBar.animate()
-                .translationY(0f)
-                .setDuration(Motion.OVERLAY_FADE_IN_MS)
-                .setInterpolator(Motion.FLUID_OUT)
-                .start()
-            root.animate()
-                .alpha(1f)
-                .setDuration(Motion.OVERLAY_FADE_IN_MS)
-                .setInterpolator(Motion.FLUID_OUT)
-                .start()
+            animateBars(enter = true)
         }
         handler.removeCallbacks(clockTickRunnable)
         handler.removeCallbacks(tickRunnable)
         handler.postDelayed(tickRunnable, TICK_INTERVAL_MS)
+    }
+
+    private fun animateBars(enter: Boolean) {
+        val durationMs = if (enter) Motion.OVERLAY_FADE_IN_MS else Motion.OVERLAY_FADE_OUT_MS
+        val interpolator = if (enter) Motion.FLUID_OUT else Motion.FLUID_IN_OUT
+        root.animate().cancel()
+        topBar.animate().cancel()
+        bottomBar.animate().cancel()
+        topBar.animate()
+            .translationY(if (enter) 0f else -barSlidePx)
+            .setDuration(durationMs)
+            .setInterpolator(interpolator)
+            .start()
+        bottomBar.animate()
+            .translationY(if (enter) 0f else barSlidePx)
+            .setDuration(durationMs)
+            .setInterpolator(interpolator)
+            .start()
+        root.animate()
+            .alpha(if (enter) 1f else 0f)
+            .setDuration(durationMs)
+            .setInterpolator(interpolator)
+            .withEndAction(
+                if (enter) {
+                    null
+                } else {
+                    Runnable {
+                        if (!isShown) {
+                            root.visibility = View.GONE
+                            topBar.translationY = 0f
+                            bottomBar.translationY = 0f
+                        }
+                    }
+                },
+            )
+            .start()
     }
 
     private fun scheduleAutoHide(durationMs: Long) {
@@ -1309,10 +1266,10 @@ class ProgramOverlay(private val context: Context) {
         }
         val from = infoAlpha
         val entering = target > from
-        val animator = ValueAnimator.ofFloat(from, target).apply {
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = if (entering) Motion.OVERLAY_FADE_IN_MS else Motion.OVERLAY_FADE_OUT_MS
             interpolator = if (entering) Motion.FLUID_OUT else Motion.FLUID_IN_OUT
-            addUpdateListener { applyInfoAlpha(it.animatedValue as Float) }
+            addUpdateListener { applyInfoAlpha(from + (target - from) * it.animatedFraction) }
         }
         animator.start()
         infoAnimator = animator
@@ -1351,9 +1308,9 @@ class ProgramOverlay(private val context: Context) {
         targetInset: Int,
         targetFraction: Float,
         durationMs: Long,
-    ) {
+    ): Long {
         cancelDockAnimation()
-        val lp = root.layoutParams as? FrameLayout.LayoutParams ?: return
+        val lp = root.layoutParams as? FrameLayout.LayoutParams ?: return 0L
         val startInset = when (dockedEdge) {
             DockEdge.LEFT -> lp.leftMargin
             DockEdge.RIGHT -> lp.rightMargin
@@ -1361,13 +1318,14 @@ class ProgramOverlay(private val context: Context) {
         val startFraction = dockFraction
         if (startInset == targetInset && startFraction == targetFraction) {
             applyDockingLayout()
-            return
+            return 0L
         }
+        val scaledMs = Motion.scaledDuration(durationMs, abs(targetFraction - startFraction))
         dockAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = durationMs
+            duration = scaledMs
             interpolator = Motion.FLUID_OUT
             addUpdateListener { anim ->
-                val t = anim.animatedValue as Float
+                val t = anim.animatedFraction
                 setDockLayout(
                     (startInset + (targetInset - startInset) * t).roundToInt(),
                     startFraction + (targetFraction - startFraction) * t,
@@ -1383,6 +1341,7 @@ class ProgramOverlay(private val context: Context) {
             })
             start()
         }
+        return scaledMs
     }
 
     private fun cancelDockAnimation() {
@@ -1424,9 +1383,12 @@ class ProgramOverlay(private val context: Context) {
         dockScrimAlpha = (f * 255f).roundToInt()
         applyInfoAlpha(infoAlpha)
         val badgeFill = lerpColor(QUALITY_BADGE_DOCKED_FILL, QUALITY_BADGE_FILL, f)
-        qualityBadgeBackground.setColor(badgeFill)
-        statusBadgeBackground.setColor(badgeFill)
-        liveActionBackground.setColor(badgeFill)
+        if (badgeFill != lastBadgeFill) {
+            lastBadgeFill = badgeFill
+            qualityBadgeBackground.setColor(badgeFill)
+            statusBadgeBackground.setColor(badgeFill)
+            liveActionBackground.setColor(badgeFill)
+        }
         progressBar.setTrackColor(lerpColor(TRACK_DOCKED_COLOR, TRACK_COLOR, f))
         // 停靠预览态收起顶部「☰」图标（侧边栏已展开）与进度条常驻圆球，保持右侧预览简洁
         menuIconView?.let { icon ->
@@ -1438,12 +1400,24 @@ class ProgramOverlay(private val context: Context) {
         // 停靠到某侧面板旁时该侧已由面板让开挖孔；展开回全屏时按进度平滑补齐两侧安全区
         val extraLeft = if (dockedEdge == DockEdge.LEFT) (cutoutLeft * f).roundToInt() else cutoutLeft
         val extraRight = if (dockedEdge == DockEdge.RIGHT) (cutoutRight * f).roundToInt() else cutoutRight
-        topBar.setPadding(leftPad + extraLeft, topPad + cutoutTop, rightPad + extraRight, topTail)
-        bottomBar.setPadding(leftPad + extraLeft, bottomHead, rightPad + extraRight, bottomPad + cutoutBottom)
+        val padL = leftPad + extraLeft
+        val padR = rightPad + extraRight
+        val topP = topPad + cutoutTop
+        val botP = bottomPad + cutoutBottom
+        if (topBar.paddingLeft != padL || topBar.paddingTop != topP ||
+            topBar.paddingRight != padR || topBar.paddingBottom != topTail
+        ) {
+            topBar.setPadding(padL, topP, padR, topTail)
+        }
+        if (bottomBar.paddingLeft != padL || bottomBar.paddingTop != bottomHead ||
+            bottomBar.paddingRight != padR || bottomBar.paddingBottom != botP
+        ) {
+            bottomBar.setPadding(padL, bottomHead, padR, botP)
+        }
     }
 
     private fun lerpDp(compact: Int, full: Int, fraction: Float): Int =
-        context.dp((compact + (full - compact) * fraction).roundToInt())
+        (context.dp(compact) + (context.dp(full) - context.dp(compact)) * fraction).roundToInt()
 
     private fun lerpColor(compact: Int, full: Int, fraction: Float): Int =
         Color.argb(
@@ -1456,13 +1430,14 @@ class ProgramOverlay(private val context: Context) {
     private fun render(animateProgress: Boolean = true) {
         val channel = currentChannel ?: return
         val now = ProgramGuide.nowSec()
-        val tzOffsetMs = TimeZone.getDefault().getOffset(now * 1000L)
+        val timeZone = TimeZone.getDefault()
+        val tzOffsetMs = timeZone.getOffset(now * 1000L)
 
         if (renderedChannelName != channel.name) {
             renderedChannelName = channel.name
             channelNameView.text = Typography.format(channel.name)
         }
-        renderClock()
+        renderClock(now, tzOffsetMs)
 
         if (qualityName.isNotEmpty()) {
             if (renderedQualityName != qualityName) {
@@ -1476,7 +1451,6 @@ class ProgramOverlay(private val context: Context) {
         }
 
         renderStatusBadge()
-        updateChannelNameMaxWidth()
 
         val session = catchup
         val seekAllowed = CatchupPolicy.canSeek(channel.pid)
@@ -1518,6 +1492,7 @@ class ProgramOverlay(private val context: Context) {
             next = next,
             nowSec = nowForProgress,
             liveNowSec = now,
+            timeZone = timeZone,
             tzOffsetMs = tzOffsetMs,
             allowProgressAnimation = animateProgress,
         )
@@ -1527,7 +1502,7 @@ class ProgramOverlay(private val context: Context) {
         val hint = loadingHint
         if (!hint.isNullOrEmpty()) {
             statusDotView.visibility = View.GONE
-            statusLabelView.setTextColor(STATUS_BADGE_TEXT)
+            statusLabelView.setTextColor(BRAND_RED)
             statusLabelView.text = hint
             statusBadgeView.visibility = View.VISIBLE
             startStatusPulse()
@@ -1565,36 +1540,14 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /** 只刷新右上角的时间（服务器校对过的），浮层收起后常显时钟靠它每分钟走一格 */
-    private fun renderClock() {
-        val now = ProgramGuide.nowSec()
-        val formatted = ChannelDrawer.formatClock(now, TimeZone.getDefault().getOffset(now * 1000L))
+    private fun renderClock(
+        now: Long = ProgramGuide.nowSec(),
+        tzOffsetMs: Int = TimeZone.getDefault().getOffset(now * 1000L),
+    ) {
+        val formatted = ChannelDrawer.formatClock(now, tzOffsetMs)
         if (renderedClockText != formatted) {
             renderedClockText = formatted
             clockView.text = formatted
-        }
-    }
-
-    /** 顶部一行从左到右是「频道名 画质 状态 … 时钟」，名字最多占到其余部分，超出省略 */
-    private fun computeChannelNameMaxWidth(): Int {
-        val barWidth = topBar.width
-        if (barWidth <= 0) return 0
-        var reserved = topBar.paddingLeft + topBar.paddingRight + clockView.width + context.dp(16)
-        if (menuIconView?.visibility == View.VISIBLE) {
-            reserved += context.dp(MENU_ICON_W_DP + MENU_ICON_GAP_DP)
-        }
-        if (qualityBadgeView.visibility == View.VISIBLE) {
-            reserved += qualityBadgeView.width + context.dp(10)
-        }
-        if (statusBadgeView.visibility == View.VISIBLE) {
-            reserved += statusBadgeView.width + context.dp(8)
-        }
-        return (barWidth - reserved).coerceAtLeast(context.dp(80))
-    }
-
-    private fun updateChannelNameMaxWidth() {
-        val maxWidth = computeChannelNameMaxWidth()
-        if (maxWidth > 0 && channelNameView.maxWidth != maxWidth) {
-            channelNameView.maxWidth = maxWidth
         }
     }
 
@@ -1603,6 +1556,7 @@ class ProgramOverlay(private val context: Context) {
         next: Program?,
         nowSec: Long,
         liveNowSec: Long,
+        timeZone: TimeZone,
         tzOffsetMs: Int,
         allowProgressAnimation: Boolean = true,
     ) {
@@ -1676,7 +1630,7 @@ class ProgramOverlay(private val context: Context) {
         } else {
             seekLabelView.visibility = View.GONE
             if (next != null) {
-                val nextTzOffsetMs = TimeZone.getDefault().getOffset(next.startAt * 1000L)
+                val nextTzOffsetMs = timeZone.getOffset(next.startAt * 1000L)
                 val nextClock = ChannelDrawer.formatClock(next.startAt, nextTzOffsetMs)
                 val nextKey = "$nextClock|${next.title}"
                 if (renderedNextKey != nextKey) {
@@ -1802,7 +1756,6 @@ class ProgramOverlay(private val context: Context) {
         private const val BADGE_TEXT_COLOR = 0xFFE6E6E6.toInt()
         private const val QUALITY_BADGE_FILL = 0xB3000000.toInt()
         private const val QUALITY_BADGE_DOCKED_FILL = 0xFF262626.toInt()
-        private const val STATUS_BADGE_TEXT = 0xFFFF4D4F.toInt()
 
         private const val TIME_TEXT_COLOR = 0xFFD9D9D9.toInt()
         private const val NEXT_TAG_COLOR = 0xFFA6A6A6.toInt()
@@ -1810,7 +1763,6 @@ class ProgramOverlay(private val context: Context) {
 
         private const val TRACK_COLOR = 0x4DFFFFFF
         private const val TRACK_DOCKED_COLOR = 0xFF262626.toInt()
-        private const val FILL_START_COLOR = 0xFFFF4D4F.toInt()
         private const val SEEK_HINT_TV = "左右调整 · 确定/停顿生效 · 返回取消"
 
         /** 提交 seek 后圆球钉在提交处的最长时限（毫秒）：盖住旧流残值，首帧一到就由 [dropSeekPreview] 接管 */

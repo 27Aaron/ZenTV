@@ -32,6 +32,7 @@ internal object Typography {
      * 纯中文或纯英文直接原样返回，并按原文做有界 LRU 缓存。
      */
     fun format(text: CharSequence): CharSequence {
+        if (text is Spanned) return text
         val raw = text.toString()
         if (raw.isEmpty()) return raw
         synchronized(formatCache) { formatCache[raw] }?.let { return it }
@@ -105,7 +106,7 @@ internal object Typography {
         var i = 0
         val n = text.length
         while (i < n) {
-            if (isLatinRunChar(text[i])) {
+            if (isLatinOrDigit(text[i])) {
                 val start = i
                 i++
                 while (i < n && isLatinRunContinuation(text, i)) {
@@ -123,8 +124,6 @@ internal object Typography {
         }
         return SpannedString(spannable)
     }
-
-    private fun isLatinRunChar(ch: Char): Boolean = isLatinOrDigit(ch)
 
     private fun isLatinRunContinuation(text: String, index: Int): Boolean {
         val ch = text[index]

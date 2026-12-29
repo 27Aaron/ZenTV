@@ -13,8 +13,13 @@ import com.zentv.app.data.PlaybackSettings
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
-        val action = intent?.action ?: return
-        if (action !in BOOT_ACTIONS) return
+        when (intent?.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON",
+            -> Unit
+            else -> return
+        }
         if (PlaybackSettings.autoStartMode(context) != AutoStartMode.ON) return
         val launch = Intent(context, PlayerActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -28,10 +33,5 @@ class BootReceiver : BroadcastReceiver() {
 
     private companion object {
         private const val TAG = "YspBoot"
-        private val BOOT_ACTIONS = setOf(
-            Intent.ACTION_BOOT_COMPLETED,
-            "android.intent.action.QUICKBOOT_POWERON",
-            "com.htc.intent.action.QUICKBOOT_POWERON",
-        )
     }
 }

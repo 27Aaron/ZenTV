@@ -25,7 +25,7 @@ internal class GuidePanel(
     private val context: Context,
     private val onProgramSelected: (String, CatchupProgram) -> Unit,
     private val onLiveSelected: () -> Unit,
-    private val onVisibilityChanged: (Boolean) -> Unit = {},
+    onVisibilityChanged: (Boolean) -> Unit = {},
     onDragProgress: (Float) -> Unit = {},
     onDragCanceled: () -> Unit = {},
 ) {
@@ -46,17 +46,13 @@ internal class GuidePanel(
         context = context,
         edge = EdgeDrawerPanel.Edge.END,
         onRequestClose = { close() },
+        onVisibilityChanged = onVisibilityChanged,
         onDragProgress = onDragProgress,
         onDragCanceled = onDragCanceled,
     )
 
-    /** 屏幕右侧的挖孔安全区（px），由播放页按窗口的 displayCutout 传进来 */
-    private var cutoutRight = 0
-    private var cutoutTop = 0
-    private var cutoutBottom = 0
-
     val view: View
-        get() = edgePanel.root
+        get() = edgePanel
 
     val panelWidth: Int
         get() = edgePanel.panelWidth
@@ -65,7 +61,6 @@ internal class GuidePanel(
         get() = edgePanel.isOpen
 
     init {
-        applyPanelPadding()
         edgePanel.panel.addView(
             catchupPanel.view,
             LinearLayout.LayoutParams(
@@ -85,7 +80,6 @@ internal class GuidePanel(
         }
         prepare(channel, watchingStartAtSec)
         edgePanel.animateOpen()
-        onVisibilityChanged(true)
     }
 
     /** 手机从右半屏往中间拉出面板的起手：把面板摆到右边界外、准备好内容，等待跟手推进 */
@@ -102,22 +96,17 @@ internal class GuidePanel(
 
     /** 松手决定是否完成拉出；[commit] 为真从当前位置滑到展开，否则弹回屏幕外隐藏 */
     fun finishPullOpen(commit: Boolean) {
-        if (isOpen || edgePanel.root.visibility != View.VISIBLE) return
+        if (isOpen || edgePanel.visibility != View.VISIBLE) return
         if (!commit) {
             catchupPanel.setVisible(false)
         }
         edgePanel.finishPullOpen(commit)
-        if (commit) {
-            onVisibilityChanged(true)
-        }
     }
 
     fun close(immediate: Boolean = false) {
         lastLeftTapAtMs = 0L
-        val wasOpen = isOpen
         catchupPanel.setVisible(false)
         edgePanel.animateClose(immediate)
-        if (wasOpen) onVisibilityChanged(false)
     }
 
     fun destroy() {
@@ -149,8 +138,7 @@ internal class GuidePanel(
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
-        if (!isOpen) return false
-        if (event.action != KeyEvent.ACTION_DOWN) return false
+        if (!isOpen || event.action != KeyEvent.ACTION_DOWN) return false
         return when (event.keyCode) {
             KeyEvent.KEYCODE_BACK,
             KeyEvent.KEYCODE_ESCAPE,
@@ -159,7 +147,7 @@ internal class GuidePanel(
             -> {
                 if (event.repeatCount == 0) {
                     lastLeftTapAtMs = 0L
-                    edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
+                    edgePanel.playTvSound(SoundEffectConstants.CLICK)
                     close()
                 }
                 true
@@ -167,14 +155,14 @@ internal class GuidePanel(
 
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
                 lastLeftTapAtMs = 0L
-                edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_UP)
+                edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                 catchupPanel.step(-1)
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                 lastLeftTapAtMs = 0L
-                edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
+                edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                 catchupPanel.step(1)
                 true
             }
@@ -183,16 +171,16 @@ internal class GuidePanel(
                 if (event.repeatCount == 0) {
                     if (catchupPanel.stepDay(-1)) {
                         lastLeftTapAtMs = 0L
-                        edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                        edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
                     } else {
                         val nowMs = SystemClock.uptimeMillis()
                         if (lastLeftTapAtMs > 0L && nowMs - lastLeftTapAtMs <= DOUBLE_TAP_CLOSE_MS) {
                             lastLeftTapAtMs = 0L
-                            edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
+                            edgePanel.playTvSound(SoundEffectConstants.CLICK)
                             close()
                         } else {
                             lastLeftTapAtMs = nowMs
-                            edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                            edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
                         }
                     }
                 }
@@ -202,7 +190,7 @@ internal class GuidePanel(
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (event.repeatCount == 0) {
                     lastLeftTapAtMs = 0L
-                    edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
+                    edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
                     catchupPanel.stepDay(1)
                 }
                 true
@@ -214,7 +202,7 @@ internal class GuidePanel(
             -> {
                 if (event.repeatCount == 0) {
                     lastLeftTapAtMs = 0L
-                    edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
+                    edgePanel.playTvSound(SoundEffectConstants.CLICK)
                     catchupPanel.selectFocused()
                 }
                 true
@@ -224,25 +212,9 @@ internal class GuidePanel(
         }
     }
 
-    /**
-     * 屏幕右侧的挖孔/刘海安全区：面板宽度不变，把右、上、下内边距往里让，
-     * 左侧缩小预览和停靠浮层都是按 [panelWidth] 定位的，面板本身不能挪。
-     */
+    /** 屏幕右侧的挖孔/刘海安全区：面板宽度不变，把右、上、下内边距往里让 */
     fun setCutoutInsets(right: Int, top: Int, bottom: Int) {
-        if (right == cutoutRight && top == cutoutTop && bottom == cutoutBottom) return
-        cutoutRight = right
-        cutoutTop = top
-        cutoutBottom = bottom
-        applyPanelPadding()
-    }
-
-    private fun applyPanelPadding() {
-        edgePanel.panel.setPadding(
-            context.dp(PANEL_INNER_PADDING_DP),
-            context.dp(PANEL_TOP_PADDING_DP) + cutoutTop,
-            context.dp(PANEL_OUTER_PADDING_DP) + cutoutRight,
-            context.dp(PANEL_BOTTOM_PADDING_DP) + cutoutBottom,
-        )
+        edgePanel.setEdgeCutoutInsets(right, top, bottom)
     }
 
     /** 窗口尺寸变化（分屏、折叠屏展开、投屏分辨率切换）时按实际容器宽度重算面板和列表密度 */
@@ -303,19 +275,11 @@ internal class GuidePanel(
 
     private fun activateRow(action: () -> Unit) {
         // 电视上选中一档先收起面板再起播，和选台一个路数；手机上点选后面板留着接着挑
-        if (selectOnTap) {
-            action()
-        } else {
-            close()
-            action()
-        }
+        if (!selectOnTap) close()
+        action()
     }
 
     private companion object {
-        const val PANEL_OUTER_PADDING_DP = 18
-        const val PANEL_INNER_PADDING_DP = 6
-        const val PANEL_TOP_PADDING_DP = 18
-        const val PANEL_BOTTOM_PADDING_DP = 10
         /** 面板内快速连按两下左键收起回到视频的判定窗口（毫秒） */
         const val DOUBLE_TAP_CLOSE_MS = 350L
     }
