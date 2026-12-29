@@ -94,9 +94,9 @@ internal class SettingsPanel(
         gravity = Gravity.TOP
         clipChildren = false
         setPadding(
-            context.dp(CONTENT_H_PADDING_DP),
+            0,
             context.dp(CONTENT_TOP_PADDING_DP),
-            context.dp(CONTENT_H_PADDING_DP),
+            0,
             context.dp(CONTENT_BOTTOM_PADDING_DP),
         )
     }
@@ -182,9 +182,10 @@ internal class SettingsPanel(
 
     /** 光标这会儿停在顶上的「设置」标签上，还没进选项格 */
     private var cursorOnTab = false
+    private val mediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private var isVisible = false
     private var dirty = true
-    private var mainTextSp = OPTION_TEXT_SP
+    private var mainTextSp = if (isTvDevice) TV_OPTION_TEXT_SP else PHONE_OPTION_TEXT_SP
     private var lastRootWidth = -1
 
     val view: View get() = root
@@ -213,10 +214,11 @@ internal class SettingsPanel(
             val width = right - left
             if (width <= 0 || width == lastRootWidth) return@addOnLayoutChangeListener
             lastRootWidth = width
+            val baseSp = if (isTvDevice) TV_OPTION_TEXT_SP else PHONE_OPTION_TEXT_SP
             val nextSp = if (width / COLUMNS_PER_ROW < context.dp(COMPACT_COLUMN_WIDTH_DP)) {
                 COMPACT_OPTION_TEXT_SP
             } else {
-                OPTION_TEXT_SP
+                baseSp
             }
             if (nextSp != mainTextSp) {
                 mainTextSp = nextSp
@@ -432,12 +434,18 @@ internal class SettingsPanel(
     private fun columnsOf(section: Section): Int =
         if (section.entries.all { it is SettingsEntry.Update }) 1 else COLUMNS_PER_ROW
 
-    /** 「检查更新」行比其他选项收一档字号：它是命令和状态，不该像选项标题那么抢眼 */
-    private fun actionLabelSp(): Float =
-        if (mainTextSp <= COMPACT_OPTION_TEXT_SP) UPDATE_COMPACT_TEXT_SP else UPDATE_OPTION_TEXT_SP
+    /** 「检查更新」行比其他选项略收一档字号：它是命令和状态，不该像选项标题那么抢眼 */
+    private fun actionLabelSp(): Float = when {
+        mainTextSp <= COMPACT_OPTION_TEXT_SP -> UPDATE_COMPACT_TEXT_SP
+        isTvDevice -> TV_UPDATE_OPTION_TEXT_SP
+        else -> PHONE_UPDATE_OPTION_TEXT_SP
+    }
 
-    private fun actionDetailSp(): Float =
-        if (mainTextSp <= COMPACT_OPTION_TEXT_SP) UPDATE_COMPACT_DETAIL_TEXT_SP else UPDATE_DETAIL_TEXT_SP
+    private fun actionDetailSp(): Float = when {
+        mainTextSp <= COMPACT_OPTION_TEXT_SP -> UPDATE_COMPACT_DETAIL_TEXT_SP
+        isTvDevice -> TV_UPDATE_DETAIL_TEXT_SP
+        else -> PHONE_UPDATE_DETAIL_TEXT_SP
+    }
 
     private fun rebuild() {
         val qualityEntries = qualities.map { def ->
@@ -519,17 +527,37 @@ internal class SettingsPanel(
         recycleCells()
         content.removeAllViews()
         var index = 0
+        val sectionTopDp = if (isTvDevice) TV_SECTION_TOP_PADDING_DP else PHONE_SECTION_TOP_PADDING_DP
+        val sectionBottomDp = if (isTvDevice) TV_SECTION_BOTTOM_PADDING_DP else PHONE_SECTION_BOTTOM_PADDING_DP
+        val dividerTopPx = context.dp(if (isTvDevice) TV_DIVIDER_TOP_MARGIN_DP else PHONE_DIVIDER_TOP_MARGIN_DP)
+        val dividerInsetPx = context.dp(HEADER_H_PADDING_DP)
         for ((sectionIndex, section) in sections.withIndex()) {
+            if (sectionIndex > 0) {
+                content.addView(
+                    View(context).apply {
+                        setBackgroundColor(SECTION_DIVIDER_COLOR)
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                            topMargin = dividerTopPx
+                            marginStart = dividerInsetPx
+                            marginEnd = dividerInsetPx
+                        }
+                    },
+                )
+            }
             val headerView = context.panelSectionHeader(
-                CELL_H_PADDING_DP,
-                if (sectionIndex == 0) FIRST_SECTION_TOP_PADDING_DP else SECTION_TOP_PADDING_DP,
-                SECTION_BOTTOM_PADDING_DP,
-                includePad = true,
-            ).apply { text = section.title }
+                HEADER_H_PADDING_DP,
+                if (sectionIndex == 0) FIRST_SECTION_TOP_PADDING_DP else sectionTopDp,
+                sectionBottomDp,
+                includePad = false,
+            ).apply {
+                text = section.title
+                setTextColor(SECTION_HEADER_COLOR)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTvDevice) TV_SECTION_TEXT_SP else PHONE_SECTION_TEXT_SP)
+            }
             content.addView(headerView)
             if (section.entries.isEmpty()) {
                 section.emptyText?.let { tip ->
-                    content.addView(context.panelTipText(CELL_H_PADDING_DP, 8, 14, includePad = true).apply { text = tip })
+                    content.addView(context.panelTipText(HEADER_H_PADDING_DP, 8, 12, includePad = false).apply { text = tip })
                 }
                 continue
             }
@@ -544,7 +572,11 @@ internal class SettingsPanel(
                         (e is SettingsEntry.Update && updateDetail.isNotEmpty())
                 }
                 val rowVerticalPad = context.dp(
-                    if (rowHasDetail) CELL_DETAIL_VERTICAL_PADDING_DP else CELL_VERTICAL_PADDING_DP,
+                    when {
+                        rowHasDetail -> if (isTvDevice) TV_CELL_DETAIL_V_PAD_DP else PHONE_CELL_DETAIL_V_PAD_DP
+                        isTvDevice -> TV_CELL_V_PAD_DP
+                        else -> PHONE_CELL_V_PAD_DP
+                    },
                 )
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -613,18 +645,26 @@ internal class SettingsPanel(
         val nextIndex = if (cursorOnTab || !isTvDevice) -1 else focusedIndex
         for ((index, cell) in cells.withIndex()) {
             val entry = entries.getOrNull(index) ?: continue
-            // 统一两色语义：中性透白浮游胶囊 + 粗体标出遥控器焦点，品牌红专用于当前生效项
+            // 纯黑极简两色语义：品牌红中粗体专用于当前生效项，电视焦点由柔和微玻璃浮游胶囊 + 粗体清晰标出
             val focused = index == nextIndex
             val active = isActive(entry)
-            val color = if (active) BRAND_RED else Color.WHITE
-            val detailColor = when {
+            val color = when {
                 active -> BRAND_RED
+                focused -> Color.WHITE
+                else -> OPTION_TEXT_COLOR
+            }
+            val detailColor = when {
+                active -> BRAND_RED_SUB
                 focused -> DETAIL_FOCUSED_COLOR
                 else -> GRAY_MUTED
             }
             Motion.animateTextColor(cell.label, color, animate = animateCursor)
             Motion.animateTextColor(cell.detail, detailColor, animate = animateCursor)
-            cell.label.setTypeface(null, if (focused) Typeface.BOLD else Typeface.NORMAL)
+            when {
+                focused -> cell.label.setTypeface(null, Typeface.BOLD)
+                active -> cell.label.typeface = mediumTypeface
+                else -> cell.label.setTypeface(null, Typeface.NORMAL)
+            }
         }
         if (isTvDevice) {
             syncFocusPill(animate = animateCursor)
@@ -729,13 +769,18 @@ internal class SettingsPanel(
 
     private fun createCell(): OptionCell {
         // 分辨率小字用固定行高跟其他格子对齐；系统字号放大时行高也跟着长，不然文字会被裁掉
-        val detailHeight = (context.dp(DETAIL_ROW_HEIGHT_DP) * context.resources.configuration.fontScale)
+        val detailRowDp = if (isTvDevice) TV_DETAIL_ROW_HEIGHT_DP else PHONE_DETAIL_ROW_HEIGHT_DP
+        val detailHeight = (context.dp(detailRowDp) * context.resources.configuration.fontScale)
             .toInt()
-            .coerceAtLeast(context.dp(DETAIL_ROW_HEIGHT_DP))
-        val label = context.singleLineText(mainTextSp, Color.WHITE, ellipsizeEnd = true, includePad = true).apply {
+            .coerceAtLeast(context.dp(detailRowDp))
+        val label = context.singleLineText(mainTextSp, OPTION_TEXT_COLOR, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.CENTER
         }
-        val detail = context.singleLineText(DETAIL_TEXT_SP, GRAY_MUTED, includePad = true).apply {
+        val detail = context.singleLineText(
+            if (isTvDevice) TV_DETAIL_TEXT_SP else PHONE_DETAIL_TEXT_SP,
+            GRAY_MUTED,
+            includePad = false,
+        ).apply {
             gravity = Gravity.CENTER
         }
         val cellRoot = LinearLayout(context).apply {
@@ -746,9 +791,9 @@ internal class SettingsPanel(
             isFocusable = false
             setPadding(
                 context.dp(CELL_H_PADDING_DP),
-                context.dp(CELL_VERTICAL_PADDING_DP),
+                context.dp(if (isTvDevice) TV_CELL_V_PAD_DP else PHONE_CELL_V_PAD_DP),
                 context.dp(CELL_H_PADDING_DP),
-                context.dp(CELL_VERTICAL_PADDING_DP),
+                context.dp(if (isTvDevice) TV_CELL_V_PAD_DP else PHONE_CELL_V_PAD_DP),
             )
             if (!isTvDevice) background = context.getDrawable(R.drawable.channel_bg)
             attachTouchPressScale(0.95f)
@@ -766,10 +811,10 @@ internal class SettingsPanel(
 
     /** 「检查更新」命令项：两段文字在同一行内垂直居中对齐，左右两端在 onMeasure 同步对齐上方三列外缘 */
     private fun createUpdateCell(): OptionCell {
-        val label = context.singleLineText(actionLabelSp(), Color.WHITE, ellipsizeEnd = true, includePad = true).apply {
+        val label = context.singleLineText(actionLabelSp(), OPTION_TEXT_COLOR, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
         }
-        val detail = context.singleLineText(actionDetailSp(), GRAY_MUTED, ellipsizeEnd = true, includePad = true).apply {
+        val detail = context.singleLineText(actionDetailSp(), GRAY_MUTED, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
         val contentRow = LinearLayout(context).apply {
@@ -783,8 +828,8 @@ internal class SettingsPanel(
                 },
             )
         }
-        val vPad = context.dp(UPDATE_VERTICAL_PADDING_DP)
-        val minHPad = context.dp(CELL_H_PADDING_DP)
+        val vPad = context.dp(if (isTvDevice) TV_UPDATE_V_PAD_DP else PHONE_UPDATE_V_PAD_DP)
+        val minHPad = context.dp(HEADER_H_PADDING_DP)
         val cellRoot = object : LinearLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -824,10 +869,14 @@ internal class SettingsPanel(
 
     /** 设置页最底部的版本号：直接使用编译期 [BuildConfig.VERSION_NAME]，避免主线程 PackageManager IPC */
     private fun createVersionFooter(): TextView =
-        context.singleLineText(VERSION_TEXT_SP, VERSION_TEXT_COLOR, includePad = true).apply {
+        context.singleLineText(
+            if (isTvDevice) TV_VERSION_TEXT_SP else PHONE_VERSION_TEXT_SP,
+            VERSION_TEXT_COLOR,
+            includePad = false,
+        ).apply {
             text = "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}"
             gravity = Gravity.CENTER
-            setPadding(context.dp(12), context.dp(4), context.dp(12), 0)
+            setPadding(context.dp(12), context.dp(if (isTvDevice) 8 else 6), context.dp(12), 0)
         }
 
     private fun postScrollToFocused(direction: Int = 0, smooth: Boolean = true) {
@@ -1121,34 +1170,52 @@ internal class SettingsPanel(
         private const val EDGE_FADE_DP = 24
         private const val SCROLL_BOTTOM_BREATH_DP = 4
         private const val COLUMNS_PER_ROW = 3
-        private const val OPTION_TEXT_SP = 18f
-        private const val COMPACT_OPTION_TEXT_SP = 14f
-        private const val UPDATE_OPTION_TEXT_SP = 16f
-        private const val UPDATE_COMPACT_TEXT_SP = 14f
-        private const val UPDATE_DETAIL_TEXT_SP = 12f
+        private const val SECTION_DIVIDER_COLOR = 0x12FFFFFF
+        private const val SECTION_HEADER_COLOR = 0xFF7A7A80.toInt()
+        private const val OPTION_TEXT_COLOR = 0xFFEAEAEF.toInt()
+        private const val TV_SECTION_TEXT_SP = 12.5f
+        private const val PHONE_SECTION_TEXT_SP = 11.5f
+        private const val TV_OPTION_TEXT_SP = 17.5f
+        private const val PHONE_OPTION_TEXT_SP = 15f
+        private const val COMPACT_OPTION_TEXT_SP = 13.5f
+        private const val TV_UPDATE_OPTION_TEXT_SP = 16f
+        private const val PHONE_UPDATE_OPTION_TEXT_SP = 14.5f
+        private const val UPDATE_COMPACT_TEXT_SP = 13.5f
+        private const val TV_UPDATE_DETAIL_TEXT_SP = 12f
+        private const val PHONE_UPDATE_DETAIL_TEXT_SP = 11.5f
         private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11f
-        private const val UPDATE_VERTICAL_PADDING_DP = 7
-        private const val UPDATE_GAP_DP = 12
-        private const val COMPACT_COLUMN_WIDTH_DP = 84
-        private const val DETAIL_TEXT_SP = 11f
+        private const val TV_DETAIL_TEXT_SP = 11f
+        private const val PHONE_DETAIL_TEXT_SP = 10.5f
+        private const val TV_DETAIL_ROW_HEIGHT_DP = 14
+        private const val PHONE_DETAIL_ROW_HEIGHT_DP = 13
+        private const val DETAIL_TOP_MARGIN_DP = 3
+        private const val HEADER_H_PADDING_DP = 10
         private const val CELL_H_PADDING_DP = 4
-        private const val CELL_VERTICAL_PADDING_DP = 7
-        private const val CELL_DETAIL_VERTICAL_PADDING_DP = 6
-        private const val DETAIL_ROW_HEIGHT_DP = 15
-        private const val DETAIL_TOP_MARGIN_DP = 2
+        private const val TV_CELL_V_PAD_DP = 7
+        private const val PHONE_CELL_V_PAD_DP = 6
+        private const val TV_CELL_DETAIL_V_PAD_DP = 5
+        private const val PHONE_CELL_DETAIL_V_PAD_DP = 5
+        private const val TV_UPDATE_V_PAD_DP = 7
+        private const val PHONE_UPDATE_V_PAD_DP = 6
+        private const val UPDATE_GAP_DP = 12
+        private const val COMPACT_COLUMN_WIDTH_DP = 80
         private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
         private const val BOUNDARY_BUMP_DP = 5
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
-        private const val FIRST_SECTION_TOP_PADDING_DP = 2
-        private const val SECTION_TOP_PADDING_DP = 7
-        private const val SECTION_BOTTOM_PADDING_DP = 2
-        private const val CONTENT_H_PADDING_DP = 4
+        private const val FIRST_SECTION_TOP_PADDING_DP = 1
+        private const val TV_DIVIDER_TOP_MARGIN_DP = 2
+        private const val PHONE_DIVIDER_TOP_MARGIN_DP = 1
+        private const val TV_SECTION_TOP_PADDING_DP = 6
+        private const val PHONE_SECTION_TOP_PADDING_DP = 5
+        private const val TV_SECTION_BOTTOM_PADDING_DP = 2
+        private const val PHONE_SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_TOP_PADDING_DP = 2
         private const val CONTENT_BOTTOM_PADDING_DP = 2
         private const val ROOT_BOTTOM_PADDING_DP = 0
-        private const val VERSION_TEXT_SP = 13f
-        private const val VERSION_TEXT_COLOR = 0xFF8A8A8A.toInt()
+        private const val TV_VERSION_TEXT_SP = 12.5f
+        private const val PHONE_VERSION_TEXT_SP = 11.5f
+        private const val VERSION_TEXT_COLOR = 0xFF75757A.toInt()
 
         private val DECODER_OPTIONS = listOf(
             DecoderMode.AUTO to "自动",

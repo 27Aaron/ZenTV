@@ -489,9 +489,9 @@ internal class EdgeDrawerPanel(
         const val PANEL_OUTER_PADDING_DP = 14
         const val TV_PANEL_OUTER_PADDING_DP = 14
         const val PANEL_INNER_PADDING_DP = 12
-        const val PANEL_TOP_PADDING_DP = 18
+        const val PANEL_TOP_PADDING_DP = 14
         const val TV_PANEL_TOP_PADDING_DP = 20
-        const val PANEL_BOTTOM_PADDING_DP = 10
+        const val PANEL_BOTTOM_PADDING_DP = 8
         const val TV_PANEL_BOTTOM_PADDING_DP = 16
         /** 横滑收起：纵向位移是横向的 1.5 倍以上就归内部滚轮/列表，不拦 */
         const val SWIPE_DOMINANCE = 1.5f
