@@ -739,6 +739,39 @@ class NativePlayer(
         if (!warmMedia && addressCache.getFresh(channel.pid, targetDefn, SystemClock.elapsedRealtime()) != null) {
             return
         }
+        val existing = synchronized(prefetchLock) {
+            val current = prefetchSlot
+            if (current != null &&
+                !current.canceled &&
+                current.channel == channel &&
+                current.defn == targetDefn &&
+                (current.warmMedia || !warmMedia)
+            ) {
+                current
+            } else {
+                null
+            }
+        }
+        if (existing != null) {
+            if (!existing.submitted) {
+                if (immediate) {
+                    mainHandler.removeCallbacks(prefetchLaunchRunnable)
+                    existing.submitted = true
+                    launchPrefetch(existing)
+                }
+                return
+            }
+            val completed = existing.info
+            val stillValid = !existing.done || (
+                completed != null &&
+                    PrefetchPolicy.isFresh(
+                        (SystemClock.elapsedRealtime() - existing.readyAtMs).coerceAtLeast(0L),
+                        completed.renewIntervalSec,
+                    ) &&
+                    (!warmMedia || prefetchMediaCache.hasFreshPlaylist(completed.url))
+                )
+            if (stillValid) return
+        }
         val slot = Prefetch(channel, targetDefn, warmMedia)
         val previous = synchronized(prefetchLock) {
             val old = prefetchSlot
@@ -767,7 +800,10 @@ class NativePlayer(
 
     private fun launchPrefetch(slot: Prefetch) {
         prefetchExecutor.execute {
-            if (released || slot.canceled || prefetchSlot !== slot) return@execute
+            if (released || slot.canceled || prefetchSlot !== slot) {
+                slot.done = true
+                return@execute
+            }
             slot.running = true
             Log.d(TAG, "prefetch ${slot.channel.name} defn=${slot.defn} warm=${slot.warmMedia}")
             try {
@@ -803,6 +839,8 @@ class NativePlayer(
                     Log.d(TAG, "prefetch ${slot.channel.name} failed: ${t.message}")
                 }
                 slot.cancel()
+            } finally {
+                slot.done = true
             }
         }
     }
@@ -897,6 +935,9 @@ class NativePlayer(
 
         @Volatile
         var running = false
+
+        @Volatile
+        var done = false
 
         @Volatile
         var canceled = false

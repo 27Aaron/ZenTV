@@ -120,7 +120,8 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 - `UiExt.kt`：通用的 `dp()` 换算、`isTv()` 和沉浸式隐藏系统栏工具。
 - `player/NativePlayer.kt`：ExoPlayer 播放，换台复用同一个实例只换流；看门狗、解码器出错换人、解码偏好、画面缩放方式、视频比例回调、音频焦点、换台预取和 vkey 静默续期都在这里。
 - `player/CatchupPlaylistRewriter.kt`：把回看的「直播形态」m3u8 改写成 VOD。详见下面「回看」。
-- `player/CatchupDataSource.kt`：包在 HttpDataSource 外面拦截 m3u8 响应、交给改写器的数据源。
+- `player/CatchupDataSource.kt`：包在 HttpDataSource 外面，拦截回看 m3u8 交给改写器，并在直播预取命中 `PrefetchMediaCache` 时 0 ms 内存直供。
+- `player/PrefetchMediaCache.kt`：单槽直播预取媒体缓存（1 份短效 m3u8 + 1 个起播首片 `.ts`，一次性消费），及按 Media3 直播规则定位起播首片的 `HlsPrefetchParser`。
 - `player/VendorCodecSelector.kt`：解码器清单的排序，以及「出过事就换人」的记录。详见下面「看门狗和解码器」。
 - `player/AudioCapability.kt`：判断某一档的音轨放不放得出来。
 - `ckey/`：cKey 生成与身份处理（`CKey.kt` / `BssIdentity.kt` / `IdentityContext.kt` / `IdentityPm.kt`）。详见下面「身份」。
@@ -138,10 +139,11 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 ## 播放链路
 
 1. `CKey.ensureReady()` 初始化 cKey 引擎（`GenCKey`，在 `.so` 里），后台取流线程上调用。
-   主线程只提前调 `CKey.prepare()` 记下身份上下文，不加载 `.so`；设备指纹注册（`registerEstAsync`）要联网，放后台线程，不挡启动；
-2. `YspClient.resolve()` 拿服务器时间（最近 10 分钟对过就直接外推，不重复请求）→ 生成 cKey → 请求 liveinfo
+   主线程 `onCreate` 提前调 `CKey.prepare()` + `CKey.prewarmAsync()` 与 `YspClient.prewarmServerTimeAsync()`，
+   让 `.so` 初始化与 `checktime` 对时并行完成；设备指纹注册（`registerEstAsync`）放后台线程，不挡启动；
+2. `YspClient.resolve()` 拿服务器时间（最近 10 分钟对过就直接外推，冷启动命中在途对时不重复请求）→ 生成 cKey → 请求 liveinfo
    → 拿到一条 `_dlna.m3u8`（普通 TS）；
-3. ExoPlayer 直接解，直接出画。
+3. ExoPlayer 直接解，直接出画（直播起播缓冲阈值 350 ms，断流再缓冲保持 2000 ms）。
 
 **播放地址里的 vkey 会过期**：liveinfo 响应里的 `vkey_renew_interval` 给出续期间隔（字段缺失或非正数
 按 1800 秒兜底，和官方 TVK 的续期定时器一致）。到期后 CDN 对播放列表刷新回 403，ExoPlayer 只会一直重试、
@@ -170,14 +172,18 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
 「正在打开 某某频道…」，免得以为按键没反应。
 **只有真正出过画面的频道和画质才被记住**：换到一个放不出来的台就退出，下次不该还停在那里。
 
-**换台预取**：在选台侧边栏里滚到某个台（手机上只是浏览、不换台）时，`NativePlayer.prefetch()` 记下这一路；
-滚动停下 60 ms 后（换台自己去抖 140 ms，留给它 80 ms）才在单独的低优先级线程上跑 liveinfo，
-拿到地址后再 GET 一次 m3u8，把 DNS / TLS 和首包热起来；真换过去时直接认领这条地址，省掉取流那一段。
-预取结果最多留 60 秒（也不超过 vkey 续期点的一半），用上后按已经过去的年龄顺延续期；
-还没开始、失败或太旧就照常自己取一遍，预取绝不拖慢换台。
-回看、vkey 续期和换画质不走预取；长按连滚时只有最后停下来的那个台会取。
-API 34 电视镜像上（debug）验过：连按 5 下后只预取最后停的台，`prefetch hit ... age=6~44ms`，换台照常出画；
-省下的就是 liveinfo + cKey 那一段（这台模拟器上约 60~100 ms），大头仍然是等 CDN 首片。
+**换台预取**：四条协同路径覆盖电视与手机：
+- 选台侧边栏滚到某个台（手机浏览不换台）时，`NativePlayer.prefetch()` 停下 60 ms 后在低优先级线程跑 liveinfo；
+  手机按下任意频道行（`ACTION_DOWN`）则跳过 60 ms 立即抢跑（同频道在途/仍保鲜时不重复打断）；
+- 拿到直播地址后预拉 m3u8 并按 Media3 直播起播规则（距末尾 `3 × TARGETDURATION`）预下起播首片 `.ts` 存入 `PrefetchMediaCache`
+  （单槽、m3u8 ≤ 32 KB / 2~4 秒、TS ≤ 3 MB / 15 秒、一次性消费，退后台或低内存立即清空），
+  真换过去时经 `CatchupDataSource` 0 ms 内存直供，不污染带宽计，也不占第二路硬解器；
+- `PlayInfoCache` 缓存最近 3 路直播地址（60 秒保鲜且不超过 vkey 续期点的一半），双台来回切 0 ms 命中；
+- 电视全屏出画稳态 1.2 秒后按最近一次换台方向静默预取相邻台地址（仅取 liveinfo、`warmMedia = false` 零媒体流量）。
+预取结果用上后按已经过去的年龄顺延续期；还没开始、失败或太旧就照常自己取一遍，预取绝不拖慢换台。
+回看、vkey 续期、冷启动/重试和换画质不走预取与地址缓存；长按连滚时只有最后停下来的那个台会取。
+API 34 电视与 API 37 手机镜像上实测：全屏邻居预取命中 `prefetch hit`、双台回切命中 `address cache hit`；
+手机侧边栏浏览停顿后点击，m3u8 与约 2 MB 起播首片双双命中 `prefetch media hit`，换台到首帧 153 ms（含 CPU 软解）。
 
 **滚出去又滚回正在看的台不重新取流**：预览滚动会把待切换的台记下来，但真提交时如果
 `channel.pid == player.channel?.pid`，这一路还在放就直接留着（`commitChannelSwitch`）。
