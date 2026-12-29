@@ -49,6 +49,7 @@ import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.ClockMode
 import com.zentv.app.data.DecoderMode
+import com.zentv.app.data.NetSpeedMode
 import com.zentv.app.data.PlaybackSettings
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
@@ -88,6 +89,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private val guideOpen: Boolean get() = guidePanel?.isOpen == true
     private lateinit var programOverlay: ProgramOverlay
     private var clockMode = ClockMode.HIDDEN
+    private var netSpeedMode = NetSpeedMode.HIDDEN
     private var autoStartMode = AutoStartMode.OFF
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
@@ -281,6 +283,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         aspectMode = PlaybackSettings.aspectMode(this)
         player.setVideoScalingMode(aspectMode.scalingMode())
         clockMode = PlaybackSettings.clockMode(this)
+        netSpeedMode = PlaybackSettings.netSpeedMode(this)
         autoStartMode = PlaybackSettings.autoStartMode(this)
         // 旧版本升级上来时若已开过开机自启，把默认禁用的 BootReceiver 延后到主线程空闲时启用，不拖慢冷启动
         if (autoStartMode == AutoStartMode.ON) {
@@ -313,6 +316,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         CatchupGuides.onUpdated = guideListener
         setContentView(buildContentView(initialName))
         applyClockMode()
+        applyNetSpeedMode()
         hideSystemBars()
         // 更新状态放在进程里：页面重建、退后台回来都能接上正在下载/等待安装的那一步；
         // 冷启动检查推迟到首帧出来后，不和首路流抢网络和 CPU
@@ -365,6 +369,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onDecoderModeSelected = { selectDecoderMode(it) },
             onAspectModeSelected = { selectAspectMode(it) },
             onClockModeSelected = { selectClockMode(it) },
+            onNetSpeedModeSelected = { selectNetSpeedMode(it) },
             onAutoStartModeSelected = { selectAutoStartMode(it) },
             onUpdateSelected = { UpdateManager.activate() },
             onVisibilityChanged = { onPanelVisibilityChanged(fromRight = false, open = it) },
@@ -381,6 +386,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         created.setDecoderMode(decoderMode)
         created.setAspectMode(aspectMode)
         created.setClockMode(clockMode)
+        created.setNetSpeedMode(netSpeedMode)
         created.setAutoStartMode(autoStartMode)
         created.setUpdateState(updateDetail, updateHighlight)
         created.setCutoutInsets(cutoutLeft, cutoutTop, cutoutBottom)
@@ -1123,6 +1129,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         applyClockMode()
     }
 
+    /** 设置页「网速显示」：开着时浮层收起后右上角继续保留本应用实时上下行网速 */
+    private fun selectNetSpeedMode(mode: NetSpeedMode) {
+        if (mode == netSpeedMode) return
+        netSpeedMode = mode
+        PlaybackSettings.saveNetSpeedMode(this, mode)
+        channelDrawer?.setNetSpeedMode(mode)
+        Log.d(TAG, "net speed mode -> $mode")
+        applyNetSpeedMode()
+    }
+
     /** 电视端设置页「开机自启」：默认关闭，开启后开机完成自动直达上次观看频道 */
     private fun selectAutoStartMode(mode: AutoStartMode) {
         if (mode == autoStartMode) return
@@ -1134,6 +1150,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun applyClockMode() {
         programOverlay.setClockPersistent(clockMode == ClockMode.ALWAYS)
+    }
+
+    private fun applyNetSpeedMode() {
+        programOverlay.setSpeedPersistent(netSpeedMode == NetSpeedMode.ALWAYS)
     }
 
     /** 手机全屏双击在「适应 / 铺满」两种等比无变形模式间切换（拉伸留在设置页），并弹出轻提示胶囊 */

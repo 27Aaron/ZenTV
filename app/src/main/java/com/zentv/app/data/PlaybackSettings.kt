@@ -44,6 +44,17 @@ enum class ClockMode {
 }
 
 /**
+ * 网速显示（统计本应用自身上下行网速）。
+ *
+ * - [HIDDEN]：默认，只在节目浮层出现时显示实时网速；
+ * - [ALWAYS]：浮层收起后右上角实时网速继续留着，别的信息照常淡出。
+ */
+enum class NetSpeedMode {
+    HIDDEN,
+    ALWAYS,
+}
+
+/**
  * 开机自启（仅电视端展示，默认关闭）。
  *
  * - [OFF]：默认，开机不自动拉起；
@@ -60,6 +71,7 @@ object PlaybackSettings {
     private const val KEY_DECODER_MODE = "decoder_mode"
     private const val KEY_ASPECT_MODE = "aspect_mode"
     private const val KEY_CLOCK_MODE = "clock_mode"
+    private const val KEY_NET_SPEED_MODE = "net_speed_mode"
     private const val KEY_AUTO_START_MODE = "auto_start_mode"
 
     fun decoderMode(context: Context): DecoderMode =
@@ -79,6 +91,12 @@ object PlaybackSettings {
 
     fun saveClockMode(context: Context, mode: ClockMode) =
         writeEnum(context, KEY_CLOCK_MODE, ClockMode.entries, ClockMode.HIDDEN, mode)
+
+    fun netSpeedMode(context: Context): NetSpeedMode =
+        readEnum(context, KEY_NET_SPEED_MODE, NetSpeedMode.entries, NetSpeedMode.HIDDEN)
+
+    fun saveNetSpeedMode(context: Context, mode: NetSpeedMode) =
+        writeEnum(context, KEY_NET_SPEED_MODE, NetSpeedMode.entries, NetSpeedMode.HIDDEN, mode)
 
     fun autoStartMode(context: Context): AutoStartMode =
         readEnum(context, KEY_AUTO_START_MODE, AutoStartMode.entries, AutoStartMode.OFF)

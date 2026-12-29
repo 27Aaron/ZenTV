@@ -32,6 +32,7 @@ import com.zentv.app.data.Channel
 import com.zentv.app.data.Channels
 import com.zentv.app.data.ClockMode
 import com.zentv.app.data.DecoderMode
+import com.zentv.app.data.NetSpeedMode
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
 import com.zentv.app.data.YspClient
@@ -63,6 +64,7 @@ class ChannelDrawer(
     private val onDecoderModeSelected: (DecoderMode) -> Unit,
     private val onAspectModeSelected: (AspectMode) -> Unit,
     private val onClockModeSelected: (ClockMode) -> Unit,
+    private val onNetSpeedModeSelected: (NetSpeedMode) -> Unit,
     private val onAutoStartModeSelected: (AutoStartMode) -> Unit = {},
     /** 设置页「检查更新」：查新版本、下载并安装 */
     private val onUpdateSelected: () -> Unit = {},
@@ -100,6 +102,7 @@ class ChannelDrawer(
                 is SettingsEntry.Decoder -> onDecoderModeSelected(entry.mode)
                 is SettingsEntry.Aspect -> onAspectModeSelected(entry.mode)
                 is SettingsEntry.Clock -> onClockModeSelected(entry.mode)
+                is SettingsEntry.NetSpeed -> onNetSpeedModeSelected(entry.mode)
                 is SettingsEntry.AutoStart -> onAutoStartModeSelected(entry.mode)
                 SettingsEntry.Update -> onUpdateSelected()
             }
@@ -760,6 +763,10 @@ class ChannelDrawer(
 
     fun setClockMode(mode: ClockMode) {
         settingsPanel.setClockMode(mode)
+    }
+
+    fun setNetSpeedMode(mode: NetSpeedMode) {
+        settingsPanel.setNetSpeedMode(mode)
     }
 
     fun setAutoStartMode(mode: AutoStartMode) {

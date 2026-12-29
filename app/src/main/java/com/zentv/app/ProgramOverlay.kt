@@ -30,6 +30,7 @@ import com.zentv.app.data.CatchupGuides
 import com.zentv.app.data.CatchupPolicy
 import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
+import com.zentv.app.data.NetSpeedMeter
 import com.zentv.app.data.Program
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.player.IntentSanitizer
@@ -127,6 +128,8 @@ class ProgramOverlay(private val context: Context) {
             ),
         )
     }
+    private val rightHeader: LinearLayout
+    private val speedView: TextView
     private val clockView: TextView
     private val programRow: LinearLayout
     private val programTitleView: TextView
@@ -176,6 +179,7 @@ class ProgramOverlay(private val context: Context) {
     private var renderedChannelName: String? = null
     private var renderedQualityName: String? = null
     private var renderedClockText: String? = null
+    private var renderedSpeedText: String? = null
     private var renderedProgramTitle: String? = null
     private var renderedProgramTime: String? = null
     private var renderedNextKey: String? = null
@@ -247,12 +251,25 @@ class ProgramOverlay(private val context: Context) {
 
     private val barSlidePx: Float = context.dp(BAR_SLIDE_DP).toFloat()
     private val channelSwitchSlidePx: Float = context.dp(CHANNEL_SWITCH_SLIDE_DP).toFloat()
+    private val speedGapPx: Int = context.dp(SPEED_CLOCK_GAP_DP)
+    private val speedMeter = NetSpeedMeter()
+    private val speedSupported: Boolean = speedMeter.isSupported()
 
-    /** 开了常显时钟时，浮层收起后每分钟对一次表；平时由 15 秒的 [tickRunnable] 顺带刷新 */
+    /** 开了常显时钟或常显网速时，浮层收起后只淡掉文字条和遮罩，右上角对应项继续留着 */
     private var clockPersistent: Boolean = false
+    private var speedPersistent: Boolean = false
+    private val hasPersistentHeader: Boolean
+        get() = clockPersistent || speedPersistent
     private val clockTickRunnable = Runnable {
         renderClock()
         scheduleMinuteClock()
+    }
+    private val speedTickRunnable = object : Runnable {
+        override fun run() {
+            if (!shouldSampleSpeed()) return
+            renderSpeed()
+            handler.postDelayed(this, speedMeter.nextDelayMs())
+        }
     }
 
     var isShown: Boolean = false
@@ -366,9 +383,45 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
+        speedView = context.singleLineText(
+            if (isTvDevice) TV_SPEED_TEXT_SP else PHONE_SPEED_TEXT_SP,
+            SPEED_COLOR,
+        ).apply {
+            fontFeatureSettings = "tnum"
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            visibility = if (speedSupported) View.VISIBLE else View.GONE
+        }
+
         clockView = context.singleLineText(CLOCK_TEXT_SP, CLOCK_COLOR).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if (right - left != oldRight - oldLeft && speedPersistent && !clockPersistent && infoAlpha < 1f) {
+                    applyInfoAlpha(infoAlpha)
+                }
+            }
+        }
+
+        rightHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            addView(
+                speedView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginEnd = speedGapPx
+                },
+            )
+            addView(
+                clockView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
         }
 
         topBar = LinearLayout(context).apply {
@@ -381,7 +434,7 @@ class ProgramOverlay(private val context: Context) {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
             addView(
-                clockView,
+                rightHeader,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -607,7 +660,7 @@ class ProgramOverlay(private val context: Context) {
 
     /** 手机全屏浮层顶栏控件是否可响应点击（收起态与停靠预览态不抢点） */
     private fun canHandleTopTap(): Boolean =
-        isShown && !docked && (!clockPersistent || infoAlpha >= 0.5f)
+        isShown && !docked && (!hasPersistentHeader || infoAlpha >= 0.5f)
 
     /**
      * 展示浮层。
@@ -694,6 +747,17 @@ class ProgramOverlay(private val context: Context) {
      */
     fun setClockPersistent(persistent: Boolean) {
         if (persistent == clockPersistent) return
+        syncPersistentHeader(clock = persistent, speed = speedPersistent)
+    }
+
+    /** 设置里的「网速显示」：开着时浮层收起后右上角继续保留本应用实时上下行网速 */
+    fun setSpeedPersistent(persistent: Boolean) {
+        val effective = persistent && speedSupported
+        if (effective == speedPersistent) return
+        syncPersistentHeader(clock = clockPersistent, speed = effective)
+    }
+
+    private fun syncPersistentHeader(clock: Boolean, speed: Boolean) {
         cancelInfoAnimation()
         // 切换常显前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
         topBar.animate().cancel()
@@ -701,21 +765,28 @@ class ProgramOverlay(private val context: Context) {
         topBar.translationY = 0f
         leftHeader.translationY = 0f
         bottomBar.translationY = 0f
-        clockPersistent = persistent
-        if (persistent) {
-            renderClock()
+        clockView.translationY = 0f
+        speedView.translationY = 0f
+        speedView.translationX = 0f
+        clockPersistent = clock
+        speedPersistent = speed
+        if (hasPersistentHeader) {
+            if (clockPersistent) renderClock() else handler.removeCallbacks(clockTickRunnable)
             root.animate().cancel()
             root.visibility = View.VISIBLE
             root.alpha = 1f
             if (isShown) {
                 applyInfoAlpha(1f)
+                startSpeedSampling()
             } else {
-                // 浮层此刻是收起的：只把时钟亮出来，别的保持隐藏
+                // 浮层此刻是收起的：只把开了常显的右上角项亮出来，别的保持隐藏
                 applyInfoAlpha(0f)
-                scheduleMinuteClock()
+                if (clockPersistent) scheduleMinuteClock()
+                if (speedPersistent) startSpeedSampling() else stopSpeedSampling()
             }
         } else {
             handler.removeCallbacks(clockTickRunnable)
+            if (!isShown) stopSpeedSampling()
             // 关掉时浮层还开着的话，文字条可能正淡到一半：直接补满，别停在半透明
             applyInfoAlpha(1f)
             if (!isShown) {
@@ -922,7 +993,7 @@ class ProgramOverlay(private val context: Context) {
      * - 不可回看或停靠/隐藏态直接放行，不拦截全屏手势。
      */
     private fun handleBarTouch(v: View, ev: MotionEvent): Boolean {
-        if (!isShown || docked || (clockPersistent && infoAlpha < 0.5f)) return false
+        if (!isShown || docked || (hasPersistentHeader && infoAlpha < 0.5f)) return false
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isSeekable || v.width <= 0) return false
@@ -1187,19 +1258,20 @@ class ProgramOverlay(private val context: Context) {
         handler.removeCallbacks(seekIdleRunnable)
         progressBar.setSeekPreview(null)
         if (wasSeeking) onSeekCanceled?.invoke()
-        val alreadyHidden = if (clockPersistent) infoAlpha == 0f else root.visibility == View.GONE
-        // immediate 是「整层收掉」，常显时钟也要停；不能被上面的 alreadyHidden 提前挡回去
+        val alreadyHidden = if (hasPersistentHeader) infoAlpha == 0f else root.visibility == View.GONE
+        // immediate 是「整层收掉」，常显时钟与网速也要停；不能被上面的 alreadyHidden 提前挡回去
         if (!immediate && !isShown && alreadyHidden) return
         isShown = false
         stopStatusPulse()
         resetChannelSwitchMotion()
         if (immediate) {
-            // 页面退后台、停靠位放不下：整层收掉，常显时钟也一起（窗口都看不见了，不留后台计时）
+            // 页面退后台、停靠位放不下：整层收掉，常显时钟与网速也一起（窗口都看不见了，不留后台计时）
             dockDragging = false
             cancelDockAnimation()
             cancelInfoAnimation()
             progressBar.cancelAnimation()
             handler.removeCallbacks(clockTickRunnable)
+            stopSpeedSampling(resetBaseline = true)
             if (!docked) setDockLayout(0, 1f)
             applyInfoAlpha(1f)
             topBar.animate().cancel()
@@ -1207,27 +1279,33 @@ class ProgramOverlay(private val context: Context) {
             topBar.translationY = 0f
             leftHeader.translationY = 0f
             bottomBar.translationY = 0f
+            clockView.translationY = 0f
+            speedView.translationY = 0f
+            speedView.translationX = 0f
             root.animate().cancel()
             root.alpha = 0f
             root.visibility = View.GONE
             return
         }
-        if (clockPersistent) {
-            // 只淡掉文字条和遮罩，右上角的时钟留着；根布局一直是可见的
+        if (hasPersistentHeader) {
+            // 只淡掉文字条和遮罩，右上角开了常显的时钟/网速留着；根布局一直是可见的
             root.animate().cancel()
             topBar.animate().cancel()
             topBar.translationY = 0f
             root.alpha = 1f
             root.visibility = View.VISIBLE
             animateInfoAlpha(0f)
-            scheduleMinuteClock()
+            if (clockPersistent) scheduleMinuteClock() else handler.removeCallbacks(clockTickRunnable)
+            if (speedPersistent) startSpeedSampling() else stopSpeedSampling()
         } else {
+            stopSpeedSampling()
             animateBars(enter = false)
         }
     }
 
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
+        speedMeter.reset()
         cancelDockAnimation()
         cancelInfoAnimation()
         stopStatusPulse()
@@ -1247,8 +1325,8 @@ class ProgramOverlay(private val context: Context) {
             root.alpha = 0f
             root.visibility = View.VISIBLE
         }
-        if (clockPersistent) {
-            // 根布局里有时钟，不能再整层淡入；只有从「整层收掉」（退后台、停靠位放不下）回来时才补一次淡入
+        if (hasPersistentHeader) {
+            // 根布局里有常显项，不能再整层淡入；只有从「整层收掉」（退后台、停靠位放不下）回来时才补一次淡入
             topBar.animate().cancel()
             topBar.translationY = 0f
             if (root.alpha < 1f) {
@@ -1261,6 +1339,9 @@ class ProgramOverlay(private val context: Context) {
             animateInfoAlpha(1f)
         } else if (!wasShown || root.alpha < 1f) {
             leftHeader.translationY = 0f
+            clockView.translationY = 0f
+            speedView.translationY = 0f
+            speedView.translationX = 0f
             if (!wasShown) {
                 topBar.translationY = -barSlidePx
                 bottomBar.translationY = barSlidePx
@@ -1270,6 +1351,7 @@ class ProgramOverlay(private val context: Context) {
         handler.removeCallbacks(clockTickRunnable)
         handler.removeCallbacks(tickRunnable)
         handler.postDelayed(tickRunnable, TICK_INTERVAL_MS)
+        startSpeedSampling()
     }
 
     private fun animateBars(enter: Boolean) {
@@ -1315,17 +1397,42 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
-    /** 顶部/底部文字和遮罩的不透明度；常显时钟在浮层收起后平滑降至 70% 半透融入画面 */
+    /** 顶部/底部文字和遮罩的不透明度；常显时钟/网速在浮层收起后平滑降至 70% 半透融入画面 */
     private fun applyInfoAlpha(alpha: Float) {
         infoAlpha = alpha
         leftHeader.alpha = alpha
         bottomBar.alpha = alpha
-        clockView.alpha = if (clockPersistent && !docked) 0.70f + 0.30f * alpha else 1f
+        clockView.alpha = when {
+            clockPersistent && !docked -> 0.70f + 0.30f * alpha
+            clockPersistent -> 1f
+            else -> alpha
+        }
+        if (speedSupported) {
+            speedView.alpha = when {
+                speedPersistent && !docked -> 0.70f + 0.30f * alpha
+                speedPersistent -> 1f
+                else -> alpha
+            }
+        }
         updateTouchInteractivity()
-        if (clockPersistent) {
+        if (hasPersistentHeader) {
             val shift = barSlidePx * (1f - alpha)
             leftHeader.translationY = -shift
             bottomBar.translationY = shift
+            clockView.translationY = if (clockPersistent) 0f else -shift
+            if (speedSupported) {
+                speedView.translationY = if (speedPersistent) 0f else -shift
+                // 仅开网速常显、未开时间常显时，浮层淡出过程把网速平滑滑到最右上角时钟位，不悬空留白
+                speedView.translationX = if (speedPersistent && !clockPersistent) {
+                    (clockView.width + speedGapPx) * (1f - alpha)
+                } else {
+                    0f
+                }
+            }
+        } else {
+            clockView.translationY = 0f
+            speedView.translationY = 0f
+            speedView.translationX = 0f
         }
         if (topBar.background === topScrim) {
             topScrim.alpha = (dockScrimAlpha * alpha).roundToInt()
@@ -1643,6 +1750,35 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
+    private fun shouldSampleSpeed(): Boolean =
+        speedSupported && root.visibility == View.VISIBLE && (isShown || speedPersistent)
+
+    private fun startSpeedSampling() {
+        if (!shouldSampleSpeed()) return
+        renderSpeed()
+        handler.removeCallbacks(speedTickRunnable)
+        handler.postDelayed(speedTickRunnable, speedMeter.nextDelayMs())
+    }
+
+    private fun stopSpeedSampling(resetBaseline: Boolean = false) {
+        handler.removeCallbacks(speedTickRunnable)
+        if (resetBaseline) speedMeter.reset()
+    }
+
+    private fun renderSpeed() {
+        if (!speedSupported) return
+        val formatted = speedMeter.sample()
+        if (formatted == null) {
+            speedView.visibility = View.GONE
+            return
+        }
+        if (speedView.visibility != View.VISIBLE) speedView.visibility = View.VISIBLE
+        if (renderedSpeedText != formatted) {
+            renderedSpeedText = formatted
+            speedView.text = formatted
+        }
+    }
+
     private fun renderPrograms(
         current: Program?,
         next: Program?,
@@ -1855,6 +1991,9 @@ class ProgramOverlay(private val context: Context) {
         private const val CHANNEL_SWITCH_START_ALPHA = 0.35f
         private const val STATUS_PULSE_MS = 1200L
         private const val CLOCK_TEXT_SP = 19f
+        private const val TV_SPEED_TEXT_SP = 13f
+        private const val PHONE_SPEED_TEXT_SP = 11.5f
+        private const val SPEED_CLOCK_GAP_DP = 14
         private const val BADGE_TEXT_SP = 11.5f
         private const val PROGRAM_TEXT_SP = 18f
         private const val TIME_TEXT_SP = 15f
@@ -1888,6 +2027,7 @@ class ProgramOverlay(private val context: Context) {
         )
 
         private const val CLOCK_COLOR = Color.WHITE
+        private const val SPEED_COLOR = 0xFFD9D9D9.toInt()
         private const val BADGE_TEXT_COLOR = 0xFFE6E6E6.toInt()
         private const val QUALITY_BADGE_FILL = 0xBF0E0E10.toInt()
         private const val QUALITY_BADGE_DOCKED_FILL = 0xFF1E1E20.toInt()

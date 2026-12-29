@@ -23,6 +23,7 @@ import com.zentv.app.data.AspectMode
 import com.zentv.app.data.AutoStartMode
 import com.zentv.app.data.ClockMode
 import com.zentv.app.data.DecoderMode
+import com.zentv.app.data.NetSpeedMode
 import com.zentv.app.data.YspClient
 
 /** 设置页里的一项（去掉 data 修饰符，避免 -keep 规则强留 ~35 个合成方法） */
@@ -37,6 +38,8 @@ internal sealed interface SettingsEntry {
     class Aspect(val mode: AspectMode, val label: String) : SettingsEntry
 
     class Clock(val mode: ClockMode, val label: String) : SettingsEntry
+
+    class NetSpeed(val mode: NetSpeedMode, val label: String) : SettingsEntry
 
     class AutoStart(val mode: AutoStartMode, val label: String) : SettingsEntry
 
@@ -170,6 +173,7 @@ internal class SettingsPanel(
     private var decoderMode: DecoderMode = DecoderMode.AUTO
     private var aspectMode: AspectMode = AspectMode.FIT
     private var clockMode: ClockMode = ClockMode.HIDDEN
+    private var netSpeedMode: NetSpeedMode = NetSpeedMode.HIDDEN
     private var autoStartMode: AutoStartMode = AutoStartMode.OFF
     private val showAutoStart: Boolean = isTvDevice
     private var focusedEntry: SettingsEntry? = null
@@ -253,6 +257,8 @@ internal class SettingsPanel(
     fun setAspectMode(mode: AspectMode) = applySetting(aspectMode != mode) { aspectMode = mode }
 
     fun setClockMode(mode: ClockMode) = applySetting(clockMode != mode) { clockMode = mode }
+
+    fun setNetSpeedMode(mode: NetSpeedMode) = applySetting(netSpeedMode != mode) { netSpeedMode = mode }
 
     fun setAutoStartMode(mode: AutoStartMode) = applySetting(autoStartMode != mode) { autoStartMode = mode }
 
@@ -461,6 +467,7 @@ internal class SettingsPanel(
             add(Section("解码方式", DECODER_OPTIONS.map { (m, l) -> SettingsEntry.Decoder(m, l) }))
             add(Section("画面比例", ASPECT_OPTIONS.map { (m, l) -> SettingsEntry.Aspect(m, l) }))
             add(Section("时间显示", CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
+            add(Section("网速显示", NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
             if (showAutoStart) {
                 add(Section("开机自启", AUTO_START_OPTIONS.map { (m, l) -> SettingsEntry.AutoStart(m, l) }))
             }
@@ -496,6 +503,7 @@ internal class SettingsPanel(
         is SettingsEntry.Decoder -> entry.mode == decoderMode
         is SettingsEntry.Aspect -> entry.mode == aspectMode
         is SettingsEntry.Clock -> entry.mode == clockMode
+        is SettingsEntry.NetSpeed -> entry.mode == netSpeedMode
         is SettingsEntry.AutoStart -> entry.mode == autoStartMode
         SettingsEntry.Update -> updateHighlight
     }
@@ -505,6 +513,7 @@ internal class SettingsPanel(
         a is SettingsEntry.Decoder && b is SettingsEntry.Decoder -> a.mode == b.mode
         a is SettingsEntry.Aspect && b is SettingsEntry.Aspect -> a.mode == b.mode
         a is SettingsEntry.Clock && b is SettingsEntry.Clock -> a.mode == b.mode
+        a is SettingsEntry.NetSpeed && b is SettingsEntry.NetSpeed -> a.mode == b.mode
         a is SettingsEntry.AutoStart && b is SettingsEntry.AutoStart -> a.mode == b.mode
         else -> a === b
     }
@@ -515,6 +524,7 @@ internal class SettingsPanel(
             is SettingsEntry.Decoder -> decoderMode = entry.mode
             is SettingsEntry.Aspect -> aspectMode = entry.mode
             is SettingsEntry.Clock -> clockMode = entry.mode
+            is SettingsEntry.NetSpeed -> netSpeedMode = entry.mode
             is SettingsEntry.AutoStart -> autoStartMode = entry.mode
             SettingsEntry.Update -> Unit
         }
@@ -526,8 +536,6 @@ internal class SettingsPanel(
         content.removeAllViews()
         var index = 0
         val sectionTopDp = if (isTvDevice) TV_SECTION_TOP_PADDING_DP else PHONE_SECTION_TOP_PADDING_DP
-        val sectionBottomDp = if (isTvDevice) TV_SECTION_BOTTOM_PADDING_DP else PHONE_SECTION_BOTTOM_PADDING_DP
-        val dividerTopPx = context.dp(if (isTvDevice) TV_DIVIDER_TOP_MARGIN_DP else PHONE_DIVIDER_TOP_MARGIN_DP)
         val dividerInsetPx = context.dp(HEADER_H_PADDING_DP)
         for ((sectionIndex, section) in sections.withIndex()) {
             if (sectionIndex > 0) {
@@ -535,7 +543,6 @@ internal class SettingsPanel(
                     View(context).apply {
                         setBackgroundColor(SECTION_DIVIDER_COLOR)
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
-                            topMargin = dividerTopPx
                             marginStart = dividerInsetPx
                             marginEnd = dividerInsetPx
                         }
@@ -545,7 +552,7 @@ internal class SettingsPanel(
             val headerView = context.panelSectionHeader(
                 HEADER_H_PADDING_DP,
                 if (sectionIndex == 0) FIRST_SECTION_TOP_PADDING_DP else sectionTopDp,
-                sectionBottomDp,
+                SECTION_BOTTOM_PADDING_DP,
                 includePad = false,
             ).apply {
                 text = section.title
@@ -693,6 +700,7 @@ internal class SettingsPanel(
         is SettingsEntry.Decoder -> entry.label
         is SettingsEntry.Aspect -> entry.label
         is SettingsEntry.Clock -> entry.label
+        is SettingsEntry.NetSpeed -> entry.label
         is SettingsEntry.AutoStart -> entry.label
         SettingsEntry.Update -> "检查更新"
     }
@@ -838,7 +846,7 @@ internal class SettingsPanel(
             // 手机端补足底部留白，使左下角版本号与右侧「下一档」落齐同一水平基线，呼应电视端观感
             setPadding(
                 context.dp(12),
-                context.dp(if (isTvDevice) 8 else 6),
+                context.dp(if (isTvDevice) 6 else 4),
                 context.dp(12),
                 context.dp(if (isTvDevice) 0 else PHONE_FOOTER_BOTTOM_PADDING_DP),
             )
@@ -1138,38 +1146,35 @@ internal class SettingsPanel(
         private const val SECTION_DIVIDER_COLOR = 0x12FFFFFF
         private const val SECTION_HEADER_COLOR = 0xFF7A7A80.toInt()
         private const val OPTION_TEXT_COLOR = 0xFFEAEAEF.toInt()
-        private const val TV_SECTION_TEXT_SP = 12.5f
-        private const val PHONE_SECTION_TEXT_SP = 11.5f
-        private const val TV_OPTION_TEXT_SP = 17.5f
-        private const val PHONE_OPTION_TEXT_SP = 15f
+        private const val TV_SECTION_TEXT_SP = 12f
+        private const val PHONE_SECTION_TEXT_SP = 11f
+        private const val TV_OPTION_TEXT_SP = 17f
+        private const val PHONE_OPTION_TEXT_SP = 14.5f
         private const val COMPACT_OPTION_TEXT_SP = 13.5f
-        private const val TV_UPDATE_OPTION_TEXT_SP = 16f
-        private const val PHONE_UPDATE_OPTION_TEXT_SP = 14.5f
+        private const val TV_UPDATE_OPTION_TEXT_SP = 15.5f
+        private const val PHONE_UPDATE_OPTION_TEXT_SP = 14f
         private const val UPDATE_COMPACT_TEXT_SP = 13.5f
         private const val TV_UPDATE_DETAIL_TEXT_SP = 12f
-        private const val PHONE_UPDATE_DETAIL_TEXT_SP = 11.5f
+        private const val PHONE_UPDATE_DETAIL_TEXT_SP = 11f
         private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11f
         private const val HEADER_H_PADDING_DP = 10
         private const val CELL_H_PADDING_DP = 4
-        private const val TV_CELL_V_PAD_DP = 8
-        private const val PHONE_CELL_V_PAD_DP = 6
-        private const val TV_UPDATE_V_PAD_DP = 8
-        private const val PHONE_UPDATE_V_PAD_DP = 6
+        private const val TV_CELL_V_PAD_DP = 6
+        private const val PHONE_CELL_V_PAD_DP = 4
+        private const val TV_UPDATE_V_PAD_DP = 6
+        private const val PHONE_UPDATE_V_PAD_DP = 4
         private const val UPDATE_GAP_DP = 12
         private const val COMPACT_COLUMN_WIDTH_DP = 80
         private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
         private const val BOUNDARY_BUMP_DP = 5
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
-        private const val FIRST_SECTION_TOP_PADDING_DP = 2
-        private const val TV_DIVIDER_TOP_MARGIN_DP = 2
-        private const val PHONE_DIVIDER_TOP_MARGIN_DP = 2
-        private const val TV_SECTION_TOP_PADDING_DP = 7
-        private const val PHONE_SECTION_TOP_PADDING_DP = 5
-        private const val TV_SECTION_BOTTOM_PADDING_DP = 3
-        private const val PHONE_SECTION_BOTTOM_PADDING_DP = 2
-        private const val CONTENT_TOP_PADDING_DP = 2
-        private const val CONTENT_BOTTOM_PADDING_DP = 2
+        private const val FIRST_SECTION_TOP_PADDING_DP = 1
+        private const val TV_SECTION_TOP_PADDING_DP = 4
+        private const val PHONE_SECTION_TOP_PADDING_DP = 3
+        private const val SECTION_BOTTOM_PADDING_DP = 0
+        private const val CONTENT_TOP_PADDING_DP = 1
+        private const val CONTENT_BOTTOM_PADDING_DP = 1
         private const val ROOT_BOTTOM_PADDING_DP = 0
         private const val PHONE_FOOTER_BOTTOM_PADDING_DP = 10
         private const val TV_VERSION_TEXT_SP = 12.5f
@@ -1191,6 +1196,11 @@ internal class SettingsPanel(
         private val CLOCK_OPTIONS = listOf(
             ClockMode.HIDDEN to "关闭",
             ClockMode.ALWAYS to "显示",
+        )
+
+        private val NET_SPEED_OPTIONS = listOf(
+            NetSpeedMode.HIDDEN to "关闭",
+            NetSpeedMode.ALWAYS to "显示",
         )
 
         private val AUTO_START_OPTIONS = listOf(
