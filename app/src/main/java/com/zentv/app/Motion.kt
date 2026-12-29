@@ -60,10 +60,9 @@ internal object Motion {
     const val CARD_FADE_IN_MS = 180L
     const val CARD_FADE_OUT_MS = 200L
 
-    /** 亮度/音量灵动药丸进出与进度条追随 */
+    /** 亮度/音量灵动药丸进出 */
     const val HUD_FADE_IN_MS = 200L
     const val HUD_FADE_OUT_MS = 220L
-    const val HUD_BAR_SMOOTH_MS = 140L
 
     /** 暂停暗幕淡入淡出 */
     const val SCRIM_FADE_MS = 240L

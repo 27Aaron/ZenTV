@@ -65,7 +65,7 @@ internal class FullscreenTouchController(
         var mode = TOUCH_IDLE
         var onLeftHalf = true
         var startBrightness = 1f
-        var startVolume = 0
+        var startVolumeFraction = 0f
         var gestureMaxVolume = 1
         var resumedOnDown = false
         var activePanelWidth = 1
@@ -130,9 +130,10 @@ internal class FullscreenTouchController(
                                             showBrightness(startBrightness)
                                         } else {
                                             gestureMaxVolume = volumeMax()
-                                            startVolume = currentVolume()
-                                            lastVolumeLevel = startVolume
-                                            showVolume(startVolume, gestureMaxVolume)
+                                            val startVol = currentVolume()
+                                            startVolumeFraction = startVol.toFloat() / gestureMaxVolume
+                                            lastVolumeLevel = startVol
+                                            showVolume(startVolumeFraction, startVol)
                                         }
                                         // 越过 slop 锁定手势时重锚起点，消除首帧突跳
                                         dragStartX = event.x
@@ -184,16 +185,17 @@ internal class FullscreenTouchController(
                                     }
                                 } else {
                                     val maxVol = gestureMaxVolume
-                                    val level = LevelGesture.volume(startVolume, activeDy, v.height, maxVol)
+                                    val fraction = LevelGesture.volumeFraction(startVolumeFraction, activeDy, v.height)
+                                    val level = (fraction * maxVol).roundToInt().coerceIn(0, maxVol)
                                     if (level != lastVolumeLevel) {
                                         val prev = lastVolumeLevel
                                         lastVolumeLevel = level
                                         applyVolume(level)
-                                        showVolume(level, maxVol)
                                         if ((level == 0 && prev > 0) || (level == maxVol && prev < maxVol)) {
                                             v.hapticTick()
                                         }
                                     }
+                                    showVolume(fraction, level)
                                 }
                             }
 
@@ -306,11 +308,12 @@ internal class FullscreenTouchController(
         )
     }
 
-    private fun showVolume(level: Int, maxVol: Int) {
+    private fun showVolume(fraction: Float, level: Int) {
+        val muted = level == 0
         levelIndicator.show(
-            if (level == 0) LevelIndicator.Kind.MUTED else LevelIndicator.Kind.VOLUME,
-            if (level == 0) "静音" else level.toString(),
-            level.toFloat() / maxVol,
+            if (muted) LevelIndicator.Kind.MUTED else LevelIndicator.Kind.VOLUME,
+            if (muted) "静音" else "${(fraction * 100f).roundToInt()}%",
+            if (muted) 0f else fraction,
         )
     }
 

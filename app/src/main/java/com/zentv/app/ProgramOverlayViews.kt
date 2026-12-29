@@ -358,9 +358,11 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         val activePreview = seekThumbFraction != null || seekReturning
         val activeFill = if (activePreview) displayedSeekFraction else progress
         val reference = liveProgress ?: if (activePreview) progress else null
+        val curR = idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis
+        val minGapPx = curR + originTickHalfWidth + ORIGIN_TICK_GAP_DP * density
 
-        // 半透明浅红保留真实直播进度（或往期回看定位时的原播放点）
-        if (reference != null && reference > activeFill + ORIGIN_TICK_THRESHOLD) {
+        // 半透明浅红保留真实直播进度（或往期回看定位时的原播放点），超出圆球半径才绘制避免露头毛刺
+        if (reference != null && w * (reference - activeFill) > curR) {
             val refWidth = (w * reference).coerceAtLeast(minFill).coerceAtMost(w)
             rect.set(0f, barTop, refWidth, barBottom)
             fillPaint.color = GHOST_FILL_COLOR
@@ -372,11 +374,11 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             fillPaint.color = BRAND_RED
             canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
         }
-        // 细白竖线常驻标出真实直播进度（定位往期节目时标出起跳前的播放位置）
+        // 细白竖线按真实像素净距避让圆球与光晕，消除近距离回退时竖线穿模进圆球
         val showRefTick = reference != null && if (activePreview) {
-            abs(activeFill - reference) > ORIGIN_TICK_THRESHOLD
+            w * abs(reference - activeFill) > minGapPx
         } else {
-            reference > activeFill + ORIGIN_TICK_THRESHOLD
+            w * (reference - activeFill) > minGapPx
         }
         if (showRefTick) {
             val tickX = (w * reference).coerceIn(
@@ -391,21 +393,20 @@ internal class ProgramProgressBar(context: Context) : View(context) {
 
         // 仅支持回看的节目显示圆球（停靠预览态隐藏）；定位态放大带柔和光晕更易瞄准
         if (activePreview || (seekable && idleThumbVisible)) {
-            val r = idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis
-            val cx = (w * activeFill).coerceIn(r, (w - r).coerceAtLeast(r))
+            val cx = (w * activeFill).coerceIn(curR, (w - curR).coerceAtLeast(curR))
             if (emphasis > 0.02f) {
                 fillPaint.color = BRAND_RED
                 fillPaint.alpha = (HALO_MAX_ALPHA * emphasis).roundToInt()
-                canvas.drawCircle(cx, cy, r + haloExpandPx * emphasis, fillPaint)
+                canvas.drawCircle(cx, cy, curR + haloExpandPx * emphasis, fillPaint)
             }
             fillPaint.color = BRAND_RED
-            canvas.drawCircle(cx, cy, r, fillPaint)
+            canvas.drawCircle(cx, cy, curR, fillPaint)
             strokePaint.color = THUMB_RING_COLOR
             strokePaint.strokeWidth = thumbRingStroke
-            canvas.drawCircle(cx, cy, r - thumbRingStroke / 2f, strokePaint)
+            canvas.drawCircle(cx, cy, curR - thumbRingStroke / 2f, strokePaint)
             strokePaint.color = THUMB_SHADOW_COLOR
             strokePaint.strokeWidth = thumbShadowStroke
-            canvas.drawCircle(cx, cy, r + thumbShadowStroke / 2f, strokePaint)
+            canvas.drawCircle(cx, cy, curR + thumbShadowStroke / 2f, strokePaint)
         }
     }
 
@@ -424,7 +425,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         const val BAR_THICKEN_RATIO = 0.45f
         const val ORIGIN_TICK_WIDTH_DP = 2f
         const val ORIGIN_TICK_HEIGHT_RATIO = 1.6f
-        const val ORIGIN_TICK_THRESHOLD = 0.008f
+        const val ORIGIN_TICK_GAP_DP = 3f
         const val EPSILON = 0.0005f
         const val SEEK_ENTER_MS = 130L
         const val SEEK_STEP_MS = 95L

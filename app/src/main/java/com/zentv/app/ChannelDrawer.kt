@@ -1409,7 +1409,10 @@ class ChannelDrawer(
                 LinearLayout.LayoutParams(
                     context.dp(PlayingBarsView.BARS_SIZE_DP),
                     context.dp(PlayingBarsView.BARS_SIZE_DP),
-                ).apply { marginStart = context.dp(PlayingBarsView.BARS_MARGIN_START_DP) },
+                ).apply {
+                    marginStart = context.dp(PlayingBarsView.BARS_MARGIN_START_DP)
+                    bottomMargin = context.dp(1)
+                },
             )
         }
 

@@ -1,6 +1,5 @@
 package com.zentv.app
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -76,7 +75,6 @@ internal class LevelIndicator(context: Context) : View(context) {
     private var kind = Kind.BRIGHTNESS
     private var value = ""
     private var displayFraction = 0f
-    private var fractionAnimator: ValueAnimator? = null
     private var showing = false
 
     private val hideRunnable = Runnable { fadeOut() }
@@ -183,32 +181,13 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
 
     /**
-     * [fraction] 控制中间红色进度：
-     * - 亮度是连续手指拖动，红条直接跟手零滞后（与右侧百分比严格同步）；
-     * - 音量是离散格位，保留 140ms 平滑追随；
-     * - 已经处于展示/入场途中时不反复取消重播 200ms 弹簧入场，消除拖动抖动。
+     * [fraction] 控制中间红色进度：亮度与音量均按 1:1 连续跟手零滞后刷新；
+     * 已经处于展示/入场途中时不反复取消重播 200ms 弹簧入场，消除拖动抖动。
      */
     fun show(kind: Kind, value: String, fraction: Float) {
-        val wasVisible = visibility == View.VISIBLE && alpha > 0.05f
-        val nextFraction = fraction.coerceIn(0f, 1f)
         this.kind = kind
         this.value = value
-
-        fractionAnimator?.cancel()
-        if (!wasVisible || kind == Kind.BRIGHTNESS) {
-            displayFraction = nextFraction
-        } else if (displayFraction != nextFraction) {
-            val startFraction = displayFraction
-            fractionAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = Motion.HUD_BAR_SMOOTH_MS
-                interpolator = Motion.FLUID_OUT
-                addUpdateListener { anim ->
-                    displayFraction = startFraction + (nextFraction - startFraction) * anim.animatedFraction
-                    invalidate()
-                }
-                start()
-            }
-        }
+        displayFraction = fraction.coerceIn(0f, 1f)
 
         handler.removeCallbacks(hideRunnable)
         if (!showing || visibility != View.VISIBLE) {
@@ -244,8 +223,6 @@ internal class LevelIndicator(context: Context) : View(context) {
         handler.removeCallbacks(hideRunnable)
         if (immediate) {
             showing = false
-            fractionAnimator?.cancel()
-            fractionAnimator = null
             animate().cancel()
             visibility = View.GONE
             alpha = 1f
@@ -260,8 +237,6 @@ internal class LevelIndicator(context: Context) : View(context) {
     fun destroy() {
         showing = false
         handler.removeCallbacksAndMessages(null)
-        fractionAnimator?.cancel()
-        fractionAnimator = null
         animate().cancel()
     }
 

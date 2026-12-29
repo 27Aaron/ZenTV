@@ -24,6 +24,13 @@ internal object LevelGesture {
         return (start + delta).coerceIn(MIN_BRIGHTNESS, 1f)
     }
 
+    /** 连续浮点音量比例（0..1），手指往上（[dyPx] 为负）变大，供音量 HUD 1:1 跟手显示 */
+    fun volumeFraction(startFraction: Float, dyPx: Float, heightPx: Int): Float {
+        if (heightPx <= 0) return startFraction.coerceIn(0f, 1f)
+        val delta = -dyPx / (heightPx * VOLUME_TRAVEL)
+        return (startFraction + delta).coerceIn(0f, 1f)
+    }
+
     fun volume(start: Int, dyPx: Float, heightPx: Int, max: Int): Int {
         if (heightPx <= 0 || max <= 0) return start.coerceIn(0, max.coerceAtLeast(0))
         val delta = -dyPx / (heightPx * VOLUME_TRAVEL) * max

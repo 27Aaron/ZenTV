@@ -727,15 +727,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         return root
     }
 
+    private fun createToastPillDrawable(): GradientDrawable =
+        roundedFill(TOAST_PILL_COLOR, dp(TOAST_PILL_RADIUS_DP).toFloat()).apply {
+            setStroke(1, TOAST_PILL_STROKE_COLOR)
+        }
+
     private fun createPillTextView(textSizeSp: Float, hPadDp: Int, vPadDp: Int): TextView =
         TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
             gravity = Gravity.CENTER
             setPadding(dp(hPadDp), dp(vPadDp), dp(hPadDp), dp(vPadDp))
-            background = roundedFill(0xE6000000.toInt(), dp(20).toFloat()).apply {
-                setStroke(dp(1).coerceAtLeast(1), 0xFF262626.toInt())
-            }
+            background = createToastPillDrawable()
             visibility = View.GONE
         }
 
@@ -2448,6 +2451,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         /** 空闲回看态连按两下右键展开右侧节目单的判定窗口（毫秒） */
         private const val DOUBLE_TAP_KEY_MS = 480L
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
+        private const val TOAST_PILL_COLOR = 0xE00E0E10.toInt()
+        private const val TOAST_PILL_STROKE_COLOR = 0x29FFFFFF
+        private const val TOAST_PILL_RADIUS_DP = 22
         private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L

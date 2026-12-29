@@ -1,7 +1,9 @@
 package com.zentv.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TypographyTest {
@@ -37,5 +39,15 @@ class TypographyTest {
         assertEquals("江苏卫视", Typography.spacing("江苏卫视"))
         assertEquals("蓝光 1080P", Typography.spacing("蓝光 1080P"))
         assertEquals("秘境之眼-2026-307", Typography.spacing("秘境之眼-2026-307"))
+    }
+
+    @Test
+    fun slashContinuesLatinRunWithoutSplittingSeasonOrFraction() {
+        val season = "2026/2027 赛季"
+        val fraction = "1/4 决赛"
+        assertTrue(Typography.isLatinRunContinuation(season, season.indexOf('/')))
+        assertTrue(Typography.isLatinRunContinuation(fraction, fraction.indexOf('/')))
+        assertFalse(Typography.isLatinRunContinuation(season, season.indexOf(' ')))
+        assertFalse(Typography.isLatinRunContinuation(season, season.indexOf('赛')))
     }
 }

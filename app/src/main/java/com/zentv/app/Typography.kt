@@ -125,10 +125,9 @@ internal object Typography {
         return SpannedString(spannable)
     }
 
-    private fun isLatinRunContinuation(text: String, index: Int): Boolean {
+    internal fun isLatinRunContinuation(text: String, index: Int): Boolean {
         val ch = text[index]
-        if (isLatinOrDigit(ch) || ch == '+' || ch == '-' || ch == ':' || ch == '.' || ch == '%') return true
-        return false
+        return isLatinOrDigit(ch) || ch == '+' || ch == '-' || ch == ':' || ch == '.' || ch == '%' || ch == '/'
     }
 
     private class LatinOpticalSpan : MetricAffectingSpan() {

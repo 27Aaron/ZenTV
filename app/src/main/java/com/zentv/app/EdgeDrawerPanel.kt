@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Shader
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -224,7 +226,24 @@ internal class EdgeDrawerPanel(
         private var swiping = false
         private var crossedCloseThreshold = false
         private var tracker: VelocityTracker? = null
-        private val edgeDividerPaint = Paint().apply { color = PANEL_EDGE_DIVIDER_COLOR }
+        private val edgeDividerPaint = Paint()
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            edgeDividerPaint.shader = if (h > 0) {
+                LinearGradient(
+                    0f,
+                    0f,
+                    0f,
+                    h.toFloat(),
+                    EDGE_DIVIDER_COLORS,
+                    EDGE_DIVIDER_STOPS,
+                    Shader.TileMode.CLAMP,
+                )
+            } else {
+                null
+            }
+        }
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             val wasSwiping = swiping
@@ -384,6 +403,8 @@ internal class EdgeDrawerPanel(
         const val CLOSE_DRAG_FRACTION = 0.25f
         /** 甩手收起速度阈值（dp/s），按屏幕密度换算 */
         const val CLOSE_FLING_VELOCITY_DP = 280f
-        const val PANEL_EDGE_DIVIDER_COLOR = 0x1FFFFFFF
+        /** 侧栏内侧 1px 纵向羽化分隔线：上下两端 12% 自然消隐 */
+        val EDGE_DIVIDER_COLORS = intArrayOf(0x00FFFFFF, 0x26FFFFFF, 0x26FFFFFF, 0x00FFFFFF)
+        val EDGE_DIVIDER_STOPS = floatArrayOf(0f, 0.12f, 0.88f, 1f)
     }
 }

@@ -58,10 +58,15 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
-    private val qualityBadgeBackground = roundedFill(QUALITY_BADGE_FILL, context.dp(5).toFloat())
-    private val statusBadgeBackground = roundedFill(QUALITY_BADGE_FILL, context.dp(5).toFloat())
-    private val liveActionBackground = roundedFill(QUALITY_BADGE_FILL, context.dp(5).toFloat())
+    private val qualityBadgeBackground = createBadgeBackground()
+    private val statusBadgeBackground = createBadgeBackground()
+    private val liveActionBackground = createBadgeBackground()
     private var lastBadgeFill: Int = QUALITY_BADGE_FILL
+
+    private fun createBadgeBackground(): GradientDrawable =
+        roundedFill(QUALITY_BADGE_FILL, context.dp(BADGE_RADIUS_DP).toFloat()).apply {
+            setStroke(1, BADGE_STROKE_COLOR)
+        }
     private val root: FrameLayout = FrameLayout(context).apply {
         isClickable = false
         isFocusable = false
@@ -1250,11 +1255,12 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
-    /** 顶部/底部文字和遮罩的不透明度；时钟不跟着变，常显时只有它留在画面上 */
+    /** 顶部/底部文字和遮罩的不透明度；常显时钟在浮层收起后平滑降至 70% 半透融入画面 */
     private fun applyInfoAlpha(alpha: Float) {
         infoAlpha = alpha
         leftHeader.alpha = alpha
         bottomBar.alpha = alpha
+        clockView.alpha = if (clockPersistent && !docked) 0.70f + 0.30f * alpha else 1f
         updateTouchInteractivity()
         if (clockPersistent) {
             val shift = barSlidePx * (1f - alpha)
@@ -1739,6 +1745,7 @@ class ProgramOverlay(private val context: Context) {
         private const val CATCHUP_BADGE_TEXT = "回看中"
         private const val GUIDE_BADGE_TEXT = "节目单"
         private const val BADGE_HEIGHT_DP = 22
+        private const val BADGE_RADIUS_DP = 6
         private const val BADGE_H_PADDING_DP = 8
         private const val STATUS_DOT_DP = 5
         private const val SUB_ROW_MIN_HEIGHT_DP = 22
@@ -1817,8 +1824,9 @@ class ProgramOverlay(private val context: Context) {
 
         private const val CLOCK_COLOR = Color.WHITE
         private const val BADGE_TEXT_COLOR = 0xFFE6E6E6.toInt()
-        private const val QUALITY_BADGE_FILL = 0xB3000000.toInt()
-        private const val QUALITY_BADGE_DOCKED_FILL = 0xFF262626.toInt()
+        private const val QUALITY_BADGE_FILL = 0xBF0E0E10.toInt()
+        private const val QUALITY_BADGE_DOCKED_FILL = 0xFF1E1E20.toInt()
+        private const val BADGE_STROKE_COLOR = 0x24FFFFFF
 
         private const val TIME_TEXT_COLOR = 0xFFD9D9D9.toInt()
         private const val NEXT_TAG_COLOR = 0xFFA6A6A6.toInt()

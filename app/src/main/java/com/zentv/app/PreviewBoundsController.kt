@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import android.widget.FrameLayout
@@ -30,7 +31,24 @@ internal class PreviewBoundsController(
     private val panelInset: () -> Int,
 ) {
     private val isTvDevice = context.isTv()
-    private val shrunkCoverBackground = roundedFill(SHRUNK_COVER_COLOR, context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat())
+    private val shrunkRadiusPx = context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat()
+    private val shrunkCoverBackground = roundedFill(SHRUNK_COVER_COLOR, shrunkRadiusPx)
+    /** 缩小预览窗暗场微高光细边（API 23+ 挂在 videoContainer.foreground，全屏 alpha = 0 零感知） */
+    private val previewBorderDrawable: GradientDrawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        GradientDrawable().apply {
+            setColor(Color.TRANSPARENT)
+            setStroke(1, PREVIEW_BORDER_COLOR)
+            alpha = 0
+        }
+    } else {
+        null
+    }
+
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            player.view.foreground = previewBorderDrawable
+        }
+    }
 
     private var previewAnimator: ValueAnimator? = null
     private var previewTargetRect: VideoRect? = null
@@ -102,7 +120,7 @@ internal class PreviewBoundsController(
         cancelAnimation()
         dragProgress = fraction
         applyInterpolatedPreviewRect(shrunkRect, fullRect, fraction)
-        setPreviewCornerRadius(context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() * (1f - fraction))
+        setPreviewCornerRadius(shrunkRadiusPx * (1f - fraction))
         setCoverContentScale(COVER_SHRUNK_SCALE + (1f - COVER_SHRUNK_SCALE) * fraction)
         return true
     }
@@ -137,7 +155,7 @@ internal class PreviewBoundsController(
         shrunk: Boolean,
         durationMs: Long,
     ) {
-        val toRadius = if (shrunk) context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f
+        val toRadius = if (shrunk) shrunkRadiusPx else 0f
         val fromRadius = previewCornerRadiusPx
         val fromScale = coverContentScale
         val toScale = if (shrunk) COVER_SHRUNK_SCALE else 1f
@@ -210,14 +228,14 @@ internal class PreviewBoundsController(
     }
 
     private fun applyPreviewStyle(shrunk: Boolean) {
-        setPreviewCornerRadius(if (shrunk) context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat() else 0f)
+        setPreviewCornerRadius(if (shrunk) shrunkRadiusPx else 0f)
         applyCoverBackground(shrunk)
         setCoverContentScale(if (shrunk) COVER_SHRUNK_SCALE else 1f)
     }
 
     private fun applyCoverBackground(shrunk: Boolean) {
         if (shrunk) {
-            shrunkCoverBackground.cornerRadius = context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat()
+            shrunkCoverBackground.cornerRadius = shrunkRadiusPx
             cover.background = shrunkCoverBackground
         } else {
             cover.setBackgroundColor(Color.BLACK)
@@ -235,6 +253,15 @@ internal class PreviewBoundsController(
     private fun setPreviewCornerRadius(radiusPx: Float) {
         previewCornerRadiusPx = radiusPx
         player.setVideoCornerRadius(radiusPx)
+        previewBorderDrawable?.let { border ->
+            border.cornerRadius = radiusPx
+            val a = if (shrunkRadiusPx > 0f) {
+                ((radiusPx / shrunkRadiusPx).coerceIn(0f, 1f) * 255f).roundToInt()
+            } else {
+                0
+            }
+            if (border.alpha != a) border.alpha = a
+        }
     }
 
     private fun applyPreviewRect(rect: VideoRect) {
@@ -281,6 +308,7 @@ internal class PreviewBoundsController(
 
     private companion object {
         const val SHRUNK_COVER_COLOR = 0xFF121212.toInt()
+        const val PREVIEW_BORDER_COLOR = 0x22FFFFFF
         const val SHRUNK_VIDEO_RADIUS_DP = 10
         const val SHRUNK_VIDEO_INNER_PAD_DP = 18
         const val SHRUNK_VIDEO_OUTER_PAD_DP = 22

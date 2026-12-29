@@ -74,9 +74,12 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
         if (w <= 0f || h <= 0f) return
         val barW = w / 5f
         val radius = barW / 2f
+        val twoPi = 2.0 * PI * phase
         for (i in 0 until 3) {
-            val angle = 2.0 * PI * phase + i * PHASE_STEP
-            val fraction = 0.25f + 0.75f * (0.5f + 0.5f * sin(angle).toFloat())
+            // 双谐波（基频 + 2 倍频）在 phase 0..1 严格无缝闭合，三柱错相并按中柱偏高包络律动
+            val wave = 0.62f * sin(twoPi + PHASE_1[i]).toFloat() + 0.38f * sin(2.0 * twoPi + PHASE_2[i]).toFloat()
+            val norm = (0.5f + 0.5f * wave).coerceIn(0f, 1f)
+            val fraction = (0.22f + 0.78f * norm) * BAR_PEAKS[i]
             val barH = (h * fraction).coerceAtLeast(barW)
             // 三根柱子和它们之间的两个间隙一样宽
             val left = i * (barW + barW)
@@ -88,8 +91,10 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
     companion object {
         const val BARS_SIZE_DP = 13
         const val BARS_MARGIN_START_DP = 8
-        private const val BARS_CYCLE_MS = 900L
-        private const val PHASE_STEP = 2.1
+        private const val BARS_CYCLE_MS = 1100L
+        private val BAR_PEAKS = floatArrayOf(0.80f, 1.0f, 0.85f)
+        private val PHASE_1 = doubleArrayOf(0.0, 1.9, 3.8)
+        private val PHASE_2 = doubleArrayOf(0.8, 3.1, 5.2)
         private val LINEAR_INTERPOLATOR = LinearInterpolator()
     }
 }

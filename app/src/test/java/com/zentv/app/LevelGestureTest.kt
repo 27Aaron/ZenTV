@@ -36,6 +36,19 @@ class LevelGestureTest {
     }
 
     @Test
+    fun volumeFractionFollowsContinuousFingerTravelAndClamps() {
+        // 连续浮点比例：上滑半程走过 0.5，下滑对称回退
+        assertEquals(0.5f, LevelGesture.volumeFraction(0f, -0.4f * 1000, 1000), 0.001f)
+        assertEquals(0.25f, LevelGesture.volumeFraction(0.5f, 0.2f * 1000, 1000), 0.001f)
+        // 两端夹在 0..1
+        assertEquals(1f, LevelGesture.volumeFraction(0.8f, -500f, 1000), 0.001f)
+        assertEquals(0f, LevelGesture.volumeFraction(0.2f, 500f, 1000), 0.001f)
+        // 0 高度不除零并保持合法范围
+        assertEquals(0.4f, LevelGesture.volumeFraction(0.4f, -100f, 0), 0.001f)
+        assertEquals(1f, LevelGesture.volumeFraction(1.5f, 0f, 0), 0.001f)
+    }
+
+    @Test
     fun systemBrightnessIsMappedIntoTheVisibleRange() {
         assertEquals(LevelGesture.MIN_BRIGHTNESS, LevelGesture.brightnessFromSystem(0), 0.001f)
         assertEquals(0.5f, LevelGesture.brightnessFromSystem(128), 0.002f)
