@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -15,6 +16,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.view.View
+import android.view.animation.LinearInterpolator
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -139,6 +141,19 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     private var targetSeekEmphasis: Float = 0f
     private var emphasisAnimator: ValueAnimator? = null
 
+    /** 拖拽/步进跨入直播 60 秒吸附区时的圆球弹性微脉冲倍率 */
+    private var snapPulseScale: Float = 1f
+    private var snapPulseAnimator: ValueAnimator? = null
+
+    /** 慢换台/切画质期间的进度条柔光流光（零每帧分配，仅在可见且加载态运行） */
+    private var loadingShimmer: Boolean = false
+    private var shimmerPhase: Float = 0f
+    private var shimmerAnimator: ValueAnimator? = null
+    private var shimmerWidthPx: Float = -1f
+    private var shimmerShader: LinearGradient? = null
+    private val shimmerMatrix = Matrix()
+    private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
     private var idleThumbVisible: Boolean = true
     private var seekable: Boolean = false
     private var trackColor: Int = TRACK_COLOR
@@ -179,6 +194,74 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         if (liveProgress == clamped) return
         liveProgress = clamped
         invalidate()
+    }
+
+    /** 跨入直播边缘吸附区时给圆球一次轻快的弹性脉冲反馈 */
+    fun pulseLiveSnap() {
+        snapPulseAnimator?.cancel()
+        snapPulseAnimator = ValueAnimator.ofFloat(1f, LIVE_SNAP_PEAK_SCALE, 1f).apply {
+            duration = LIVE_SNAP_PULSE_MS
+            interpolator = Motion.FLUID_SPRING
+            addUpdateListener { a ->
+                snapPulseScale = a.animatedValue as Float
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (snapPulseAnimator === animation) {
+                        snapPulseAnimator = null
+                        snapPulseScale = 1f
+                        invalidate()
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    /** 慢换台/切画质期间在轨道上扫过轻柔流光，无阻塞地传递连接中状态 */
+    fun setLoadingShimmer(active: Boolean) {
+        if (loadingShimmer == active) return
+        loadingShimmer = active
+        syncShimmerAnimator()
+        invalidate()
+    }
+
+    private fun syncShimmerAnimator() {
+        val shouldRun = loadingShimmer && isShown
+        if (!shouldRun) {
+            shimmerAnimator?.cancel()
+            shimmerAnimator = null
+            shimmerPhase = 0f
+            return
+        }
+        if (shimmerAnimator?.isRunning == true) return
+        shimmerPhase = 0f
+        shimmerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = SHIMMER_CYCLE_MS
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { a ->
+                shimmerPhase = a.animatedFraction
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        syncShimmerAnimator()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncShimmerAnimator()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        cancelAnimation()
     }
 
     /**
@@ -328,6 +411,12 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         seekPosAnimator = null
         emphasisAnimator?.cancel()
         emphasisAnimator = null
+        snapPulseAnimator?.cancel()
+        snapPulseAnimator = null
+        snapPulseScale = 1f
+        shimmerAnimator?.cancel()
+        shimmerAnimator = null
+        shimmerPhase = 0f
         seekReturning = false
         val target = seekThumbFraction
         if (target != null) {
@@ -358,7 +447,8 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         val activePreview = seekThumbFraction != null || seekReturning
         val activeFill = if (activePreview) displayedSeekFraction else progress
         val reference = liveProgress ?: if (activePreview) progress else null
-        val curR = idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis
+        val curR = (idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis) *
+            snapPulseScale.coerceAtLeast(MIN_SNAP_SCALE)
         val minGapPx = curR + originTickHalfWidth + ORIGIN_TICK_GAP_DP * density
 
         // 半透明浅红保留真实直播进度（或往期回看定位时的原播放点），超出圆球半径才绘制避免露头毛刺
@@ -373,6 +463,26 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             rect.set(0f, barTop, fillWidth, barBottom)
             fillPaint.color = BRAND_RED
             canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
+        }
+        if (loadingShimmer && shimmerAnimator?.isRunning == true) {
+            val bandW = w * SHIMMER_WIDTH_RATIO
+            if (shimmerWidthPx != w || shimmerShader == null) {
+                shimmerWidthPx = w
+                shimmerShader = LinearGradient(
+                    0f,
+                    0f,
+                    bandW,
+                    0f,
+                    SHIMMER_COLORS,
+                    SHIMMER_STOPS,
+                    Shader.TileMode.CLAMP,
+                ).also { shimmerPaint.shader = it }
+            }
+            val startX = -bandW + (w + bandW * 2f) * shimmerPhase
+            shimmerMatrix.setTranslate(startX, 0f)
+            shimmerShader?.setLocalMatrix(shimmerMatrix)
+            rect.set(0f, barTop, w, barBottom)
+            canvas.drawRoundRect(rect, halfH, halfH, shimmerPaint)
         }
         // 细白竖线按真实像素净距避让圆球与光晕，消除近距离回退时竖线穿模进圆球
         val showRefTick = reference != null && if (activePreview) {
@@ -394,10 +504,12 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         // 仅支持回看的节目显示圆球（停靠预览态隐藏）；定位态放大带柔和光晕更易瞄准
         if (activePreview || (seekable && idleThumbVisible)) {
             val cx = (w * activeFill).coerceIn(curR, (w - curR).coerceAtLeast(curR))
-            if (emphasis > 0.02f) {
+            val snapBoost = ((snapPulseScale - 1f) / (LIVE_SNAP_PEAK_SCALE - 1f)).coerceIn(0f, 1f)
+            val haloStrength = maxOf(emphasis, snapBoost)
+            if (haloStrength > 0.02f) {
                 fillPaint.color = BRAND_RED
-                fillPaint.alpha = (HALO_MAX_ALPHA * emphasis).roundToInt()
-                canvas.drawCircle(cx, cy, curR + haloExpandPx * emphasis, fillPaint)
+                fillPaint.alpha = (HALO_MAX_ALPHA * haloStrength).roundToInt()
+                canvas.drawCircle(cx, cy, curR + haloExpandPx * haloStrength, fillPaint)
             }
             fillPaint.color = BRAND_RED
             canvas.drawCircle(cx, cy, curR, fillPaint)
@@ -430,5 +542,12 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         const val SEEK_ENTER_MS = 130L
         const val SEEK_STEP_MS = 95L
         const val SEEK_RETURN_MS = 150L
+        const val LIVE_SNAP_PULSE_MS = 160L
+        const val LIVE_SNAP_PEAK_SCALE = 1.18f
+        const val MIN_SNAP_SCALE = 0.85f
+        const val SHIMMER_CYCLE_MS = 1200L
+        const val SHIMMER_WIDTH_RATIO = 0.30f
+        val SHIMMER_COLORS = intArrayOf(0x00FFFFFF, 0x52FFFFFF, 0x00FFFFFF)
+        val SHIMMER_STOPS = floatArrayOf(0f, 0.5f, 1f)
     }
 }

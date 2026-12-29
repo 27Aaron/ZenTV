@@ -168,6 +168,7 @@ class ProgramOverlay(private val context: Context) {
     private var seekOriginAtSec: Long = 0
     private var seekTzOffsetMs: Int = 0
     private var lastSeekEffectiveSec: Long = Long.MIN_VALUE
+    private var seekSnappedToLive: Boolean = false
     private var seekLabelCache: CharSequence = ""
     private val isTvDevice: Boolean = context.isTv()
 
@@ -245,6 +246,7 @@ class ProgramOverlay(private val context: Context) {
     private var statusPulse: ObjectAnimator? = null
 
     private val barSlidePx: Float = context.dp(BAR_SLIDE_DP).toFloat()
+    private val channelSwitchSlidePx: Float = context.dp(CHANNEL_SWITCH_SLIDE_DP).toFloat()
 
     /** 开了常显时钟时，浮层收起后每分钟对一次表；平时由 15 秒的 [tickRunnable] 顺带刷新 */
     private var clockPersistent: Boolean = false
@@ -267,6 +269,7 @@ class ProgramOverlay(private val context: Context) {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isFocusable = false
+            clipChildren = false
             if (menuIcon != null) {
                 isClickable = true
                 attachTouchPressScale(0.95f)
@@ -334,6 +337,7 @@ class ProgramOverlay(private val context: Context) {
         }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
             val badgeHeight = context.dp(BADGE_HEIGHT_DP)
             addView(
                 channelTrigger,
@@ -370,6 +374,7 @@ class ProgramOverlay(private val context: Context) {
         topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
             background = topScrim
             addView(
                 leftHeader,
@@ -607,13 +612,17 @@ class ProgramOverlay(private val context: Context) {
     /**
      * 展示浮层。
      * @param durationMs > 0 时到点自动淡出；<= 0 时常驻（例如慢换台或与侧边栏联动期间）。
+     * @param direction 全屏上下键切台方向（< 0 向上，> 0 向下，0 不做方向滑入）。
      */
     fun show(
         channel: Channel,
         qualityLabel: String = qualityName,
         loading: String? = null,
         durationMs: Long = DEFAULT_DURATION_MS,
+        direction: Int = 0,
     ) {
+        val wasShown = isShown
+        val prevPid = currentChannel?.pid
         currentChannel = channel
         qualityName = qualityLabel
         loadingHint = loading
@@ -624,7 +633,48 @@ class ProgramOverlay(private val context: Context) {
             return
         }
         reveal()
+        if (wasShown && !docked && direction != 0 && prevPid != null && prevPid != channel.pid) {
+            animateChannelSwitchMotion(direction)
+        } else {
+            resetChannelSwitchMotion()
+        }
         scheduleAutoHide(durationMs)
+    }
+
+    private fun animateChannelSwitchMotion(direction: Int) {
+        val shift = (if (direction > 0) 1f else -1f) * channelSwitchSlidePx
+        channelNameView.animate().cancel()
+        channelNameView.translationY = shift
+        channelNameView.alpha = CHANNEL_SWITCH_START_ALPHA
+        channelNameView.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(CHANNEL_SWITCH_MS)
+            .setInterpolator(Motion.FLUID_OUT)
+            .start()
+        programRow.animate().cancel()
+        if (programRow.visibility == View.VISIBLE) {
+            programRow.translationY = shift
+            programRow.alpha = CHANNEL_SWITCH_START_ALPHA
+            programRow.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(CHANNEL_SWITCH_MS)
+                .setInterpolator(Motion.FLUID_OUT)
+                .start()
+        } else {
+            programRow.translationY = 0f
+            programRow.alpha = 1f
+        }
+    }
+
+    private fun resetChannelSwitchMotion() {
+        channelNameView.animate().cancel()
+        channelNameView.translationY = 0f
+        channelNameView.alpha = 1f
+        programRow.animate().cancel()
+        programRow.translationY = 0f
+        programRow.alpha = 1f
     }
 
     fun setCutoutInsets(left: Int, top: Int, right: Int, bottom: Int) {
@@ -730,6 +780,7 @@ class ProgramOverlay(private val context: Context) {
         if (seekEndAtSec <= seekStartAtSec) return
         seekOriginAtSec = (originSec ?: catchup?.positionSec() ?: now).coerceIn(seekStartAtSec, seekEndAtSec)
         seekTzOffsetMs = TimeZone.getDefault().getOffset(seekStartAtSec * 1000L)
+        seekSnappedToLive = isNearLiveEdge(seekOriginAtSec, now)
         seekActive = true
         // 移动/拖动期间浮层不能自己淡掉；进度模式也不许无限期挂着，球冻在旧位置太久会被误提交
         handler.removeCallbacks(autoHideRunnable)
@@ -760,6 +811,7 @@ class ProgramOverlay(private val context: Context) {
             progressBar.setSeekPreview(null, animate = true)
         }
         lastSeekEffectiveSec = Long.MIN_VALUE
+        seekSnappedToLive = false
         if (isShown) {
             scheduleAutoHide(MANUAL_DURATION_MS)
             render()
@@ -805,7 +857,12 @@ class ProgramOverlay(private val context: Context) {
         seekEndAtSec = minOf(prog.startAt + prog.durationSec, now).coerceAtLeast(seekStartAtSec)
         val clamped = targetSec.coerceIn(seekStartAtSec, seekEndAtSec)
         // 快进/拖动进入直播边缘（距直播不足 60 秒）时直接吸附到直播位置，明确提示回到正常直播
-        val effective = if (isNearLiveEdge(clamped, now)) seekEndAtSec else clamped
+        val nearLive = isNearLiveEdge(clamped, now)
+        if (nearLive && !seekSnappedToLive) {
+            progressBar.pulseLiveSnap()
+        }
+        seekSnappedToLive = nearLive
+        val effective = if (nearLive) seekEndAtSec else clamped
         val fraction = ((effective - prog.startAt).toFloat() / prog.durationSec.coerceAtLeast(1L))
             .coerceIn(0f, 1f)
         progressBar.setSeekPreview(fraction, animate = animate)
@@ -1125,6 +1182,7 @@ class ProgramOverlay(private val context: Context) {
         // 提交后还钉着的圆球预览也一并清掉，别把旧档的球位带到下一次显示
         val wasSeeking = seekActive
         seekActive = false
+        seekSnappedToLive = false
         handler.removeCallbacks(seekPreviewExpiryRunnable)
         handler.removeCallbacks(seekIdleRunnable)
         progressBar.setSeekPreview(null)
@@ -1134,6 +1192,7 @@ class ProgramOverlay(private val context: Context) {
         if (!immediate && !isShown && alreadyHidden) return
         isShown = false
         stopStatusPulse()
+        resetChannelSwitchMotion()
         if (immediate) {
             // 页面退后台、停靠位放不下：整层收掉，常显时钟也一起（窗口都看不见了，不留后台计时）
             dockDragging = false
@@ -1172,6 +1231,7 @@ class ProgramOverlay(private val context: Context) {
         cancelDockAnimation()
         cancelInfoAnimation()
         stopStatusPulse()
+        resetChannelSwitchMotion()
         progressBar.cancelAnimation()
         topBar.animate().cancel()
         bottomBar.animate().cancel()
@@ -1550,8 +1610,9 @@ class ProgramOverlay(private val context: Context) {
         updateTouchInteractivity()
     }
 
-    /** 与加载封面红杠同节拍的轻量呼吸，慢换台等待时传达“正在连接”的状态 */
+    /** 与加载封面红杠同节拍的轻量呼吸，并同步在底部进度条扫过柔光流光 */
     private fun startStatusPulse() {
+        progressBar.setLoadingShimmer(true)
         val animator = statusPulse ?: ObjectAnimator.ofFloat(statusBadgeView, View.ALPHA, 1f, 0.45f).apply {
             duration = STATUS_PULSE_MS
             repeatCount = ValueAnimator.INFINITE
@@ -1565,6 +1626,7 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun stopStatusPulse() {
+        progressBar.setLoadingShimmer(false)
         statusPulse?.cancel()
         statusBadgeView.alpha = 1f
     }
@@ -1788,6 +1850,9 @@ class ProgramOverlay(private val context: Context) {
 
         private const val CHANNEL_TEXT_SP = 21f
         private const val BAR_SLIDE_DP = 12
+        private const val CHANNEL_SWITCH_SLIDE_DP = 10
+        private const val CHANNEL_SWITCH_MS = 180L
+        private const val CHANNEL_SWITCH_START_ALPHA = 0.35f
         private const val STATUS_PULSE_MS = 1200L
         private const val CLOCK_TEXT_SP = 19f
         private const val BADGE_TEXT_SP = 11.5f

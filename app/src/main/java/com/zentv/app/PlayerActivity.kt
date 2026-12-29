@@ -993,7 +993,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         // 先去后台把这一路的地址取好，140ms 后真换过去时能省掉取流这一段
         player.prefetch(channel)
         channelIndex = targetIndex
-        showProgramOverlay(channel)
+        showProgramOverlay(channel, direction = delta)
         pendingDrawerSwitchChannel = channel
         handler.removeCallbacks(drawerSwitchRunnable)
         handler.postDelayed(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
@@ -1202,10 +1202,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun switchChannel(delta: Int) {
         if (channelIndex < 0 || channels.size < 2) return
-        switchToIndex((channelIndex + delta + channels.size) % channels.size)
+        switchToIndex((channelIndex + delta + channels.size) % channels.size, direction = delta)
     }
 
-    private fun switchToIndex(targetIndex: Int) {
+    private fun switchToIndex(targetIndex: Int, direction: Int = 0) {
         val channel = channels.getOrNull(targetIndex) ?: return
         clearPendingInteractionCallbacks()
         cancelDelayedRetry()
@@ -1219,7 +1219,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             loadChannel(channel)
             return
         }
-        showProgramOverlay(channel)
+        showProgramOverlay(channel, direction = direction)
         beginSwitchHint("正在打开…")
         player.switch(channel)
     }
@@ -1448,6 +1448,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun showProgramOverlay(
         channel: Channel,
         durationMs: Long = ProgramOverlay.DEFAULT_DURATION_MS,
+        direction: Int = 0,
     ) {
         if (drawerOpen || guideOpen || drawerDragging || guideDragging) return
         hideCardIf(CardKind.TRANSIENT)
@@ -1455,6 +1456,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             channel = channel,
             qualityLabel = currentQualityName,
             durationMs = durationMs,
+            direction = direction,
         )
     }
 
