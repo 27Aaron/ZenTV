@@ -253,9 +253,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         registerBackCallback()
 
-        // 主线程只登记身份上下文，随即在后台并行预热 .so 与引擎初始化，与 UI/ExoPlayer 构建重叠
+        // 主线程只登记身份上下文，随即在后台并行预热 .so 引擎与服务器对时，与 UI/ExoPlayer 构建重叠
         CKey.prepare(applicationContext)
         CKey.prewarmAsync()
+        YspClient.prewarmServerTimeAsync()
 
         channels = Channels.all(this)
         channelPids = channels.map { it.pid }

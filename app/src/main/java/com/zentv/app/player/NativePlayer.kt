@@ -1332,10 +1332,10 @@ class NativePlayer(
         /** 滚动停下多久后开始预取：换台去抖 140 ms，留 80 ms 给它先跑 */
         private const val PREFETCH_DEBOUNCE_MS = 60L
 
-        // 直播缓冲参数：比默认 50s/2.5s 更贴合直播换台，16 MB 字节上限防回看 VOD / 4K 高码率冲垮老盒子堆内存
+        // 直播缓冲参数：收紧首帧起播阈值到 350ms 加快换台出画，保留 2s 重缓冲与 15~30s 稳态窗口及 16 MB 堆上限
         private const val LIVE_MIN_BUFFER_MS = 15_000
         private const val LIVE_MAX_BUFFER_MS = 30_000
-        private const val LIVE_PLAYBACK_BUFFER_MS = 800
+        private const val LIVE_PLAYBACK_BUFFER_MS = 350
         private const val LIVE_REBUFFER_MS = 2_000
         private const val LIVE_TARGET_BUFFER_BYTES = 16 * 1024 * 1024
     }

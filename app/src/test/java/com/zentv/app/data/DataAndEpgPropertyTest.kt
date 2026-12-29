@@ -13,7 +13,11 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.util.Random
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 数据层与节目单的属性测试：信封打包/拆包、gzip 炸弹防护、节目时间窗、
@@ -452,6 +456,52 @@ class DataAndEpgPropertyTest {
             assertEquals("https://img.example/old.jpg", ProgramGuide.snapshotUrl("p1", 3000L))
         } finally {
             field.set(ProgramGuide, prev)
+        }
+    }
+
+    @Test
+    fun yspClientPrewarmServerTimeJoinsInFlightCalibrationWithoutDuplicateFetch() {
+        val nowMs = AtomicLong(1_000L)
+        val fetchCount = AtomicInteger(0)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val expectedTime = 1_798_526_400L
+        YspClient.resetCalibrationForTest()
+        try {
+            YspClient.elapsedRealtimeMs = { nowMs.get() }
+            YspClient.checktimeFetcher = {
+                fetchCount.incrementAndGet()
+                started.countDown()
+                assertTrue(release.await(2, TimeUnit.SECONDS))
+                expectedTime
+            }
+
+            // 后台并行预热对时
+            YspClient.prewarmServerTimeAsync { task -> Thread(task).start() }
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            // 重复预热应被去重
+            YspClient.prewarmServerTimeAsync { it.run() }
+
+            // 首次 serverTime 应汇合在途预热结果，而不是再发第二次请求或回落到本地时间
+            val resolved = AtomicLong(-1L)
+            val done = CountDownLatch(1)
+            Thread {
+                resolved.set(YspClient.serverTime())
+                done.countDown()
+            }.start()
+            Thread.sleep(30)
+            assertEquals(1, fetchCount.get())
+            release.countDown()
+            assertTrue(done.await(2, TimeUnit.SECONDS))
+            assertEquals(expectedTime, resolved.get())
+            assertEquals(1, fetchCount.get())
+
+            // 10 分钟有效期内直接外推，不再触发网络请求
+            nowMs.addAndGet(5_000L)
+            assertEquals(1_798_526_405L, YspClient.serverTime())
+            assertEquals(1, fetchCount.get())
+        } finally {
+            YspClient.resetCalibrationForTest()
         }
     }
 
