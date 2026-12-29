@@ -5,7 +5,9 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -36,6 +38,7 @@ import com.zentv.app.data.ProgramGuide
 import com.zentv.app.player.IntentSanitizer
 import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -129,10 +132,8 @@ class ProgramOverlay(private val context: Context) {
         )
     }
     private val rightHeader: LinearLayout
-    private val speedGroup: LinearLayout
-    private val speedTxView: TextView
-    private val speedRxView: TextView
     private val clockView: TextView
+    private val speedView: NetSpeedView
     private val programRow: LinearLayout
     private val programTitleView: TextView
     private val programTimeView: TextView
@@ -386,76 +387,21 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        val speedSp = if (isTvDevice) TV_SPEED_TEXT_SP else PHONE_SPEED_TEXT_SP
-        val speedTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        val rowGapPx = context.dp(if (isTvDevice) TV_SPEED_ROW_GAP_DP else PHONE_SPEED_ROW_GAP_DP)
-        val arrowCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(
-                context.singleLineText(speedSp, SPEED_TX_ARROW_COLOR).apply {
-                    typeface = speedTypeface
-                    text = "↑"
-                    setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
-                },
-            )
-            addView(
-                context.singleLineText(speedSp, SPEED_RX_ARROW_COLOR).apply {
-                    typeface = speedTypeface
-                    text = "↓"
-                    setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = rowGapPx },
-            )
-        }
-        speedTxView = context.singleLineText(speedSp, SPEED_TX_COLOR).apply {
-            typeface = speedTypeface
-            fontFeatureSettings = "tnum"
-            gravity = Gravity.END
-            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
-        }
-        speedRxView = context.singleLineText(speedSp, SPEED_RX_COLOR).apply {
-            typeface = speedTypeface
-            fontFeatureSettings = "tnum"
-            gravity = Gravity.END
-            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
-        }
-        val valueCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
-            addView(speedTxView)
-            addView(
-                speedRxView,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = rowGapPx },
-            )
-        }
-        // 仿安卓状态栏紧凑双行叠排（上行在上、下行在下）：左列对齐箭头、右列齐平单位，
-        // 总高度齐平时钟、宽度收窄至单行三分之一，不再压住右上角台标
-        speedGroup = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = if (speedSupported) View.VISIBLE else View.GONE
-            addView(
-                arrowCol,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { marginEnd = context.dp(SPEED_ARROW_GAP_DP) },
-            )
-            addView(valueCol)
-        }
-
         clockView = context.singleLineText(CLOCK_TEXT_SP, CLOCK_COLOR).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        }
+
+        // 仿安卓状态栏紧凑双行叠排（上行在上、下行在下），画布直绘精确对齐时钟字面高度，
+        // 并放在时钟右侧；预留常规带宽防数字跳动引起左侧时钟左右晃动
+        speedView = NetSpeedView(
+            context = context,
+            clockSp = CLOCK_TEXT_SP,
+            speedSp = if (isTvDevice) TV_SPEED_TEXT_SP else PHONE_SPEED_TEXT_SP,
+        ).apply {
+            visibility = if (speedSupported) View.VISIBLE else View.GONE
             addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-                if (right - left != oldRight - oldLeft && speedPersistent && !clockPersistent && infoAlpha < 1f) {
+                if (right - left != oldRight - oldLeft && clockPersistent && !speedPersistent && infoAlpha < 1f) {
                     applyInfoAlpha(infoAlpha)
                 }
             }
@@ -466,20 +412,20 @@ class ProgramOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             addView(
-                speedGroup,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    marginEnd = speedGapPx
-                },
-            )
-            addView(
                 clockView,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
+            )
+            addView(
+                speedView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginStart = speedGapPx
+                },
             )
         }
 
@@ -825,8 +771,8 @@ class ProgramOverlay(private val context: Context) {
         leftHeader.translationY = 0f
         bottomBar.translationY = 0f
         clockView.translationY = 0f
-        speedGroup.translationY = 0f
-        speedGroup.translationX = 0f
+        clockView.translationX = 0f
+        speedView.translationY = 0f
         clockPersistent = clock
         speedPersistent = speed
         if (hasPersistentHeader) {
@@ -1339,8 +1285,8 @@ class ProgramOverlay(private val context: Context) {
             leftHeader.translationY = 0f
             bottomBar.translationY = 0f
             clockView.translationY = 0f
-            speedGroup.translationY = 0f
-            speedGroup.translationX = 0f
+            clockView.translationX = 0f
+            speedView.translationY = 0f
             root.animate().cancel()
             root.alpha = 0f
             root.visibility = View.GONE
@@ -1399,8 +1345,8 @@ class ProgramOverlay(private val context: Context) {
         } else if (!wasShown || root.alpha < 1f) {
             leftHeader.translationY = 0f
             clockView.translationY = 0f
-            speedGroup.translationY = 0f
-            speedGroup.translationX = 0f
+            clockView.translationX = 0f
+            speedView.translationY = 0f
             if (!wasShown) {
                 topBar.translationY = -barSlidePx
                 bottomBar.translationY = barSlidePx
@@ -1467,7 +1413,7 @@ class ProgramOverlay(private val context: Context) {
             else -> alpha
         }
         if (speedSupported) {
-            speedGroup.alpha = when {
+            speedView.alpha = when {
                 speedPersistent && !docked -> 0.70f + 0.30f * alpha
                 speedPersistent -> 1f
                 else -> alpha
@@ -1479,19 +1425,20 @@ class ProgramOverlay(private val context: Context) {
             leftHeader.translationY = -shift
             bottomBar.translationY = shift
             clockView.translationY = if (clockPersistent) 0f else -shift
+            // 仅开时间常显、未开网速常显时，浮层淡出过程把时钟平滑滑回最右上角原位，不悬空留白；
+            // 仅开网速常显或两者同开时时钟与网速各就其位（左时间、右网速）
+            clockView.translationX = if (clockPersistent && !speedPersistent && speedSupported) {
+                (speedView.width + speedGapPx) * (1f - alpha)
+            } else {
+                0f
+            }
             if (speedSupported) {
-                speedGroup.translationY = if (speedPersistent) 0f else -shift
-                // 仅开网速常显、未开时间常显时，浮层淡出过程把网速平滑滑到最右上角时钟位，不悬空留白
-                speedGroup.translationX = if (speedPersistent && !clockPersistent) {
-                    (clockView.width + speedGapPx) * (1f - alpha)
-                } else {
-                    0f
-                }
+                speedView.translationY = if (speedPersistent) 0f else -shift
             }
         } else {
             clockView.translationY = 0f
-            speedGroup.translationY = 0f
-            speedGroup.translationX = 0f
+            clockView.translationX = 0f
+            speedView.translationY = 0f
         }
         if (topBar.background === topScrim) {
             topScrim.alpha = (dockScrimAlpha * alpha).roundToInt()
@@ -1827,19 +1774,16 @@ class ProgramOverlay(private val context: Context) {
     private fun renderSpeed() {
         if (!speedSupported) return
         if (!speedMeter.sampleRates()) {
-            speedGroup.visibility = View.GONE
+            speedView.visibility = View.GONE
             return
         }
-        if (speedGroup.visibility != View.VISIBLE) speedGroup.visibility = View.VISIBLE
+        if (speedView.visibility != View.VISIBLE) speedView.visibility = View.VISIBLE
         val txText = NetSpeedMeter.formatRate(speedMeter.txBytesPerSec)
         val rxText = NetSpeedMeter.formatRate(speedMeter.rxBytesPerSec)
-        if (renderedTxText != txText) {
+        if (renderedTxText != txText || renderedRxText != rxText) {
             renderedTxText = txText
-            speedTxView.text = txText
-        }
-        if (renderedRxText != rxText) {
             renderedRxText = rxText
-            speedRxView.text = rxText
+            speedView.setSpeeds(txText, rxText)
         }
     }
 
@@ -2000,6 +1944,134 @@ class ProgramOverlay(private val context: Context) {
         return sb
     }
 
+    /**
+     * 仿安卓状态栏紧凑双行网速视图（上行在上、下行在下）：
+     * - 画布直绘并将双行字面高度精确对齐左侧时钟 [CLOCK_TEXT_SP] 的数字字高，彻底消除 TextView 行框留白；
+     * - 矢量细线绘制 `↑`/`↓` 箭头，笔画粗细与 `sans-serif-medium` 等宽数字协调一致；
+     * - 预留 `888 KB/s` / `9.9 MB/s` 常规宽度，数值每秒变化时不触发重排、左侧时钟稳如磐石不晃动。
+     */
+    private class NetSpeedView(
+        context: Context,
+        clockSp: Float,
+        speedSp: Float,
+    ) : View(context) {
+        private val dm = context.resources.displayMetrics
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, speedSp, dm)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            fontFeatureSettings = "tnum"
+            textAlign = Paint.Align.RIGHT
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        }
+        private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        }
+        private val viewHeightPx: Int
+        private val rowCapH: Float
+        private val txBaselineY: Float
+        private val rxBaselineY: Float
+        private val arrowHalfH: Float
+        private val arrowWing: Float
+        private val arrowCenterX: Float
+        private val arrowBlockWidth: Float
+        private val reservedValueWidth: Float
+
+        private var txText: String = "0 KB/s"
+        private var rxText: String = "0 KB/s"
+        private var desiredWidthPx: Int = 0
+
+        init {
+            val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, clockSp, dm)
+            }
+            val clockFm = clockPaint.fontMetrics
+            val bounds = Rect()
+            clockPaint.getTextBounds("88:88", 0, 5, bounds)
+            viewHeightPx = ceil(clockFm.descent - clockFm.ascent).toInt().coerceAtLeast(1)
+            val clockInkTop = -clockFm.ascent + bounds.top
+            val clockInkBottom = -clockFm.ascent + bounds.bottom
+            val clockCapH = bounds.height().toFloat()
+
+            textPaint.getTextBounds("88", 0, 2, bounds)
+            rowCapH = bounds.height().toFloat()
+            val rowTopOffset = -bounds.top.toFloat()
+            val minGapPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, SPEED_MIN_ROW_GAP_DP, dm)
+            val span = maxOf(clockCapH, rowCapH * 2f + minGapPx)
+            val centerY = (clockInkTop + clockInkBottom) / 2f
+            txBaselineY = (centerY - span / 2f) + rowTopOffset
+            rxBaselineY = centerY + span / 2f
+
+            val strokeW = maxOf(dm.density * 1.05f, rowCapH * 0.145f)
+            arrowPaint.strokeWidth = strokeW
+            arrowHalfH = rowCapH * 0.43f
+            arrowWing = arrowHalfH * 0.68f
+            arrowCenterX = arrowWing + strokeW * 0.5f
+            val arrowGapPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, SPEED_ARROW_GAP_DP, dm)
+            arrowBlockWidth = arrowCenterX * 2f + arrowGapPx
+            reservedValueWidth = maxOf(
+                textPaint.measureText("888 KB/s"),
+                textPaint.measureText("9.9 MB/s"),
+            )
+            desiredWidthPx = computeWidth()
+        }
+
+        fun setSpeeds(tx: String, rx: String) {
+            if (txText == tx && rxText == rx) return
+            txText = tx
+            rxText = rx
+            val nextWidth = computeWidth()
+            if (nextWidth != desiredWidthPx) {
+                desiredWidthPx = nextWidth
+                requestLayout()
+            }
+            invalidate()
+        }
+
+        private fun computeWidth(): Int {
+            val valueW = maxOf(
+                reservedValueWidth,
+                textPaint.measureText(txText),
+                textPaint.measureText(rxText),
+            )
+            return ceil(arrowBlockWidth + valueW).toInt()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(
+                resolveSize(desiredWidthPx, widthMeasureSpec),
+                resolveSize(viewHeightPx, heightMeasureSpec),
+            )
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val rightX = width.toFloat()
+            drawArrow(canvas, arrowCenterX, txBaselineY - rowCapH * 0.5f, up = true, SPEED_TX_ARROW_COLOR)
+            textPaint.color = SPEED_TX_COLOR
+            canvas.drawText(txText, rightX, txBaselineY, textPaint)
+
+            drawArrow(canvas, arrowCenterX, rxBaselineY - rowCapH * 0.5f, up = false, SPEED_RX_ARROW_COLOR)
+            textPaint.color = SPEED_RX_COLOR
+            canvas.drawText(rxText, rightX, rxBaselineY, textPaint)
+        }
+
+        private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, up: Boolean, color: Int) {
+            arrowPaint.color = color
+            val topY = cy - arrowHalfH
+            val botY = cy + arrowHalfH
+            canvas.drawLine(cx, topY, cx, botY, arrowPaint)
+            if (up) {
+                canvas.drawLine(cx - arrowWing, topY + arrowWing, cx, topY, arrowPaint)
+                canvas.drawLine(cx + arrowWing, topY + arrowWing, cx, topY, arrowPaint)
+            } else {
+                canvas.drawLine(cx - arrowWing, botY - arrowWing, cx, botY, arrowPaint)
+                canvas.drawLine(cx + arrowWing, botY - arrowWing, cx, botY, arrowPaint)
+            }
+        }
+    }
+
     companion object {
         const val DEFAULT_DURATION_MS = 4500L
         const val MANUAL_DURATION_MS = 5000L
@@ -2055,13 +2127,12 @@ class ProgramOverlay(private val context: Context) {
         private const val CHANNEL_SWITCH_START_ALPHA = 0.35f
         private const val STATUS_PULSE_MS = 1200L
         private const val CLOCK_TEXT_SP = 19f
-        private const val TV_SPEED_TEXT_SP = 11.5f
-        private const val PHONE_SPEED_TEXT_SP = 10.5f
-        private const val SPEED_ARROW_GAP_DP = 4
-        private const val TV_SPEED_ROW_GAP_DP = 2
-        private const val PHONE_SPEED_ROW_GAP_DP = 1
-        private const val TV_SPEED_CLOCK_GAP_DP = 14
-        private const val PHONE_SPEED_CLOCK_GAP_DP = 12
+        private const val TV_SPEED_TEXT_SP = 9.2f
+        private const val PHONE_SPEED_TEXT_SP = 8.8f
+        private const val SPEED_MIN_ROW_GAP_DP = 1.8f
+        private const val SPEED_ARROW_GAP_DP = 3.5f
+        private const val TV_SPEED_CLOCK_GAP_DP = 12
+        private const val PHONE_SPEED_CLOCK_GAP_DP = 10
         private const val BADGE_TEXT_SP = 11.5f
         private const val PROGRAM_TEXT_SP = 18f
         private const val TIME_TEXT_SP = 15f
