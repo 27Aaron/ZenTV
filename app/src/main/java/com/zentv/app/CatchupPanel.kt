@@ -250,7 +250,12 @@ internal class CatchupPanel(
     fun setVisible(visible: Boolean) {
         isVisible = visible
         root.visibility = if (visible) View.VISIBLE else View.GONE
-        if (!visible) pendingAlignDayTop = null
+        if (!visible) {
+            pendingAlignDayTop = null
+            listView.animate().cancel()
+            listView.translationX = 0f
+            listView.alpha = 1f
+        }
         syncVisiblePlayingBars()
     }
 
@@ -266,6 +271,9 @@ internal class CatchupPanel(
     fun destroy() {
         isVisible = false
         root.visibility = View.GONE
+        listView.animate().cancel()
+        listView.translationX = 0f
+        listView.alpha = 1f
         for (i in 0 until listView.childCount) {
             val child = listView.getChildAt(i)
             if (selectOnTap) {
@@ -496,7 +504,21 @@ internal class CatchupPanel(
         )
         if (target < 0) return false
         setFocus(target, smooth = false, alignDayHeaderTop = true)
+        animateDayFlip(delta)
         return true
+    }
+
+    private fun animateDayFlip(delta: Int) {
+        listView.animate().cancel()
+        val shift = (if (delta > 0) 1 else -1) * context.dp(DAY_FLIP_SHIFT_DP).toFloat()
+        listView.translationX = shift
+        listView.alpha = DAY_FLIP_START_ALPHA
+        listView.animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(DAY_FLIP_MS)
+            .setInterpolator(Motion.FLUID_OUT)
+            .start()
     }
 
     /** 确定键/点击：直播行回到直播，节目行从片头开始回看；不可选行没有反应 */
@@ -855,6 +877,9 @@ internal class CatchupPanel(
         private const val TYPE_ROW = 1
         private const val EDGE_FADE_DP = 18
         private const val FOCUS_SCROLL_MS = 120
+        private const val DAY_FLIP_SHIFT_DP = 14
+        private const val DAY_FLIP_START_ALPHA = 0.65f
+        private const val DAY_FLIP_MS = 180L
         private const val FOCUS_BG_RADIUS_DP = 8
         private const val FOCUS_BG = 0x2EFFFFFF
         private const val FOCUS_STROKE = 0x4DFFFFFF

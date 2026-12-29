@@ -1,18 +1,21 @@
 package com.zentv.app
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.roundToInt
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.AutoStartMode
 import com.zentv.app.data.ClockMode
@@ -72,13 +75,17 @@ internal class SettingsPanel(
     private val isTvDevice = context.isTv()
     private val measurePaint = Paint()
     private val edgeFade = BlackEdgeFadeHelper(context.dp(EDGE_FADE_DP))
-    /** TV 端焦点选项格共用的圆角胶囊框：仅赋给当前 focused 格，切勿多格共享 */
-    private val tvFocusDrawable: GradientDrawable? = if (isTvDevice) {
-        roundedFill(Color.TRANSPARENT, context.dp(FOCUS_BG_RADIUS_DP).toFloat())
+    /** TV 端浮游圆角胶囊焦点框：跨格时平滑飞向目标格并融合底色/描边，按确定时轻弹确认脉冲，零 requestLayout */
+    private val tvFocusPill: FocusPillView? = if (isTvDevice) {
+        FocusPillView(
+            context,
+            cornerRadiusPx = context.dp(FOCUS_BG_RADIUS_DP).toFloat(),
+            strokeWidthPx = context.dp(1).coerceAtLeast(1).toFloat(),
+        )
     } else {
         null
     }
-    private val focusStrokePx: Int = context.dp(1).coerceAtLeast(1)
+    private val focusRectScratch = RectF()
 
     private val content = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -89,6 +96,27 @@ internal class SettingsPanel(
             context.dp(CONTENT_TOP_PADDING_DP),
             context.dp(CONTENT_H_PADDING_DP),
             context.dp(CONTENT_BOTTOM_PADDING_DP),
+        )
+    }
+
+    private val scrollHost = FrameLayout(context).apply {
+        clipChildren = false
+        clipToPadding = false
+        tvFocusPill?.let { pill ->
+            addView(
+                pill,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+        addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
         )
     }
 
@@ -110,7 +138,7 @@ internal class SettingsPanel(
         overScrollMode = View.OVER_SCROLL_NEVER
         isFocusable = false
         addView(
-            content,
+            scrollHost,
             ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -171,6 +199,11 @@ internal class SettingsPanel(
         )
         scrollView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (isVisible) scrollToFocused()
+        }
+        content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (isVisible && isTvDevice && !cursorOnTab && tvFocusPill?.isMoving != true) {
+                syncFocusPill(animate = false)
+            }
         }
         // 一行三项：面板窄（小屏手机横屏）时统一缩一档字号，宽窄只影响字号
         root.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
@@ -318,14 +351,19 @@ internal class SettingsPanel(
     /** 光标走到行头/行尾或最底行再按方向键时，轻弹一下再回位，告知用户已到边界 */
     private fun nudgeFocusedCell(dx: Float, dy: Float) {
         val target = cells.getOrNull(focusedIndex)?.root ?: return
-        target.animate().cancel()
-        target.animate()
+        nudgeView(target, dx, dy)
+        tvFocusPill?.let { nudgeView(it, dx, dy) }
+    }
+
+    private fun nudgeView(view: View, dx: Float, dy: Float) {
+        view.animate().cancel()
+        view.animate()
             .translationX(dx)
             .translationY(dy)
             .setDuration(BOUNDARY_OUT_MS)
             .setInterpolator(Motion.FLUID_OUT)
             .withEndAction {
-                target.animate()
+                view.animate()
                     .translationX(0f)
                     .translationY(0f)
                     .setDuration(BOUNDARY_BACK_MS)
@@ -352,7 +390,8 @@ internal class SettingsPanel(
         // 「检查更新」是命令，不是选项：按一下执行，页面留着；再按一下还是执行，不收起侧边栏
         if (entry is SettingsEntry.Update) {
             root.hapticConfirm()
-            updateCellStates()
+            tvFocusPill?.pulseConfirm()
+            updateCellStates(animateCursor = true)
             onSelected(entry)
             return
         }
@@ -362,7 +401,8 @@ internal class SettingsPanel(
         }
         markActive(entry)
         root.hapticConfirm()
-        updateCellStates()
+        tvFocusPill?.pulseConfirm()
+        updateCellStates(animateCursor = true)
         onSelected(entry)
     }
 
@@ -577,21 +617,10 @@ internal class SettingsPanel(
         for ((index, cell) in cells.withIndex()) {
             val entry = entries.getOrNull(index) ?: continue
             // 清晰分离「遥控器焦点」与「当前生效」：
-            // 聚焦未生效 = 灰白胶囊框 + 纯白粗体 + 红底杠；聚焦已生效 = 暗红胶囊框 + 红粗体 + 红底杠；
+            // 聚焦未生效 = 灰白浮游胶囊框 + 纯白粗体 + 红底杠；聚焦已生效 = 暗红浮游胶囊框 + 红粗体 + 红底杠；
             // 未聚焦已生效 = 透明底 + 红常规字
             val focused = index == nextIndex
             val active = isActive(entry)
-            if (isTvDevice) {
-                if (focused) {
-                    tvFocusDrawable?.apply {
-                        setColor(if (active) FOCUS_ACTIVE_BG else FOCUS_BG)
-                        setStroke(focusStrokePx, if (active) FOCUS_ACTIVE_STROKE else FOCUS_STROKE)
-                    }
-                    if (cell.root.background !== tvFocusDrawable) cell.root.background = tvFocusDrawable
-                } else if (cell.root.background != null) {
-                    cell.root.background = null
-                }
-            }
             val color = if (active) BRAND_RED else Color.WHITE
             val detailColor = when {
                 active -> BRAND_RED
@@ -640,6 +669,52 @@ internal class SettingsPanel(
                 bar.visibility = View.INVISIBLE
             }
         }
+        if (isTvDevice) {
+            syncFocusPill(animate = animateCursor)
+        }
+    }
+
+    private fun syncFocusPill(animate: Boolean) {
+        val pill = tvFocusPill ?: return
+        if (cursorOnTab || !isVisible) {
+            pill.setPillVisible(false, animate = animate && isVisible)
+            return
+        }
+        val cell = cells.getOrNull(focusedIndex) ?: run {
+            pill.setPillVisible(false, animate = false)
+            return
+        }
+        val entry = entries.getOrNull(focusedIndex) ?: return
+        val active = isActive(entry)
+        val fillColor = if (active) FOCUS_ACTIVE_BG else FOCUS_BG
+        val strokeColor = if (active) FOCUS_ACTIVE_STROKE else FOCUS_STROKE
+        if (!rectInContent(cell.root, focusRectScratch)) {
+            cell.root.post { if (isVisible && !cursorOnTab) syncFocusPill(animate = false) }
+            return
+        }
+        val wasHidden = !pill.isPillVisible
+        pill.moveTo(
+            target = focusRectScratch,
+            fillColor = fillColor,
+            strokeColor = strokeColor,
+            animate = animate && !wasHidden,
+        )
+        pill.setPillVisible(true, animate = animate && wasHidden)
+    }
+
+    private fun rectInContent(view: View, out: RectF): Boolean {
+        if (view.width <= 0 || view.height <= 0) return false
+        var left = 0f
+        var top = 0f
+        var current: View? = view
+        while (current != null && current !== content) {
+            left += current.left
+            top += current.top
+            current = current.parent as? View
+        }
+        if (current !== content) return false
+        out.set(left, top, left + view.width, top + view.height)
+        return true
     }
 
     private fun mainLabelOf(entry: SettingsEntry): CharSequence = when (entry) {
@@ -667,6 +742,7 @@ internal class SettingsPanel(
 
     fun destroy() {
         root.animate().cancel()
+        tvFocusPill?.cancelAnimations()
         for (cell in cells) cancelCellAnimations(cell)
         for (cell in cellPool) cancelCellAnimations(cell)
         updateCell?.let { cancelCellAnimations(it) }
@@ -682,9 +758,9 @@ internal class SettingsPanel(
     }
 
     private fun recycleCells() {
+        tvFocusPill?.reset()
         for (cell in cells) {
             cancelCellAnimations(cell)
-            if (isTvDevice && cell.root.background != null) cell.root.background = null
             cell.root.setOnClickListener(null)
             // 格子还挂在上一轮的横向行里，不摘下来下次 addView 会报「已经有父容器」
             (cell.root.parent as? ViewGroup)?.removeView(cell.root)
@@ -853,7 +929,198 @@ internal class SettingsPanel(
         return top
     }
 
+    /**
+     * 设置页电视端浮游焦点胶囊：单视图 Canvas 绘制，跨行/跨列平滑插值位置、尺寸与 ARGB 色彩，
+     * 既保证 1/3 列宽与整行「检查更新」切换时圆角零变形，又全程零 requestLayout。
+     */
+    private class FocusPillView(
+        context: Context,
+        private val cornerRadiusPx: Float,
+        private val strokeWidthPx: Float,
+    ) : View(context) {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokeWidthPx
+        }
+        private val drawRect = RectF()
+        private var curLeft = 0f
+        private var curTop = 0f
+        private var curRight = 0f
+        private var curBottom = 0f
+        private var curFill = Color.TRANSPARENT
+        private var curStroke = Color.TRANSPARENT
+        private var positioned = false
+        private var pillVisible = false
+        private var visibilityAlpha = 0f
+        private var visibilityScale = FOCUS_HIDDEN_SCALE
+        private var pulseScale = 1f
+        private var moveAnimator: ValueAnimator? = null
+        private var visibilityAnimator: ValueAnimator? = null
+        private var pulseAnimator: ValueAnimator? = null
+
+        val isPillVisible: Boolean get() = pillVisible
+        val isMoving: Boolean get() = moveAnimator?.isRunning == true
+
+        fun moveTo(target: RectF, fillColor: Int, strokeColor: Int, animate: Boolean) {
+            moveAnimator?.cancel()
+            if (!positioned || !animate || width <= 0) {
+                curLeft = target.left
+                curTop = target.top
+                curRight = target.right
+                curBottom = target.bottom
+                curFill = fillColor
+                curStroke = strokeColor
+                positioned = true
+                invalidate()
+                return
+            }
+            val l0 = curLeft
+            val t0 = curTop
+            val r0 = curRight
+            val b0 = curBottom
+            val f0 = curFill
+            val s0 = curStroke
+            val dl = target.left - l0
+            val dt = target.top - t0
+            val dr = target.right - r0
+            val db = target.bottom - b0
+            if (dl == 0f && dt == 0f && dr == 0f && db == 0f && f0 == fillColor && s0 == strokeColor) return
+            moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = FOCUS_GLIDE_MS
+                interpolator = Motion.FLUID_SPRING
+                addUpdateListener { anim ->
+                    val f = anim.animatedFraction
+                    curLeft = l0 + dl * f
+                    curTop = t0 + dt * f
+                    curRight = r0 + dr * f
+                    curBottom = b0 + db * f
+                    val cf = f.coerceIn(0f, 1f)
+                    curFill = blendArgb(f0, fillColor, cf)
+                    curStroke = blendArgb(s0, strokeColor, cf)
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        fun setPillVisible(visible: Boolean, animate: Boolean) {
+            if (pillVisible == visible && visibilityAnimator?.isRunning != true) return
+            pillVisible = visible
+            visibilityAnimator?.cancel()
+            val targetAlpha = if (visible) 1f else 0f
+            val targetScale = if (visible) 1f else FOCUS_HIDDEN_SCALE
+            if (!animate) {
+                visibilityAlpha = targetAlpha
+                visibilityScale = targetScale
+                invalidate()
+                return
+            }
+            val a0 = visibilityAlpha
+            val s0 = visibilityScale
+            visibilityAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = Motion.INDICATOR_FADE_MS
+                interpolator = Motion.FLUID_OUT
+                addUpdateListener { anim ->
+                    val f = anim.animatedFraction
+                    visibilityAlpha = a0 + (targetAlpha - a0) * f
+                    visibilityScale = s0 + (targetScale - s0) * f
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        fun pulseConfirm() {
+            if (!positioned || !pillVisible) return
+            pulseAnimator?.cancel()
+            pulseAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = FOCUS_CONFIRM_PULSE_MS
+                interpolator = Motion.FLUID_IN_OUT
+                addUpdateListener { anim ->
+                    val f = anim.animatedFraction
+                    pulseScale = when {
+                        f < 0.35f -> 1f - 0.028f * (f / 0.35f)
+                        f < 0.72f -> 0.972f + 0.044f * ((f - 0.35f) / 0.37f)
+                        else -> 1.016f - 0.016f * ((f - 0.72f) / 0.28f)
+                    }
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        fun reset() {
+            cancelAnimations()
+            positioned = false
+            pillVisible = false
+            visibilityAlpha = 0f
+            visibilityScale = FOCUS_HIDDEN_SCALE
+            pulseScale = 1f
+            translationX = 0f
+            translationY = 0f
+            invalidate()
+        }
+
+        fun cancelAnimations() {
+            animate().cancel()
+            moveAnimator?.cancel()
+            moveAnimator = null
+            visibilityAnimator?.cancel()
+            visibilityAnimator = null
+            pulseAnimator?.cancel()
+            pulseAnimator = null
+        }
+
+        override fun onDetachedFromWindow() {
+            cancelAnimations()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (!positioned || visibilityAlpha <= 0.01f) return
+            val w = curRight - curLeft
+            val h = curBottom - curTop
+            if (w <= 0f || h <= 0f) return
+            val scale = visibilityScale * pulseScale
+            val cx = (curLeft + curRight) / 2f
+            val cy = (curTop + curBottom) / 2f
+            val halfW = (w * scale) / 2f
+            val halfH = (h * scale) / 2f
+            val halfStroke = strokeWidthPx / 2f
+            drawRect.set(
+                cx - halfW + halfStroke,
+                cy - halfH + halfStroke,
+                cx + halfW - halfStroke,
+                cy + halfH - halfStroke,
+            )
+            fillPaint.color = scaleAlpha(curFill, visibilityAlpha)
+            canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, fillPaint)
+            strokePaint.color = scaleAlpha(curStroke, visibilityAlpha)
+            canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, strokePaint)
+        }
+    }
+
     companion object {
+        private const val FOCUS_GLIDE_MS = 200L
+        private const val FOCUS_CONFIRM_PULSE_MS = 180L
+        private const val FOCUS_HIDDEN_SCALE = 0.96f
+
+        private fun blendArgb(from: Int, to: Int, fraction: Float): Int {
+            val a = (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * fraction).roundToInt()
+            val r = (Color.red(from) + (Color.red(to) - Color.red(from)) * fraction).roundToInt()
+            val g = (Color.green(from) + (Color.green(to) - Color.green(from)) * fraction).roundToInt()
+            val b = (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * fraction).roundToInt()
+            return Color.argb(a, r, g, b)
+        }
+
+        private fun scaleAlpha(color: Int, factor: Float): Int =
+            Color.argb(
+                (Color.alpha(color) * factor).roundToInt().coerceIn(0, 255),
+                Color.red(color),
+                Color.green(color),
+                Color.blue(color),
+            )
         private const val EDGE_FADE_DP = 18
         private const val COLUMNS_PER_ROW = 3
         private const val OPTION_TEXT_SP = 18f

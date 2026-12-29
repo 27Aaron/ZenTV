@@ -876,6 +876,16 @@ class ChannelDrawer(
             settingsPanel.selectFocused()
         } else {
             val ch = focusedChannel() ?: return
+            centerFocusFrame?.let { frame ->
+                frame.scaleX = 0.975f
+                frame.scaleY = 0.975f
+                frame.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(Motion.PRESS_UP_MS)
+                    .setInterpolator(Motion.FLUID_SPRING)
+                    .start()
+            }
             close()
             onChannelSelected(ch)
         }
@@ -933,7 +943,11 @@ class ChannelDrawer(
             count = count,
             allowCircular = count >= MIN_CIRCULAR_ITEMS,
             maxFocusOffset = maxTvFocusOffset(),
-        ) ?: return
+        )
+        if (step == null) {
+            bumpWheelEdge(delta)
+            return
+        }
         val focusMoved = step.focusOffset != focusSlotOffset
         centerChannelIndex = step.centerIndex
         focusSlotOffset = step.focusOffset
@@ -963,6 +977,40 @@ class ChannelDrawer(
             updateFocusFramePosition(animate = true, durationMs = slideDurationMs)
         }
         onChannelPreview(target)
+    }
+
+    /** 非环形小收藏列表按到首尾尽头时的轻阻尼回弹，与设置页边界反馈统一物理语言 */
+    private fun bumpWheelEdge(delta: Int) {
+        val bumpPx = -delta * context.dp(WHEEL_EDGE_BUMP_DP).toFloat()
+        wheelTrack.animate().setUpdateListener(null).cancel()
+        wheelTrack.animate()
+            .translationY(bumpPx)
+            .setDuration(WHEEL_EDGE_OUT_MS)
+            .setInterpolator(Motion.FLUID_OUT)
+            .withEndAction {
+                wheelTrack.animate()
+                    .translationY(0f)
+                    .setDuration(WHEEL_EDGE_BACK_MS)
+                    .setInterpolator(Motion.FLUID_SPRING)
+                    .start()
+            }
+            .start()
+        centerFocusFrame?.let { frame ->
+            val restY = focusSlotOffset * rowHeightPx().toFloat()
+            frame.animate().setUpdateListener(null).cancel()
+            frame.animate()
+                .translationY(restY + bumpPx)
+                .setDuration(WHEEL_EDGE_OUT_MS)
+                .setInterpolator(Motion.FLUID_OUT)
+                .withEndAction {
+                    frame.animate()
+                        .translationY(restY)
+                        .setDuration(WHEEL_EDGE_BACK_MS)
+                        .setInterpolator(Motion.FLUID_SPRING)
+                        .start()
+                }
+                .start()
+        }
     }
 
     private fun shiftCenterChannel(
@@ -1693,11 +1741,16 @@ class ChannelDrawer(
         var appliedStyleBits: Int = -1,
     )
 
-    /** 极简自绘五角星：未收藏空心暗灰描边，已收藏品牌红实心并带微弹性缩放 */
+    /** 极简自绘五角星：未收藏空心暗灰描边，已收藏品牌红实心并带微弹性缩放与扩散光环 */
     private class FavoriteStarView(context: Context) : View(context) {
         private val density = resources.displayMetrics.density
         private val starPath = Path()
         private var starred = false
+        private var starCenterX = 0f
+        private var starCenterY = 0f
+        private var starOuterR = 0f
+        private var haloProgress = 0f
+        private var haloAnimator: ValueAnimator? = null
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = STAR_OUTLINE_COLOR
             style = Paint.Style.STROKE
@@ -1709,10 +1762,20 @@ class ChannelDrawer(
             color = BRAND_RED
             style = Paint.Style.FILL
         }
+        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = BRAND_RED
+            style = Paint.Style.STROKE
+            strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
+        }
 
         fun setStarred(value: Boolean, animate: Boolean) {
             val changed = starred != value
             starred = value
+            if (!value || !animate) {
+                haloAnimator?.cancel()
+                haloAnimator = null
+                haloProgress = 0f
+            }
             invalidate()
             if (animate && changed) {
                 animate().cancel()
@@ -1724,20 +1787,47 @@ class ChannelDrawer(
                     .setDuration(Motion.PRESS_UP_MS)
                     .setInterpolator(Motion.FLUID_SPRING)
                     .start()
+                if (value) {
+                    haloAnimator?.cancel()
+                    haloAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = STAR_HALO_MS
+                        interpolator = Motion.FLUID_OUT
+                        addUpdateListener { anim ->
+                            haloProgress = anim.animatedFraction
+                            invalidate()
+                        }
+                        start()
+                    }
+                }
             }
+        }
+
+        override fun onDetachedFromWindow() {
+            haloAnimator?.cancel()
+            haloAnimator = null
+            haloProgress = 0f
+            super.onDetachedFromWindow()
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             val outerR = (STAR_ICON_DP * density) / 2f
+            starCenterX = w / 2f
+            starCenterY = h / 2f
+            starOuterR = outerR
             if (w > 0 && h > 0 && outerR > 0f) {
-                buildStarPath(w / 2f, h / 2f, outerR, outerR * 0.44f)
+                buildStarPath(starCenterX, starCenterY, outerR, outerR * 0.44f)
             } else {
                 starPath.reset()
             }
         }
 
         override fun onDraw(canvas: Canvas) {
+            if (haloProgress in 0.001f..0.999f && starOuterR > 0f) {
+                val radius = starOuterR * (0.65f + 0.9f * haloProgress)
+                haloPaint.alpha = (STAR_HALO_MAX_ALPHA * (1f - haloProgress)).roundToInt()
+                canvas.drawCircle(starCenterX, starCenterY, radius, haloPaint)
+            }
             if (starPath.isEmpty) return
             canvas.drawPath(starPath, if (starred) fillPaint else strokePaint)
         }
@@ -1832,6 +1922,11 @@ class ChannelDrawer(
         private const val STAR_SLOT_W_DP = 40
         private const val STAR_SLOT_H_DP = 40
         private const val STAR_ICON_DP = 20f
+        private const val STAR_HALO_MS = 280L
+        private const val STAR_HALO_MAX_ALPHA = 0x73
+        private const val WHEEL_EDGE_BUMP_DP = 5
+        private const val WHEEL_EDGE_OUT_MS = 65L
+        private const val WHEEL_EDGE_BACK_MS = 150L
 
         private const val TAB_TEXT_SP = 17f
         private const val COMPACT_TAB_TEXT_SP = 14.5f
