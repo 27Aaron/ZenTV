@@ -110,6 +110,10 @@ internal class PausableTimer {
         return remainingMs
     }
 
+    /** 查询当前正在运行的计时器剩余等待时长；未武装或暂停中返回 null */
+    fun currentDelayMs(nowMs: Long): Long? =
+        if (armed && running) (deadlineMs - nowMs).coerceAtLeast(1L) else null
+
     fun disarm() {
         armed = false
         running = false
@@ -119,13 +123,15 @@ internal class PausableTimer {
 }
 
 /**
- * 分离「取流代数」和「播放器挂流代数」。
+ * 分离「取流代数」和「播放器挂流代数」，并跟踪当前已挂流的首帧出画与单次上报状态。
  *
  * 不变量：
  * 1. 新换台/起播/取消都会推进 [resolveGeneration]，任何在途的旧取流回调必然被丢弃；
  * 2. 取消尚未生效的无缝切换（[cancelPendingSwitch]）只作废在途取流，
- *    不破坏当前正在播的 [appliedGeneration]，[isAppliedCurrent] 仍为 true，
- *    看门狗和断流监听不会失灵。
+ *    保持当前正在播的 [appliedGeneration] 不变且 [isAppliedCurrent] 恢复为 true，
+ *    看门狗、解码器标签匹配和断流监听不会失灵；
+ * 3. 每挂一路新流（[onApplied]），`onPlaying` 至多只允许对外上报一次（[playingReported] 守卫），
+ *    即使在无缝切换窗口内出首帧，取消切换后也恰好补发一次、已上报过的稳态流绝不重复上报。
  */
 internal class StreamGeneration {
     @Volatile
@@ -138,36 +144,79 @@ internal class StreamGeneration {
     var itemApplied: Boolean = false
         private set
 
+    private var appliedCurrent: Boolean = false
+
+    /** 挂着的这路流出过画面没有；用来区分「起播时的缓冲」和「看着看着卡住」 */
+    var renderedSinceApply: Boolean = false
+        private set
+
+    /** 挂着的这路流是否已向外部上报过 onPlaying；防止在途切换取消/续期失败时重复触发 */
+    var playingReported: Boolean = false
+        private set
+
     /** 起播（黑屏覆盖）：旧流立刻停掉 */
     fun beginLoad(): Int {
         itemApplied = false
+        appliedCurrent = false
+        renderedSinceApply = false
+        playingReported = false
         return ++resolveGeneration
     }
 
     /** 停播：挂着的流和在途取流一并作废 */
     fun stop() {
         itemApplied = false
+        appliedCurrent = false
+        renderedSinceApply = false
+        playingReported = false
         ++resolveGeneration
     }
 
     /** 无缝换台/换画质：只推进取流代数，旧流继续放直到新流 apply */
-    fun beginSwitch(): Int = ++resolveGeneration
+    fun beginSwitch(): Int {
+        appliedCurrent = false
+        return ++resolveGeneration
+    }
 
     /** 取消在途的无缝切换：作废在途取流，同时让当前仍在播的旧流继续作为活跃流 */
     fun cancelPendingSwitch() {
-        val next = ++resolveGeneration
-        if (itemApplied) appliedGeneration = next
+        ++resolveGeneration
+        appliedCurrent = itemApplied
     }
 
     /** 新流正式交给 ExoPlayer */
     fun onApplied(generation: Int) {
+        appliedCurrent = generation == resolveGeneration || (appliedCurrent && generation == appliedGeneration)
         appliedGeneration = generation
         itemApplied = true
+        renderedSinceApply = false
+        playingReported = false
+    }
+
+    /**
+     * 当前已挂流渲染出首帧：即使正处于无缝切换窗口内（[isAppliedCurrent] 为 false）
+     * 也必须先记下 [renderedSinceApply]，免得取消切换后首帧看门狗误杀正常硬解。
+     * 返回 true 表示当前流就是活跃流且尚未上报过，应立刻回调 `listener.onPlaying()`。
+     */
+    fun onFirstFrameRendered(): Boolean {
+        if (!itemApplied) return false
+        renderedSinceApply = true
+        return consumePendingPlayingReport()
+    }
+
+    /**
+     * 若当前活跃流已出过首帧且尚未对外上报过 `onPlaying`，标记已上报并返回 true（单次守卫）。
+     * 用于切换取消/续期失败回退旧流后补发在窗口内被吞掉的首帧通知。
+     */
+    fun consumePendingPlayingReport(): Boolean {
+        if (!isAppliedCurrent() || !renderedSinceApply || playingReported) return false
+        playingReported = true
+        return true
     }
 
     fun isResolveCurrent(generation: Int): Boolean = generation == resolveGeneration
 
-    fun isAppliedCurrent(): Boolean = itemApplied && appliedGeneration == resolveGeneration
+    fun isAppliedCurrent(): Boolean = itemApplied && appliedCurrent
 }
 
 /**
@@ -336,14 +385,6 @@ internal object VkeyRenewal {
         if (intervalSec <= 0L) return -1L
         return intervalSec * RENEW_AT_MILLIS_PER_SECOND
     }
-
-    /**
-     * 续期时回看起点往后推的秒数：官方 TVK 把定时器传入的「间隔的 80%」直接加在
-     * `liveBackPlayTimeSec` 上（`TVKRegularLiveUpdateVkeyFunction.handleRequestVkey`），
-     * 不看播放器当前位置。整数秒，和官方一样截断。
-     */
-    fun catchupAdvanceSec(intervalSec: Long): Long =
-        intervalSec * RENEW_AT_MILLIS_PER_SECOND / 1000
 
     /** 取消在途切换 / 回退旧流时，按原续期截止点计算剩余等待时长；没有安排过续期返回 -1 */
     fun remainingDelayMs(renewAtUptimeMs: Long, nowUptimeMs: Long): Long {

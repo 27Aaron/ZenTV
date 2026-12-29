@@ -89,7 +89,33 @@ class PlaybackStateMachineTest {
                 scheduledDelay = timer.resume(now)
             }
             assertEquals(timeout, activeConsumed + scheduledDelay!!)
+            assertEquals(scheduledDelay, timer.currentDelayMs(now))
         }
+    }
+
+    @Test
+    fun pausableTimerCurrentDelayMsTracksRemainingAndClampsPastDeadline() {
+        val timer = PausableTimer()
+        assertNull(timer.currentDelayMs(1_000L))
+
+        // 暂停态武装：暂停期间不返回剩余延迟
+        assertNull(timer.arm(1_000L, 15_000L, isRunning = false))
+        assertNull(timer.currentDelayMs(5_000L))
+
+        // 恢复运行：按截止点返回精确剩余时长
+        assertEquals(15_000L, timer.resume(5_000L))
+        assertEquals(15_000L, timer.currentDelayMs(5_000L))
+        assertEquals(10_000L, timer.currentDelayMs(10_000L))
+
+        // 超过截止点（例如看门狗在无缝切换窗口内已过期被忽略）：钳位为 1ms 以便立即补检
+        assertEquals(1L, timer.currentDelayMs(20_000L))
+        assertEquals(1L, timer.currentDelayMs(25_000L))
+
+        // 再次暂停与解除武装均返回 null
+        timer.pause(12_000L)
+        assertNull(timer.currentDelayMs(15_000L))
+        timer.disarm()
+        assertNull(timer.currentDelayMs(15_000L))
     }
 
     @Test
@@ -104,7 +130,7 @@ class PlaybackStateMachineTest {
             gen.onApplied(g1)
             assertTrue(gen.isAppliedCurrent())
 
-            // 连续发起若干次无缝切换并取消：在途旧取流全部作废，当前已挂流始终保持活跃
+            // 连续发起若干次无缝切换并取消：在途旧取流全部作废，当前已挂流保持活跃且标签代数不变
             val staleGens = mutableListOf<Int>()
             repeat(1 + rng.nextInt(5)) {
                 staleGens += gen.beginSwitch()
@@ -112,13 +138,94 @@ class PlaybackStateMachineTest {
             }
             gen.cancelPendingSwitch()
             assertTrue("cancelPendingSwitch 后当前流必须保持活跃", gen.isAppliedCurrent())
+            assertEquals("cancelPendingSwitch 不应篡改已挂流的 appliedGeneration", g1, gen.appliedGeneration)
             for (stale in staleGens) {
                 assertFalse("已取消的在途取流 $stale 不应再有效", gen.isResolveCurrent(stale))
             }
 
+            // 取消切换后以原 appliedGeneration 原地重挂（解码器换人/重建 Surface）仍保持活跃
+            gen.onApplied(gen.appliedGeneration)
+            assertTrue(gen.isAppliedCurrent())
+            assertFalse(gen.renderedSinceApply)
+            assertFalse(gen.playingReported)
+
             // stop 后一切失效
             gen.stop()
             assertFalse(gen.isAppliedCurrent())
+            assertFalse(gen.itemApplied)
+        }
+    }
+
+    @Test
+    fun streamGenerationReportsPlayingExactlyOnceAcrossSwitchRaces() {
+        // 场景 1：正常起播，首帧只上报一次，重复回调或后续对账不重复上报
+        val normal = StreamGeneration()
+        val g1 = normal.beginLoad()
+        assertFalse(normal.onFirstFrameRendered())
+        normal.onApplied(g1)
+        assertTrue(normal.onFirstFrameRendered())
+        assertTrue(normal.renderedSinceApply)
+        assertTrue(normal.playingReported)
+        assertFalse(normal.onFirstFrameRendered())
+        assertFalse(normal.consumePendingPlayingReport())
+
+        // 场景 2：稳态播放后发生静默续期失败或 DRM 回退，取消切换绝不可重复触发 onPlaying
+        normal.beginSwitch()
+        normal.cancelPendingSwitch()
+        assertFalse(normal.consumePendingPlayingReport())
+
+        // 场景 3：起播尚未出帧时发起无缝切换，旧流在窗口内出首帧；取消切换后恰好补发一次 onPlaying
+        val race = StreamGeneration()
+        val r1 = race.beginLoad()
+        race.onApplied(r1)
+        race.beginSwitch()
+        assertFalse("切换窗口内暂不上报", race.onFirstFrameRendered())
+        assertTrue("切换窗口内已出帧必须记下来，避免取消后看门狗误杀硬解", race.renderedSinceApply)
+        assertFalse(race.playingReported)
+        race.cancelPendingSwitch()
+        assertTrue("取消切换后应恰好补发一次 onPlaying", race.consumePendingPlayingReport())
+        assertTrue(race.playingReported)
+        assertFalse("补发后不得再次触发", race.consumePendingPlayingReport())
+
+        // 场景 4：随机状态序列不变量 —— 每挂一路新流，对外上报 onPlaying 总次数绝不超过 1 次
+        val rng = Random(0xF1F57001L)
+        repeat(300) {
+            val gen = StreamGeneration()
+            var reportsForCurrentApply = 0
+            var pendingResolve: Int? = null
+            repeat(50) {
+                when (rng.nextInt(7)) {
+                    0 -> {
+                        pendingResolve = gen.beginLoad()
+                        reportsForCurrentApply = 0
+                    }
+                    1 -> pendingResolve = gen.beginSwitch()
+                    2 -> {
+                        val g = pendingResolve
+                        if (g != null && gen.isResolveCurrent(g)) {
+                            gen.onApplied(g)
+                            reportsForCurrentApply = 0
+                        }
+                    }
+                    3 -> gen.cancelPendingSwitch()
+                    4 -> {
+                        if (gen.onFirstFrameRendered()) reportsForCurrentApply++
+                    }
+                    5 -> {
+                        if (gen.consumePendingPlayingReport()) reportsForCurrentApply++
+                    }
+                    6 -> {
+                        gen.stop()
+                        pendingResolve = null
+                        reportsForCurrentApply = 0
+                    }
+                }
+                assertTrue("同一路已挂流 onPlaying 不得超过 1 次", reportsForCurrentApply <= 1)
+                if (gen.isAppliedCurrent() && gen.renderedSinceApply) {
+                    if (gen.consumePendingPlayingReport()) reportsForCurrentApply++
+                    assertEquals("活跃且已出帧的流最终必须恰好上报 1 次", 1, reportsForCurrentApply)
+                }
+            }
         }
     }
 
@@ -240,11 +347,6 @@ class PlaybackStateMachineTest {
             val sec = 1L + rng.nextInt(86_400)
             assertEquals(sec * 800L, VkeyRenewal.delayMs(sec))
         }
-
-        // 回看续期按官方口径把起点往后推 80% 间隔（整数秒截断）
-        assertEquals(11_520L, VkeyRenewal.catchupAdvanceSec(14_400L))
-        assertEquals(1_440L, VkeyRenewal.catchupAdvanceSec(1_800L))
-        assertEquals(48L, VkeyRenewal.catchupAdvanceSec(61L)) // 61 × 800 / 1000 = 48.8 → 48
     }
 
     @Test

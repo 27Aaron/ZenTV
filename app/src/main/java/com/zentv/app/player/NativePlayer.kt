@@ -201,9 +201,6 @@ class NativePlayer(
     private var videoDecoder: String? = null
     private var videoMimeType: String? = null
 
-    /** 挂着的这路流出过画面没有；用来区分「起播时的缓冲」和「看着看着卡住」 */
-    private var renderedSinceApply = false
-
     /** 这一路上报过「卡住了」，还没等到画面恢复 */
     private var stallReported = false
 
@@ -216,11 +213,11 @@ class NativePlayer(
     /** 当前是不是被别的应用的瞬态音频焦点压着（此时 playWhenReady 仍然是 true，不会走暂停回调） */
     private var suppressedByFocus = false
 
+    /** 播放器当前是否处于活跃推进态（playWhenReady && !suppressedByFocus），用于边沿记录 [pausedAt] */
+    private var playbackActive = true
+
     /** 上一次主动跳转（回看窗口内 seekTo 或暂停恢复跳到直播最新位置）的时刻，uptimeMillis */
     private var intentionalSeekAt = Long.MIN_VALUE / 4
-
-    /** 当前这路流地址的 vkey 续期间隔（秒），每次取流成功时更新；0 = 不续期 */
-    private var renewIntervalSec: Long = 0L
 
     /** 下一次 vkey 续期的目标时刻（uptimeMillis）；<= 0 表示未安排 */
     private var renewAtUptimeMs: Long = -1L
@@ -236,7 +233,7 @@ class NativePlayer(
      * 不打扰用户，只有持续卡顿超过阈值才提示「网络有点慢，正在加载…」。
      */
     private val stallHintRunnable = Runnable {
-        if (!isAppliedCurrent() || stallReported || !renderedSinceApply) return@Runnable
+        if (!isAppliedCurrent() || stallReported || !generation.renderedSinceApply) return@Runnable
         if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady || suppressedByFocus) return@Runnable
         stallReported = true
         listener.onStalled()
@@ -272,7 +269,7 @@ class NativePlayer(
     /**
      * vkey 静默续期：播放地址里的票据到期后 CDN 会 403，按官方 TVK 的做法在间隔的 80% 处
      * 重新取一次 net video info。走无缝换台那条路（旧流一直放到新流首帧），用户看不到中断；
-     * 回看中把回看起点往后推「间隔的 80%」（官方也是直接加在 liveBackPlayTimeSec 上）。
+     * 回看中按播放器当前真实的播放时刻 [currentCatchupPosition] 重取流，避免窗口内快进/暂停后再续期跳变。
      * 失败和官方一样只记日志、不重试也不惊动页面：旧流还在放，真到期了由缓冲看门狗按断流处理。
      */
     private val renewRunnable = Runnable {
@@ -283,7 +280,7 @@ class NativePlayer(
             channel = channel,
             targetDefn = defn,
             gen = generation.beginSwitch(),
-            catchupStartAtSec = catchupStartAtSec?.plus(VkeyRenewal.catchupAdvanceSec(renewIntervalSec)),
+            catchupStartAtSec = currentCatchupPosition(),
             renewing = true,
         )
     }
@@ -300,7 +297,7 @@ class NativePlayer(
             initializedTimestampMs: Long,
             initializationDurationMs: Long,
         ) {
-            if (!isAppliedCurrent()) return
+            if (released || !generation.itemApplied) return
             val tag = player.currentMediaItem?.localConfiguration?.tag
             if (tag is Int && tag != generation.appliedGeneration) return
             videoDecoder = decoderName
@@ -321,7 +318,7 @@ class NativePlayer(
             eventTime: AnalyticsListener.EventTime,
             decoderCounters: DecoderCounters,
         ) {
-            if (!isAppliedCurrent()) return
+            if (released || !generation.itemApplied) return
             videoDecoder = null
             videoMimeType = null
         }
@@ -331,7 +328,9 @@ class NativePlayer(
             format: Format,
             decoderReuseEvaluation: DecoderReuseEvaluation?,
         ) {
-            if (!isAppliedCurrent()) return
+            if (released || !generation.itemApplied) return
+            val tag = player.currentMediaItem?.localConfiguration?.tag
+            if (tag is Int && tag != generation.appliedGeneration) return
             videoMimeType = format.sampleMimeType
         }
     }
@@ -362,12 +361,14 @@ class NativePlayer(
         }
 
         override fun onRenderedFirstFrame() {
-            if (!isAppliedCurrent()) return
-            renderedSinceApply = true
+            if (released || !generation.itemApplied) return
+            val shouldReport = generation.onFirstFrameRendered()
             firstFrameTimer.disarm()
             mainHandler.removeCallbacks(firstFrameRunnable)
-            Log.d(TAG, "first frame rendered (gen=${generation.appliedGeneration})")
-            listener.onPlaying()
+            if (shouldReport) {
+                Log.d(TAG, "first frame rendered (gen=${generation.appliedGeneration})")
+                listener.onPlaying()
+            }
         }
 
         override fun onPlaybackStateChanged(state: Int) {
@@ -417,33 +418,15 @@ class NativePlayer(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            val now = SystemClock.uptimeMillis()
-            if (!playWhenReady) {
-                pausedAt = now
-                // 暂停时冻结首帧看门狗剩余时间、取消缓冲检查与慢网提示
-                firstFrameTimer.pause(now)
-                mainHandler.removeCallbacks(stallHintRunnable)
-                mainHandler.removeCallbacks(stallCheckRunnable)
-                mainHandler.removeCallbacks(firstFrameRunnable)
-                if ((reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
-                        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) &&
-                    isAppliedCurrent()
-                ) {
-                    Log.w(TAG, "playback paused by audio event (reason=$reason)")
-                    listener.onPausedByOtherApp()
-                }
-                return
-            }
-            // 瞬态焦点还压着时先不恢复，等 onPlaybackSuppressionReasonChanged 放行
-            if (suppressedByFocus) return
-            firstFrameTimer.resume(now)?.let { remainingMs ->
-                mainHandler.removeCallbacks(firstFrameRunnable)
-                mainHandler.postDelayed(firstFrameRunnable, remainingMs)
-            }
-            jumpToLiveEdgeIfNeeded(now - pausedAt)
-            if (player.playbackState == Player.STATE_BUFFERING) {
-                scheduleStallHintIfNeeded()
-                scheduleStallCheck()
+            if (released) return
+            syncPlaybackActive()
+            if (!playWhenReady &&
+                (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) &&
+                isAppliedCurrent()
+            ) {
+                Log.w(TAG, "playback paused by audio event (reason=$reason)")
+                listener.onPausedByOtherApp()
             }
         }
 
@@ -453,31 +436,12 @@ class NativePlayer(
          * 否则别的应用一直占着焦点时，15 秒看门狗会把正常起播误判成断流或「就绪却不出帧」。
          */
         override fun onPlaybackSuppressionReasonChanged(suppressionReason: Int) {
+            if (released) return
             val suppressed = suppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
             if (suppressed == suppressedByFocus) return
             // 即使在途切换尚未 apply 也要保持标志同步，避免切换取消后标志滞留导致看门狗永久失效
             suppressedByFocus = suppressed
-            if (!isAppliedCurrent()) return
-            val now = SystemClock.uptimeMillis()
-            if (suppressed) {
-                pausedAt = now
-                firstFrameTimer.pause(now)
-                mainHandler.removeCallbacks(stallHintRunnable)
-                mainHandler.removeCallbacks(stallCheckRunnable)
-                mainHandler.removeCallbacks(firstFrameRunnable)
-                return
-            }
-            // 焦点回来了；如果页面同时也把播放器暂停了，交给 onPlayWhenReadyChanged 那条路径
-            if (!player.playWhenReady) return
-            firstFrameTimer.resume(now)?.let { remainingMs ->
-                mainHandler.removeCallbacks(firstFrameRunnable)
-                mainHandler.postDelayed(firstFrameRunnable, remainingMs)
-            }
-            jumpToLiveEdgeIfNeeded(now - pausedAt)
-            if (player.playbackState == Player.STATE_BUFFERING) {
-                scheduleStallHintIfNeeded()
-                scheduleStallCheck()
-            }
+            syncPlaybackActive()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -486,7 +450,7 @@ class NativePlayer(
             // 仅在起播阶段（尚未出帧）才降级解码器并用同一 URL 重试；
             // 已经正常播过一段时间再遇到偶发坏帧，不永久拉黑正常硬解，
             // 也不复用可能已过期的签名地址
-            if (!renderedSinceApply) {
+            if (!generation.renderedSinceApply) {
                 val (badName, badMime) = failedDecoder(error)
                 if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType, catchupStartAtSec)) return
             }
@@ -623,6 +587,7 @@ class NativePlayer(
         cancelWatchdogs()
         player.stop()
         clearCodecAndVideoSize()
+        if (!player.playWhenReady) player.playWhenReady = true
         resolveAsync(channel, defn, gen, catchupStartAtSec)
     }
 
@@ -636,6 +601,7 @@ class NativePlayer(
         cancelPrefetch()
         clearVkeyRenewal()
         suppressedByFocus = false
+        playbackActive = player.playWhenReady
         catchupStartAtSec = null
         catchupDataSourceFactory.clearSession()
         player.stop()
@@ -645,7 +611,9 @@ class NativePlayer(
     /** 换台：复用同一个播放器实例，当前这路一直放到新流出画面为止 */
     fun switch(channel: Channel, catchupStartAtSec: Long? = null) {
         currentChannel = channel
-        resolveAsync(channel, defn, generation.beginSwitch(), catchupStartAtSec)
+        val gen = generation.beginSwitch()
+        if (!player.playWhenReady) player.playWhenReady = true
+        resolveAsync(channel, defn, gen, catchupStartAtSec)
     }
 
     /**
@@ -917,13 +885,10 @@ class NativePlayer(
                             TAG,
                             "catchup for ${channel.name} is DRM protected, keep current stream and fall back to live",
                         )
-                        generation.cancelPendingSwitch()
-                        rescheduleExistingVkeyRenewal()
-                        reconcileActiveStreamState()
+                        cancelPendingSwitch()
                         listener.onCatchupDrmProtected()
                         return@post
                     }
-                    renewIntervalSec = info.renewIntervalSec
                     listener.onDefinitions(info.definitions, info.defn)
                     // 页面可能在 onDefinitions 里当场又起了一路（这一档放不出来，退回默认档），这一路就作废了
                     if (released || !generation.isResolveCurrent(gen)) return@post
@@ -950,9 +915,11 @@ class NativePlayer(
                     if (released || !generation.isResolveCurrent(gen)) return@post
                     if (renewing) {
                         // 和官方 TVK 一样：续期失败只记日志，不重排、不弹重连，旧流继续放。
+                        // 清掉已过期的续期截止点，避免后续 cancelPendingSwitch 误将其复活；
                         // 恢复旧流的看门狗（beginSwitch 把代数推进了）；这条流可能在续期这一小段里
                         // 刚好卡住，期间的状态回调都被丢掉了，按当前状态补一次检查，
                         // 不然 15 秒看门狗不会重新武装。真到期了由它按断流处理，页面照常重连
+                        clearVkeyRenewal()
                         generation.cancelPendingSwitch()
                         Log.w(TAG, "vkey renew failed for ${channel.name}: ${t.message}")
                         reconcileActiveStreamState()
@@ -968,7 +935,6 @@ class NativePlayer(
     private fun applyUrl(url: String, gen: Int, catchupStartAtSec: Long?) {
         generation.onApplied(gen)
         appliedUrl = url
-        renderedSinceApply = false
         stallReported = false
         cancelWatchdogs()
         this.catchupStartAtSec = catchupStartAtSec
@@ -976,7 +942,6 @@ class NativePlayer(
             catchupDataSourceFactory.activateSession(
                 CatchupDataSourceFactory.Session(
                     playlistUrl = url,
-                    startAtSec = catchupStartAtSec,
                     rewriter = CatchupPlaylistRewriter(catchupStartAtSec) { YspClient.serverNowSec() },
                 ),
             )
@@ -997,6 +962,8 @@ class NativePlayer(
             Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
         val now = SystemClock.uptimeMillis()
         val running = player.playWhenReady && !suppressedByFocus
+        if (playbackActive && !running) pausedAt = now
+        playbackActive = running
         firstFrameTimer.arm(now, WATCHDOG_TIMEOUT_MS, running)?.let { delayMs ->
             mainHandler.removeCallbacks(firstFrameRunnable)
             mainHandler.postDelayed(firstFrameRunnable, delayMs)
@@ -1026,6 +993,7 @@ class NativePlayer(
         if (released) return
         released = true
         suppressedByFocus = false
+        playbackActive = false
         generation.stop()
         cancelPrefetch()
         clearVkeyRenewal()
@@ -1079,17 +1047,24 @@ class NativePlayer(
     fun switchQuality(fn: String) {
         defn = fn
         val channel = currentChannel ?: return
+        val catchupAt = currentCatchupPosition()
+        val gen = generation.beginSwitch()
+        if (!player.playWhenReady) player.playWhenReady = true
         resolveAsync(
             channel = channel,
             targetDefn = fn,
-            gen = generation.beginSwitch(),
-            catchupStartAtSec = currentCatchupPosition(),
+            gen = gen,
+            catchupStartAtSec = catchupAt,
         )
     }
 
     /** 回看时已经播到的节目时刻（服务器时间，秒）；普通直播为 null。重取流时折进新的回看起点 */
     private fun currentCatchupPosition(): Long? = catchupStartAtSec?.let { start ->
-        if (player.playbackState == Player.STATE_IDLE) start else start + player.currentPosition / 1000
+        if (player.playbackState == Player.STATE_IDLE) {
+            start
+        } else {
+            start + (player.currentPosition / 1000).coerceAtLeast(0L)
+        }
     }
 
     /** 排下一次 vkey 续期；[delayMs] < 0 表示不续期 */
@@ -1115,8 +1090,37 @@ class NativePlayer(
     }
 
     /**
-     * 在途切换被取消或静默续期失败、旧流重新成为活跃流后，按播放器当前真实状态补齐看门狗与终止/出错事件，
-     * 防止在切换窗口内发生的缓冲、结束或报错被代数过滤丢掉后播放永久卡死。
+     * 收敛 `playWhenReady` 与瞬态音频焦点压制为单一活跃态：
+     * - 仅在 活跃 -> 非活跃 边沿记一次 [pausedAt]，避免二次暂停覆盖真实暂停起点；
+     * - 非活跃 -> 活跃 边沿恢复首帧看门狗、按真实暂停时长决定是否跳回直播头并补挂缓冲看门狗。
+     */
+    private fun syncPlaybackActive(now: Long = SystemClock.uptimeMillis()) {
+        val active = player.playWhenReady && !suppressedByFocus
+        if (active == playbackActive) return
+        playbackActive = active
+        if (!active) {
+            pausedAt = now
+            // 暂停时冻结首帧看门狗剩余时间、取消缓冲检查与慢网提示
+            firstFrameTimer.pause(now)
+            mainHandler.removeCallbacks(stallHintRunnable)
+            mainHandler.removeCallbacks(stallCheckRunnable)
+            mainHandler.removeCallbacks(firstFrameRunnable)
+            return
+        }
+        firstFrameTimer.resume(now)?.let { remainingMs ->
+            mainHandler.removeCallbacks(firstFrameRunnable)
+            mainHandler.postDelayed(firstFrameRunnable, remainingMs)
+        }
+        jumpToLiveEdgeIfNeeded(now - pausedAt)
+        if (isAppliedCurrent() && player.playbackState == Player.STATE_BUFFERING) {
+            scheduleStallHintIfNeeded()
+            scheduleStallCheck()
+        }
+    }
+
+    /**
+     * 在途切换被取消或静默续期失败、旧流重新成为活跃流后，按播放器当前真实状态补齐看门狗、
+     * 首帧单次上报与终止/出错事件，防止在切换窗口内被代数过滤丢掉的事件导致播放卡死或误杀硬解。
      */
     private fun reconcileActiveStreamState() {
         if (!isAppliedCurrent()) return
@@ -1124,12 +1128,27 @@ class NativePlayer(
             Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
         player.playerError?.let { err ->
             cancelWatchdogs()
+            if (!generation.renderedSinceApply) {
+                val (badName, badMime) = failedDecoder(err)
+                if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType, catchupStartAtSec)) return
+            }
             listener.onError(err.errorCodeName)
             return
         }
+        val now = SystemClock.uptimeMillis()
+        syncPlaybackActive(now)
         when (player.playbackState) {
+            Player.STATE_IDLE, Player.STATE_READY -> {
+                mainHandler.removeCallbacks(stallHintRunnable)
+                mainHandler.removeCallbacks(stallCheckRunnable)
+                if (stallReported) {
+                    stallReported = false
+                    listener.onBufferingRecovered()
+                }
+            }
+
             Player.STATE_BUFFERING -> {
-                if (player.playWhenReady && !suppressedByFocus) {
+                if (playbackActive) {
                     scheduleStallHintIfNeeded()
                     scheduleStallCheck()
                 }
@@ -1137,11 +1156,24 @@ class NativePlayer(
 
             Player.STATE_ENDED -> {
                 cancelWatchdogs()
+                stallReported = false
                 if (catchupStartAtSec != null) {
                     listener.onCatchupWindowEnded()
                 } else {
                     listener.onStreamLost()
                 }
+                return
+            }
+        }
+        if (generation.renderedSinceApply) {
+            if (generation.consumePendingPlayingReport()) {
+                Log.d(TAG, "first frame rendered (gen=${generation.appliedGeneration})")
+                listener.onPlaying()
+            }
+        } else {
+            firstFrameTimer.currentDelayMs(now)?.let { delayMs ->
+                mainHandler.removeCallbacks(firstFrameRunnable)
+                mainHandler.postDelayed(firstFrameRunnable, delayMs)
             }
         }
     }
@@ -1182,7 +1214,7 @@ class NativePlayer(
     }
 
     private fun scheduleStallHintIfNeeded() {
-        if (!renderedSinceApply || stallReported) return
+        if (!generation.renderedSinceApply || stallReported) return
         mainHandler.removeCallbacks(stallHintRunnable)
         val justSought = SystemClock.uptimeMillis() - intentionalSeekAt < BUFFERING_AFTER_SEEK_MS
         val delayMs = if (justSought) STALL_HINT_AFTER_SEEK_MS else STALL_HINT_DELAY_MS
