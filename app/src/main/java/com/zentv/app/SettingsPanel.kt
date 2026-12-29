@@ -835,7 +835,13 @@ internal class SettingsPanel(
         ).apply {
             text = "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}"
             gravity = Gravity.CENTER
-            setPadding(context.dp(12), context.dp(if (isTvDevice) 8 else 6), context.dp(12), 0)
+            // 手机端补足底部留白，使左下角版本号与右侧「下一档」落齐同一水平基线，呼应电视端观感
+            setPadding(
+                context.dp(12),
+                context.dp(if (isTvDevice) 8 else 6),
+                context.dp(12),
+                context.dp(if (isTvDevice) 0 else PHONE_FOOTER_BOTTOM_PADDING_DP),
+            )
         }
 
     private fun postScrollToFocused(direction: Int = 0, smooth: Boolean = true) {
@@ -1146,9 +1152,9 @@ internal class SettingsPanel(
         private const val HEADER_H_PADDING_DP = 10
         private const val CELL_H_PADDING_DP = 4
         private const val TV_CELL_V_PAD_DP = 8
-        private const val PHONE_CELL_V_PAD_DP = 7
+        private const val PHONE_CELL_V_PAD_DP = 6
         private const val TV_UPDATE_V_PAD_DP = 8
-        private const val PHONE_UPDATE_V_PAD_DP = 7
+        private const val PHONE_UPDATE_V_PAD_DP = 6
         private const val UPDATE_GAP_DP = 12
         private const val COMPACT_COLUMN_WIDTH_DP = 80
         private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
@@ -1159,12 +1165,13 @@ internal class SettingsPanel(
         private const val TV_DIVIDER_TOP_MARGIN_DP = 2
         private const val PHONE_DIVIDER_TOP_MARGIN_DP = 2
         private const val TV_SECTION_TOP_PADDING_DP = 7
-        private const val PHONE_SECTION_TOP_PADDING_DP = 6
+        private const val PHONE_SECTION_TOP_PADDING_DP = 5
         private const val TV_SECTION_BOTTOM_PADDING_DP = 3
         private const val PHONE_SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_TOP_PADDING_DP = 2
         private const val CONTENT_BOTTOM_PADDING_DP = 2
         private const val ROOT_BOTTOM_PADDING_DP = 0
+        private const val PHONE_FOOTER_BOTTOM_PADDING_DP = 10
         private const val TV_VERSION_TEXT_SP = 12.5f
         private const val PHONE_VERSION_TEXT_SP = 11.5f
         private const val VERSION_TEXT_COLOR = 0xFF75757A.toInt()
