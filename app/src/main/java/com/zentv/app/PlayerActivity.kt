@@ -88,8 +88,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private val drawerOpen: Boolean get() = channelDrawer?.isOpen == true
     private val guideOpen: Boolean get() = guidePanel?.isOpen == true
     private lateinit var programOverlay: ProgramOverlay
-    private var clockMode = ClockMode.HIDDEN
-    private var netSpeedMode = NetSpeedMode.HIDDEN
+    private var clockMode = ClockMode.OVERLAY
+    private var netSpeedMode = NetSpeedMode.OFF
     private var autoStartMode = AutoStartMode.OFF
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
@@ -1147,7 +1147,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     /**
-     * 设置页的「时间显示」：开着时浮层右上角那个时钟在浮层收起后继续留着。
+     * 设置页的「时间显示」：关闭 / 显示（仅浮层）/ 常显（浮层收起后右上角时钟继续留着）。
      * 和画质/解码方式一样按设备记住，切换即时生效，不用重播。
      */
     private fun selectClockMode(mode: ClockMode) {
@@ -1159,7 +1159,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         applyClockMode()
     }
 
-    /** 设置页「网速显示」：开着时浮层收起后右上角继续保留本应用实时上下行网速 */
+    /** 设置页「网速显示」：关闭（不显示不采样）/ 显示（仅浮层）/ 常显（浮层收起后继续保留实时上下行网速） */
     private fun selectNetSpeedMode(mode: NetSpeedMode) {
         if (mode == netSpeedMode) return
         netSpeedMode = mode
@@ -1179,11 +1179,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun applyClockMode() {
-        programOverlay.setClockPersistent(clockMode == ClockMode.ALWAYS)
+        programOverlay.setClockMode(clockMode)
     }
 
     private fun applyNetSpeedMode() {
-        programOverlay.setSpeedPersistent(netSpeedMode == NetSpeedMode.ALWAYS)
+        programOverlay.setNetSpeedMode(netSpeedMode)
     }
 
     /** 手机全屏双击在「适应 / 铺满」两种等比无变形模式间切换（拉伸留在设置页），并弹出轻提示胶囊 */

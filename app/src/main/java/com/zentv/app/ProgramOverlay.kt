@@ -32,7 +32,9 @@ import com.zentv.app.data.CatchupGuides
 import com.zentv.app.data.CatchupPolicy
 import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Channel
+import com.zentv.app.data.ClockMode
 import com.zentv.app.data.NetSpeedMeter
+import com.zentv.app.data.NetSpeedMode
 import com.zentv.app.data.Program
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.player.IntentSanitizer
@@ -258,9 +260,22 @@ class ProgramOverlay(private val context: Context) {
     private val speedMeter = NetSpeedMeter()
     private val speedSupported: Boolean = speedMeter.isSupported()
 
-    /** 开了常显时钟或常显网速时，浮层收起后只淡掉文字条和遮罩，右上角对应项继续留着 */
-    private var clockPersistent: Boolean = false
-    private var speedPersistent: Boolean = false
+    /**
+     * 顶栏右上角时钟与网速的三档显示策略：
+     * - `OFF`：浮层与全屏都不显示且停采样/停计时；
+     * - `OVERLAY`：仅在浮层或面板展开时显示；
+     * - `ALWAYS`：浮层收起后只淡掉文字条和遮罩，右上角对应项继续以 70% 半透留驻。
+     */
+    private var clockMode: ClockMode = ClockMode.OVERLAY
+    private var speedMode: NetSpeedMode = NetSpeedMode.OFF
+    private val clockEnabled: Boolean
+        get() = clockMode != ClockMode.OFF
+    private val clockPersistent: Boolean
+        get() = clockMode == ClockMode.ALWAYS
+    private val speedEnabled: Boolean
+        get() = speedSupported && speedMode != NetSpeedMode.OFF
+    private val speedPersistent: Boolean
+        get() = speedSupported && speedMode == NetSpeedMode.ALWAYS
     private val hasPersistentHeader: Boolean
         get() = clockPersistent || speedPersistent
     private val clockTickRunnable = Runnable {
@@ -393,14 +408,18 @@ class ProgramOverlay(private val context: Context) {
             clockSp = CLOCK_TEXT_SP,
             speedSp = if (isTvDevice) TV_SPEED_TEXT_SP else PHONE_SPEED_TEXT_SP,
         ).apply {
-            visibility = if (speedSupported) View.VISIBLE else View.GONE
+            visibility = View.GONE
         }
 
         clockView = context.singleLineText(CLOCK_TEXT_SP, CLOCK_COLOR).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-                if (right - left != oldRight - oldLeft && speedPersistent && !clockPersistent && infoAlpha < 1f) {
+                if (right - left != oldRight - oldLeft &&
+                    speedPersistent &&
+                    clockMode == ClockMode.OVERLAY &&
+                    infoAlpha < 1f
+                ) {
                     applyInfoAlpha(infoAlpha)
                 }
             }
@@ -674,6 +693,7 @@ class ProgramOverlay(private val context: Context) {
                 Gravity.BOTTOM,
             ),
         )
+        syncRightHeaderViews()
         applyLayoutDensity(1f)
     }
 
@@ -733,32 +753,46 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
-     * 设置里的「时间显示」：开着时浮层收起后只把文字条淡掉，右上角那个时钟继续留着。
+     * 设置里的「时间显示」：关闭 / 显示（仅浮层）/ 常显（浮层收起后右上角时钟继续留着）。
      *
      * 时钟还是浮层自己那一个（同一个视图、同样的字号和位置，停靠时照样跟着缩小挪位），
      * 所以不会出现两只钟，浮层收放时也不会有跳一下的问题。
      */
-    fun setClockPersistent(persistent: Boolean) {
-        if (persistent == clockPersistent) return
-        syncPersistentHeader(clock = persistent, speed = speedPersistent)
+    fun setClockMode(mode: ClockMode) {
+        if (mode == clockMode) return
+        syncHeaderModes(clock = mode, speed = speedMode)
     }
 
-    /** 设置里的「网速显示」：开着时浮层收起后右上角继续保留本应用实时上下行网速 */
-    fun setSpeedPersistent(persistent: Boolean) {
-        val effective = persistent && speedSupported
-        if (effective == speedPersistent) return
-        syncPersistentHeader(clock = clockPersistent, speed = effective)
+    /** 设置里的「网速显示」：关闭（不显示不采样）/ 显示（仅浮层）/ 常显（浮层收起后留驻右上角） */
+    fun setNetSpeedMode(mode: NetSpeedMode) {
+        if (mode == speedMode) return
+        syncHeaderModes(clock = clockMode, speed = mode)
     }
 
     /** 退出画中画等从整层隐藏回到全屏时，恢复仍处于开启状态的常显时钟或常显网速 */
     fun restorePersistentHeaderIfNeeded() {
         if (!hasPersistentHeader || isShown || root.visibility == View.VISIBLE) return
-        syncPersistentHeader(clock = clockPersistent, speed = speedPersistent)
+        syncHeaderModes(clock = clockMode, speed = speedMode)
     }
 
-    private fun syncPersistentHeader(clock: Boolean, speed: Boolean) {
+    private fun syncRightHeaderViews() {
+        val showClock = clockEnabled
+        val showSpeed = speedEnabled
+        clockView.visibility = if (showClock) View.VISIBLE else View.GONE
+        speedView.visibility = if (showSpeed) View.VISIBLE else View.GONE
+        (speedView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            val gap = if (showClock) speedGapPx else 0
+            if (lp.marginEnd != gap) {
+                lp.marginEnd = gap
+                speedView.layoutParams = lp
+            }
+        }
+        rightHeader.visibility = if (showClock || showSpeed) View.VISIBLE else View.GONE
+    }
+
+    private fun syncHeaderModes(clock: ClockMode, speed: NetSpeedMode) {
         cancelInfoAnimation()
-        // 切换常显前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
+        // 切换显示模式前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
         topBar.animate().cancel()
         bottomBar.animate().cancel()
         topBar.translationY = 0f
@@ -767,26 +801,33 @@ class ProgramOverlay(private val context: Context) {
         clockView.translationY = 0f
         speedView.translationY = 0f
         speedView.translationX = 0f
-        clockPersistent = clock
-        speedPersistent = speed
+        clockMode = clock
+        speedMode = speed
+        syncRightHeaderViews()
         if (hasPersistentHeader) {
-            if (clockPersistent) renderClock() else handler.removeCallbacks(clockTickRunnable)
+            if (clockEnabled) renderClock()
+            if (!clockPersistent) handler.removeCallbacks(clockTickRunnable)
             root.animate().cancel()
             root.visibility = View.VISIBLE
             root.alpha = 1f
             if (isShown) {
                 applyInfoAlpha(1f)
-                startSpeedSampling()
+                if (speedEnabled) startSpeedSampling() else stopSpeedSampling(resetBaseline = true)
             } else {
                 // 浮层此刻是收起的：只把开了常显的右上角项亮出来，别的保持隐藏
                 applyInfoAlpha(0f)
                 if (clockPersistent) scheduleMinuteClock()
-                if (speedPersistent) startSpeedSampling() else stopSpeedSampling()
+                if (speedPersistent) startSpeedSampling() else stopSpeedSampling(resetBaseline = !speedEnabled)
             }
         } else {
             handler.removeCallbacks(clockTickRunnable)
-            if (!isShown) stopSpeedSampling()
-            // 关掉时浮层还开着的话，文字条可能正淡到一半：直接补满，别停在半透明
+            if (isShown && speedEnabled) {
+                startSpeedSampling()
+            } else {
+                stopSpeedSampling(resetBaseline = !speedEnabled)
+            }
+            if (isShown && clockEnabled) renderClock()
+            // 关掉常显时浮层还开着的话，文字条可能正淡到一半：直接补满，别停在半透明
             applyInfoAlpha(1f)
             if (!isShown) {
                 root.animate().cancel()
@@ -1399,12 +1440,14 @@ class ProgramOverlay(private val context: Context) {
         infoAlpha = alpha
         leftHeader.alpha = alpha
         bottomBar.alpha = alpha
-        clockView.alpha = when {
-            clockPersistent && !docked -> 0.70f + 0.30f * alpha
-            clockPersistent -> 1f
-            else -> alpha
+        if (clockEnabled) {
+            clockView.alpha = when {
+                clockPersistent && !docked -> 0.70f + 0.30f * alpha
+                clockPersistent -> 1f
+                else -> alpha
+            }
         }
-        if (speedSupported) {
+        if (speedEnabled) {
             speedView.alpha = when {
                 speedPersistent && !docked -> 0.70f + 0.30f * alpha
                 speedPersistent -> 1f
@@ -1417,15 +1460,18 @@ class ProgramOverlay(private val context: Context) {
             leftHeader.translationY = -shift
             bottomBar.translationY = shift
             clockView.translationY = if (clockPersistent) 0f else -shift
-            if (speedSupported) {
+            if (speedEnabled) {
                 speedView.translationY = if (speedPersistent) 0f else -shift
-                // 仅开网速常显、未开时间常显时，浮层淡出过程把网速平滑滑到最右上角时钟位，不悬空留白；
-                // 仅开时间常显或两者同开时时钟稳居最右侧、网速紧贴左侧
-                speedView.translationX = if (speedPersistent && !clockPersistent) {
+                // 仅开网速常显且时间处于「显示」档时，浮层淡出过程把网速平滑滑到最右上角时钟位，不悬空留白；
+                // 时间关闭时网速本身已贴右缘，时间常显时两者并排留驻，均无需横向位移
+                speedView.translationX = if (speedPersistent && clockMode == ClockMode.OVERLAY) {
                     (clockView.width + speedGapPx) * (1f - alpha)
                 } else {
                     0f
                 }
+            } else {
+                speedView.translationY = 0f
+                speedView.translationX = 0f
             }
         } else {
             clockView.translationY = 0f
@@ -1625,7 +1671,7 @@ class ProgramOverlay(private val context: Context) {
             renderedChannelName = channel.name
             channelNameView.text = Typography.format(channel.name)
         }
-        renderClock(now, tzOffsetMs)
+        if (clockEnabled) renderClock(now, tzOffsetMs)
 
         if (qualityName.isNotEmpty()) {
             if (renderedQualityName != qualityName) {
@@ -1749,7 +1795,7 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun shouldSampleSpeed(): Boolean =
-        speedSupported && root.visibility == View.VISIBLE && (isShown || speedPersistent)
+        speedEnabled && root.visibility == View.VISIBLE && (isShown || speedPersistent)
 
     private fun startSpeedSampling() {
         if (!shouldSampleSpeed()) return
@@ -1764,11 +1810,13 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun renderSpeed() {
-        if (!speedSupported) return
+        if (!speedEnabled) return
         if (!speedMeter.sampleRates()) {
             speedView.visibility = View.GONE
+            if (!clockEnabled) rightHeader.visibility = View.GONE
             return
         }
+        if (rightHeader.visibility != View.VISIBLE) rightHeader.visibility = View.VISIBLE
         if (speedView.visibility != View.VISIBLE) speedView.visibility = View.VISIBLE
         val txText = NetSpeedMeter.formatRate(speedMeter.txBytesPerSec)
         val rxText = NetSpeedMeter.formatRate(speedMeter.rxBytesPerSec)

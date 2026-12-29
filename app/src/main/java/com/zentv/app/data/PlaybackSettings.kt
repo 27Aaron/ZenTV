@@ -35,22 +35,26 @@ enum class AspectMode {
 /**
  * 时间显示。
  *
- * - [HIDDEN]：默认，只在节目浮层出现时显示时间；
- * - [ALWAYS]：浮层收起后右上角那个时钟继续留着，别的信息照常淡出。
+ * - [OFF]：彻底关闭，全屏与浮层都不显示右上角时钟；
+ * - [OVERLAY]：默认，仅在节目浮层或面板展开时显示时钟；
+ * - [ALWAYS]：浮层收起后右上角时钟继续以柔和半透留驻。
  */
 enum class ClockMode {
-    HIDDEN,
+    OFF,
+    OVERLAY,
     ALWAYS,
 }
 
 /**
  * 网速显示（统计本应用自身上下行网速）。
  *
- * - [HIDDEN]：默认，只在节目浮层出现时显示实时网速；
- * - [ALWAYS]：浮层收起后右上角实时网速继续留着，别的信息照常淡出。
+ * - [OFF]：默认，彻底关闭，全屏与浮层都不显示实时网速且不采样；
+ * - [OVERLAY]：仅在节目浮层或面板展开时显示实时网速；
+ * - [ALWAYS]：浮层收起后右上角实时网速继续以柔和半透留驻。
  */
 enum class NetSpeedMode {
-    HIDDEN,
+    OFF,
+    OVERLAY,
     ALWAYS,
 }
 
@@ -73,6 +77,8 @@ object PlaybackSettings {
     private const val KEY_CLOCK_MODE = "clock_mode"
     private const val KEY_NET_SPEED_MODE = "net_speed_mode"
     private const val KEY_AUTO_START_MODE = "auto_start_mode"
+    /** v0.8.0 及以前两档开关落盘的旧值：升级后时间平滑映射为「显示」，网速映射为「关闭」 */
+    private const val LEGACY_HIDDEN = "HIDDEN"
 
     fun decoderMode(context: Context): DecoderMode =
         readEnum(context, KEY_DECODER_MODE, DecoderMode.entries, DecoderMode.AUTO)
@@ -87,16 +93,36 @@ object PlaybackSettings {
         writeEnum(context, KEY_ASPECT_MODE, AspectMode.entries, AspectMode.FIT, mode)
 
     fun clockMode(context: Context): ClockMode =
-        readEnum(context, KEY_CLOCK_MODE, ClockMode.entries, ClockMode.HIDDEN)
+        parseClockMode(appPrefs(context).getString(KEY_CLOCK_MODE, null))
 
-    fun saveClockMode(context: Context, mode: ClockMode) =
-        writeEnum(context, KEY_CLOCK_MODE, ClockMode.entries, ClockMode.HIDDEN, mode)
+    fun saveClockMode(context: Context, mode: ClockMode) {
+        val prefs = appPrefs(context)
+        if (mode == parseClockMode(prefs.getString(KEY_CLOCK_MODE, null))) return
+        prefs.edit().putString(KEY_CLOCK_MODE, mode.name).apply()
+    }
 
     fun netSpeedMode(context: Context): NetSpeedMode =
-        readEnum(context, KEY_NET_SPEED_MODE, NetSpeedMode.entries, NetSpeedMode.HIDDEN)
+        parseNetSpeedMode(appPrefs(context).getString(KEY_NET_SPEED_MODE, null))
 
-    fun saveNetSpeedMode(context: Context, mode: NetSpeedMode) =
-        writeEnum(context, KEY_NET_SPEED_MODE, NetSpeedMode.entries, NetSpeedMode.HIDDEN, mode)
+    fun saveNetSpeedMode(context: Context, mode: NetSpeedMode) {
+        val prefs = appPrefs(context)
+        if (mode == parseNetSpeedMode(prefs.getString(KEY_NET_SPEED_MODE, null))) return
+        prefs.edit().putString(KEY_NET_SPEED_MODE, mode.name).apply()
+    }
+
+    internal fun parseClockMode(raw: String?): ClockMode = when (raw) {
+        ClockMode.OFF.name -> ClockMode.OFF
+        ClockMode.OVERLAY.name, LEGACY_HIDDEN -> ClockMode.OVERLAY
+        ClockMode.ALWAYS.name -> ClockMode.ALWAYS
+        else -> ClockMode.OVERLAY
+    }
+
+    internal fun parseNetSpeedMode(raw: String?): NetSpeedMode = when (raw) {
+        NetSpeedMode.OFF.name, LEGACY_HIDDEN -> NetSpeedMode.OFF
+        NetSpeedMode.OVERLAY.name -> NetSpeedMode.OVERLAY
+        NetSpeedMode.ALWAYS.name -> NetSpeedMode.ALWAYS
+        else -> NetSpeedMode.OFF
+    }
 
     fun autoStartMode(context: Context): AutoStartMode =
         readEnum(context, KEY_AUTO_START_MODE, AutoStartMode.entries, AutoStartMode.OFF)

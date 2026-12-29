@@ -173,8 +173,8 @@ internal class SettingsPanel(
     private var currentFn: String = ""
     private var decoderMode: DecoderMode = DecoderMode.AUTO
     private var aspectMode: AspectMode = AspectMode.FIT
-    private var clockMode: ClockMode = ClockMode.HIDDEN
-    private var netSpeedMode: NetSpeedMode = NetSpeedMode.HIDDEN
+    private var clockMode: ClockMode = ClockMode.OVERLAY
+    private var netSpeedMode: NetSpeedMode = NetSpeedMode.OFF
     private var autoStartMode: AutoStartMode = AutoStartMode.OFF
     private val showAutoStart: Boolean = isTvDevice
     private var focusedEntry: SettingsEntry? = null
@@ -475,8 +475,8 @@ internal class SettingsPanel(
             )
             add(Section("解码方式", DECODER_OPTIONS.map { (m, l) -> SettingsEntry.Decoder(m, l) }))
             add(Section("画面比例", ASPECT_OPTIONS.map { (m, l) -> SettingsEntry.Aspect(m, l) }))
-            add(Section("时间常显", CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
-            add(Section("网速常显", NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
+            add(Section("时间显示", CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
+            add(Section("网速显示", NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
             if (showAutoStart) {
                 add(Section("开机自启", AUTO_START_OPTIONS.map { (m, l) -> SettingsEntry.AutoStart(m, l) }))
             }
@@ -1232,13 +1232,15 @@ internal class SettingsPanel(
         )
 
         private val CLOCK_OPTIONS = listOf(
-            ClockMode.HIDDEN to "关闭",
-            ClockMode.ALWAYS to "开启",
+            ClockMode.OFF to "关闭",
+            ClockMode.OVERLAY to "显示",
+            ClockMode.ALWAYS to "常显",
         )
 
         private val NET_SPEED_OPTIONS = listOf(
-            NetSpeedMode.HIDDEN to "关闭",
-            NetSpeedMode.ALWAYS to "开启",
+            NetSpeedMode.OFF to "关闭",
+            NetSpeedMode.OVERLAY to "显示",
+            NetSpeedMode.ALWAYS to "常显",
         )
 
         private val AUTO_START_OPTIONS = listOf(
