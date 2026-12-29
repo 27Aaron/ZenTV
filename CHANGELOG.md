@@ -2,6 +2,8 @@
 
 ## [未发布]
 
+## [0.8.1] - 2026-12-29
+
 ### 变更
 - **时间与网速升级为三档显示（关闭 / 显示 / 常显）**：电视与手机设置页的「时间常显 / 网速常显」调整为三列对齐的「时间显示 / 网速显示」，均提供「关闭（彻底隐藏且不采样）、显示（仅浮层与面板展开时出现）、常显（全屏 70% 半透留驻）」三档；时间默认「显示」，网速默认「关闭」，仅展示网速时自动贴齐顶栏右缘，老版本配置自动平滑迁移；同步将说明文档中的安装包参考体积更新为实测值。
 - **选台缩略图全面提速与离线秒出**：缩略图加载器升级为 4 线程分级网络池（可见冷缺 > 过期静默刷新 > 后台预取，支持预取无损升优）与独立 1 线程本地读盘快车道；按设备内存分级将普通设备内存 LRU 扩至 6 MB（全量 53 个台常驻不互挤，低内存设备维持 3 MB），新增 2 MB 上限本地磁盘缓存实现退后台/冷启动 1~3 ms 先出旧图再静默刷新；首帧出画及节目单到达后自动低优预热当前屏与跨分组首屏，侧边栏支持顺方向前瞻预取、惯性甩动起手预拉落点整屏且高速途经行零无效网络请求。
@@ -272,7 +274,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.8.0...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.8.1
 [0.8.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.8.0
 [0.7.3]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.3
 [0.7.2]: https://github.com/27Aaron/ZenTV/releases/tag/v0.7.2
