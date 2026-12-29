@@ -193,7 +193,7 @@ internal object UpdateManager {
             } catch (t: Throwable) {
                 Log.w(TAG, "check failed: ${t.message}")
                 lastCheckFailedAtMs = SystemClock.elapsedRealtime()
-                nextState = State.Failed("检查更新失败")
+                nextState = State.Failed("检查失败")
             } finally {
                 checking.set(false)
             }
@@ -276,9 +276,9 @@ internal object UpdateManager {
                 part.delete()
                 Log.w(TAG, "download failed: ${t.message}")
                 failure = when (t) {
-                    is ApkVerifier.VerificationException -> t.message ?: "更新包校验不通过"
-                    is UpdateReleaseParser.ReleaseException -> t.message ?: "更新包校验不通过"
-                    else -> "更新下载失败"
+                    is ApkVerifier.VerificationException -> t.message ?: "安装包校验失败"
+                    is UpdateReleaseParser.ReleaseException -> t.message ?: "安装包校验失败"
+                    else -> "下载失败"
                 }
             } finally {
                 downloading.set(false)
@@ -384,7 +384,7 @@ internal object UpdateManager {
                     runCatching { installer.abandonSession(sessionId) }
                 }
                 Log.w(TAG, "install failed: ${t.message}")
-                postState(State.Failed("安装没能开始"))
+                postState(State.Failed("无法启动安装"))
             } finally {
                 installing.set(false)
             }
@@ -417,7 +417,7 @@ internal object UpdateManager {
                 postState(State.Idle)
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> postState(State.Failed("已取消更新"))
-            else -> postState(State.Failed("安装失败，请稍后再试"))
+            else -> postState(State.Failed("安装失败"))
         }
     }
 
@@ -476,7 +476,7 @@ internal object UpdateManager {
         }
         val expected = UpdateReleaseParser.digestFor(body, target.apk.name) ?: return
         if (ApkVerifier.sha256(apk) != expected) {
-            throw ApkVerifier.VerificationException("安装包校验不通过")
+            throw ApkVerifier.VerificationException("安装包校验失败")
         }
     }
 

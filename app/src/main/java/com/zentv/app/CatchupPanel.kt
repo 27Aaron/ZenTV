@@ -613,8 +613,8 @@ internal class CatchupPanel(
 
     /** 节目单取不到，或者这个频道根本不支持回看；[message] 可以换成更具体的一句话 */
     fun showUnavailable(channelName: String, unsupported: Boolean, message: String? = null) {
-        bindHeader(channelName, inCatchup = false)
-        showTip(message ?: if (unsupported) "该频道暂不支持回看" else "节目单暂时取不到，稍后再试")
+        bindHeader(channelName, inCatchup = false, catchupSupported = !unsupported)
+        showTip(message ?: if (unsupported) "该频道暂不支持回看" else "节目单加载失败，请稍后再试")
     }
 
     private fun showTip(text: String) {
@@ -991,9 +991,14 @@ internal class CatchupPanel(
         }
     }
 
-    private fun bindHeader(channelName: String, inCatchup: Boolean) {
-        val name = channelName.ifEmpty { "节目单" }
-        headerTitleView.text = Typography.format("$name · 7 天回看")
+    private fun bindHeader(channelName: String, inCatchup: Boolean, catchupSupported: Boolean = true) {
+        headerTitleView.text = Typography.format(
+            when {
+                channelName.isEmpty() -> if (catchupSupported) "节目单 · 7 天回看" else "节目单"
+                catchupSupported -> "$channelName · 7 天回看"
+                else -> "$channelName · 节目单"
+            },
+        )
         headerLiveAction?.visibility = if (selectOnTap && inCatchup) View.VISIBLE else View.GONE
     }
 
@@ -1277,7 +1282,7 @@ internal class CatchupPanel(
         private const val DAY_SWIPE_EDGE_DAMPING = 0.14f
         private const val DAY_SWIPE_EDGE_BOUNCE_DP = 12
         private const val WATCHING_TEXT = "回看中"
-        private const val ON_AIR_TEXT = "正在播"
+        private const val ON_AIR_TEXT = "直播中"
         private const val UNPLAYABLE_TEXT = "不可回看"
         private const val SECTION_TEXT_SP = 13f
         private const val TV_SECTION_TEXT_SP = 14f

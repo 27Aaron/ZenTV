@@ -1017,7 +1017,7 @@ class ProgramOverlay(private val context: Context) {
         } else {
             val delta = targetSec - originSec
             when {
-                delta < 0L -> sb.append("回退 ").append(formatRelativeDuration(-delta))
+                delta < 0L -> sb.append("快退 ").append(formatRelativeDuration(-delta))
                 delta > 0L -> sb.append("快进 ").append(formatRelativeDuration(delta))
                 else -> sb.append("当前位置")
             }
@@ -2281,18 +2281,18 @@ class ProgramOverlay(private val context: Context) {
 
         private const val TRACK_COLOR = 0x4DFFFFFF
         private const val TRACK_DOCKED_COLOR = 0xFF262626.toInt()
-        private const val SEEK_HINT_TV = "左右调整 · 确定/停顿生效 · 返回取消"
+        private const val SEEK_HINT_TV = "◀▶ 调进度 · 确定 生效 · 返回 取消"
 
         /** 提交 seek 后圆球钉在提交处的最长时限（毫秒）：盖住旧流残值，首帧一到就由 [dropSeekPreview] 接管 */
         private const val SEEK_PREVIEW_MAX_MS = 5_000L
 
         /** 进度模式闲置超时（毫秒）：没人动球就当取消，免得球冻在旧位置被误提交 */
         private const val SEEK_IDLE_TIMEOUT_MS = 60_000L
-        private const val LIVE_HINT_TV = "返回键回直播 · 双击 ▶ 节目单"
+        private const val LIVE_HINT_TV = "返回 回到直播 · 双击 ▶ 节目单"
         private const val LIVE_ACTION_TOUCH = "回到直播"
         private const val LIVE_HINT_TV_SP = 14f
         private const val TV_LIVE_CUE_CATCHUP = "确定 选台 · ◀ 回退 · ▶ 节目单"
-        private const val TV_LIVE_CUE_BASIC = "确定 选台 · 上下 换台"
+        private const val TV_LIVE_CUE_BASIC = "确定 选台 · ▲▼ 换台"
         private const val TV_LIVE_CUE_SP = 13.5f
         private const val TV_LIVE_CUE_COLOR = 0xFF949494.toInt()
 

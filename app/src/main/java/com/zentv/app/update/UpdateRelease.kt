@@ -30,14 +30,14 @@ internal object UpdateReleaseParser {
 
     fun parse(json: String, installedVersion: String, variant: String): UpdateRelease? {
         val root = runCatching { JSONObject(json) }
-            .getOrElse { throw ReleaseException("更新信息格式不对") }
+            .getOrElse { throw ReleaseException("更新信息格式异常") }
         if (root.optBoolean("draft") || root.optBoolean("prerelease")) return null
         val tag = root.optString("tag_name").trim()
         if (tag.isEmpty()) return null
         val version = tag.removePrefix("v")
         if (!SemVer.isNewer(version, installedVersion)) return null
 
-        val assets = root.optJSONArray("assets") ?: throw ReleaseException("更新信息里没有安装包")
+        val assets = root.optJSONArray("assets") ?: throw ReleaseException("未找到安装包信息")
         val byName = HashMap<String, JSONObject>()
         var index = 0
         while (index < assets.length()) {
@@ -47,7 +47,7 @@ internal object UpdateReleaseParser {
 
         val apkJson = byName["ZenTV-$tag-$variant.apk"]
             ?: byName["ZenTV-$tag-${InstalledVariant.UNIVERSAL}.apk"]
-            ?: throw ReleaseException("新版本没有适合本机的安装包")
+            ?: throw ReleaseException("暂无适配本机的安装包")
         return UpdateRelease(
             version = version,
             apk = assetOf(apkJson),
@@ -88,7 +88,7 @@ internal object UpdateReleaseParser {
         val name = json.optString("name")
         val url = json.optString("browser_download_url").trim()
         if (name.isEmpty() || !(url.startsWith("https://") || url.startsWith("http://"))) {
-            throw ReleaseException("安装包地址不对")
+            throw ReleaseException("安装包地址无效")
         }
         return UpdateAsset(name, url)
     }

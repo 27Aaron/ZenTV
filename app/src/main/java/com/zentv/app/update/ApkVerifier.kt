@@ -22,19 +22,19 @@ internal object ApkVerifier {
     fun verify(context: Context, apk: File, expectedVersionName: String) {
         val pm = context.packageManager
         val archive = archiveInfo(pm, apk)
-            ?: throw VerificationException("安装包读不出来")
+            ?: throw VerificationException("安装包已损坏")
         if (archive.packageName != context.packageName) {
-            throw VerificationException("安装包不是本应用")
+            throw VerificationException("安装包不匹配")
         }
         val installed = installedInfo(pm, context.packageName)
-            ?: throw VerificationException("读不到当前版本信息")
+            ?: throw VerificationException("无法读取当前版本")
         if (versionCodeOf(archive) <= versionCodeOf(installed)) {
-            throw VerificationException("新版本号不比当前高")
+            throw VerificationException("安装包版本过低")
         }
         if (expectedVersionName.isNotBlank() &&
             SemVer.compare(archive.versionName.orEmpty(), expectedVersionName) != 0
         ) {
-            throw VerificationException("安装包版本对不上")
+            throw VerificationException("安装包版本不匹配")
         }
         val archiveSigners = signersOf(archive)
         val installedSigners = signersOf(installed)
@@ -45,7 +45,7 @@ internal object ApkVerifier {
                 installedHistory = signerHistoryOf(installed, installedSigners),
             )
         ) {
-            throw VerificationException("安装包签名和当前应用不一致")
+            throw VerificationException("安装包签名不匹配")
         }
     }
 

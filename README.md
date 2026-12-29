@@ -16,7 +16,7 @@
   <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/license-GPL--3.0-F29A94?style=for-the-badge&logo=opensourceinitiative&logoColor=84CCCA&labelColor=1B1B1D" /><source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/badge/license-GPL--3.0-CE514F?style=for-the-badge&logo=opensourceinitiative&logoColor=2E8088&labelColor=F7F2EE" /><img alt="GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-F29A94?style=for-the-badge&logo=opensourceinitiative&logoColor=84CCCA&labelColor=1B1B1D" /></picture></a>
 </p>
 
-[界面预览](#界面预览) &nbsp;·&nbsp; [核心特性](#核心特性) &nbsp;·&nbsp; [操作指南](#操作指南) &nbsp;·&nbsp; [安装下载](#安装与更新) &nbsp;·&nbsp; [更新记录](CHANGELOG.md)
+[界面预览](#界面预览) &nbsp;·&nbsp; [核心特性](#核心特性) &nbsp;·&nbsp; [操作指南](#操作指南) &nbsp;·&nbsp; [安装与更新](#安装与更新) &nbsp;·&nbsp; [更新记录](CHANGELOG.md)
 
 </div>
 
@@ -42,7 +42,7 @@
 - **实时 EPG 与 7 天回看**：全频道实时节目单、当前进度与下一档预告；38 个频道支持 7 天内已播与在播节目回看，已缓冲区间内秒级定位。
 - **双侧面板与实时预览**：左侧选台与设置、右侧 7 天节目单，展开任一侧时直播画面平滑缩至另一侧预览，选台列表附带实时频道快照。
 - **低延迟换台与稳定播放**：浏览选台时自动预取并预热流连接，内置硬解容错切换与断网自动重连。
-- **轻量体积与完整设置**：单架构 APK 约 1.2 MB（通用包约 1.7 MB），仅依赖 Media3 ExoPlayer；支持画质、解码方式、画面比例、右上角时钟、电视端开机自启，以及应用内静默更新（自动匹配架构并校验 SHA-256 与签名）。
+- **轻量体积与完整设置**：单架构 APK 约 1.2 MB（通用包约 1.7 MB），仅依赖 Media3 ExoPlayer；支持画质、解码方式、画面比例、时间常显、网速常显、电视端开机自启，以及应用内静默更新（自动匹配架构并校验 SHA-256 与签名）。
 - **手机触屏与画中画**：横屏支持亮度/音量滑动、双击切比例、边缘横滑唤出双侧面板，以及 Android 8.0+ 原生画中画。
 
 ## 操作指南
@@ -62,7 +62,7 @@
 | 退出应用 | 2 秒内连按两次 <kbd>返回</kbd> | 退出应用（有面板先收起，回看中先回直播） |
 
 > [!TIP]
-> 设置页位于左侧选台栏最后一页，涵盖画质、解码方式、画面比例、时间显示、开机自启与版本更新；按 <kbd>确定</kbd> 立即生效，再按一次已生效项即可收起面板。
+> 设置页位于左侧选台栏最后一页，涵盖画质、解码方式、画面比例、时间常显、网速常显、开机自启与版本更新；按 <kbd>确定</kbd> 立即生效，再按一次已生效项即可收起面板。
 
 ### 手机触屏（横屏）
 
@@ -74,7 +74,7 @@
 | 收起面板 | 面板内反向横滑 / 点另一侧画面 / <kbd>返回</kbd> | 收起当前面板并恢复全屏 |
 | 回看与回直播 | 点击或拖动进度条 / 点「回到直播」 | 精准定位回看进度，点「回到直播」或按 <kbd>返回</kbd> 回到实时直播 |
 | 亮度与音量 | 左半屏 / 右半屏上下滑 | 左侧调亮度，右侧调媒体音量 |
-| 画面比例 | 全屏**双击** | 循环切换适应 / 铺满 / 拉伸 |
+| 画面比例 | 全屏**双击** | 在适应 / 铺满间快速切换（拉伸位于设置页） |
 | 画中画与退出 | 返回桌面 / 2 秒内连按两次 <kbd>返回</kbd> | 播放中退后台自动进入画中画（Android 8.0+），连按两次返回退出 |
 
 ## 安装与更新

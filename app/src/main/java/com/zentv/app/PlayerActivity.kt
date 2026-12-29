@@ -121,7 +121,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         retryScheduled = false
         val channel = channels.getOrNull(channelIndex) ?: return@Runnable
         Log.d(TAG, "delayed auto-retry (#${retryBackoff.failureStreak}) ${channel.name}")
-        loadChannel(channel, title = "正在重新连接 ${channel.name}", subtitle = "请稍候…")
+        loadChannel(channel, title = loadingTitle(channel.name), subtitle = "正在重新连接…")
     }
 
     /** 换台/换画质超时未出画：频道名旁挂加载胶囊，且不自动收起，免得以为按键没反应 */
@@ -515,7 +515,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                     return
                 }
                 showProgramOverlay(channel)
-                beginSwitchHint("正在打开…")
+                beginSwitchHint("加载中…")
                 player.switch(channel, playbacktime)
                 return
             }
@@ -1248,7 +1248,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             Log.d(TAG, "same channel, keep playing: ${channel.name}")
             return
         }
-        beginSwitchHint("正在打开…")
+        beginSwitchHint("加载中…")
         player.switch(channel)
     }
 
@@ -1272,7 +1272,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         showProgramOverlay(channel, direction = direction)
-        beginSwitchHint("正在打开…")
+        beginSwitchHint("加载中…")
         player.switch(channel)
     }
 
@@ -1396,7 +1396,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     private fun showEngineUnavailable(reason: String) {
         Log.e(TAG, "can't play, cKey engine unavailable: $reason")
-        showStaticErrorCover(channels.getOrNull(channelIndex), "播放器没准备好", "请退出应用后重新打开")
+        showStaticErrorCover(channels.getOrNull(channelIndex), "播放组件加载失败", "请退出并重新打开应用")
     }
 
     private fun onPanelDragCanceled(fromRight: Boolean) {
@@ -1676,7 +1676,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             progStartSec = prog?.startAt ?: targetSec,
             progDurationSec = prog?.durationSec ?: 0L,
             loadingTitle = loadingTitle(channel.name),
-            switchHint = "正在跳转…",
+            switchHint = "跳转中…",
             switchHintDelayMs = SEEK_SWITCH_HINT_MS,
         )
     }
@@ -1781,12 +1781,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val actionVerb = if (isTelevision) "按确定" else "点击"
         updateDetail = when (state) {
             UpdateManager.State.Idle -> "当前 v$installed"
-            UpdateManager.State.Checking -> "正在检查更新…"
-            UpdateManager.State.UpToDate -> "已是最新版本 (v$installed)"
+            UpdateManager.State.Checking -> "正在检查…"
+            UpdateManager.State.UpToDate -> "已是最新版本"
             is UpdateManager.State.Available -> "发现 v${state.version}，${actionVerb}更新"
             is UpdateManager.State.Downloading -> "正在下载 ${state.percent}%…"
-            is UpdateManager.State.ReadyToInstall -> "正在打开安装程序…"
-            UpdateManager.State.PermissionRequired -> "请先允许安装应用"
+            is UpdateManager.State.ReadyToInstall -> "正在启动安装…"
+            UpdateManager.State.PermissionRequired -> "请先开启安装权限"
             is UpdateManager.State.Failed -> "${state.message}，${actionVerb}重试"
         }
         updateHighlight = state is UpdateManager.State.Available ||
@@ -1991,13 +1991,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             programOverlay.refresh()
             guidePanel?.refresh()
         }
-        failCurrent(channel, reason, "正在重新连接 ${channel.name}")
+        failCurrent(channel, reason, "正在重新连接…")
     }
 
     override fun onStreamLost() {
         if (isFinishing || isDestroyed) return
         val channel = channels.getOrNull(channelIndex) ?: return
-        failCurrent(channel, "", "信号不太好，正在重新连接 ${channel.name}")
+        failCurrent(channel, "", "信号波动，正在重连…")
     }
 
     /** 回看的 VOD 播完了 = 追上了直播头：重新取流转普通直播 */
@@ -2005,7 +2005,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (isFinishing || isDestroyed) return
         val channel = channels.getOrNull(channelIndex) ?: return
         Log.d(TAG, "catchup caught up to live, back to ${channel.name}")
-        showChannelCard("已追上直播，正在切换", CardKind.TRANSIENT, 4000)
+        showChannelCard("已追上实时进度，正在切回直播", CardKind.TRANSIENT, 4000)
         clearCatchupState()
         loadChannel(channel)
     }
@@ -2025,7 +2025,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         guidePanel?.refresh()
         val liveAlready = isPlaying && player.channel?.pid == channel.pid && player.catchupStartAtSec == null
         clearCatchupState()
-        showChannelCard("这个节目暂时看不了，已回到直播", CardKind.TRANSIENT, 4000)
+        showChannelCard("该频道暂不支持回看，已回到直播", CardKind.TRANSIENT, 4000)
         if (!liveAlready) loadChannel(channel)
     }
 
@@ -2065,6 +2065,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         progStartSec: Long,
         progDurationSec: Long,
         loadingTitle: String,
+        loadingSubtitle: String = LOADING_SUBTITLE,
         switchHint: String,
         switchHintDelayMs: Long = SLOW_SWITCH_HINT_MS,
     ) {
@@ -2078,7 +2079,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         applyCatchupSession(targetSec, targetSec, title, progStartSec, progDurationSec)
         Log.d(TAG, "catchup -> ${channel.name} 「$title」from $targetSec")
         if (!isPlaying) {
-            loadChannel(channel, title = loadingTitle, subtitle = LOADING_SUBTITLE)
+            loadChannel(channel, title = loadingTitle, subtitle = loadingSubtitle)
             return
         }
         showProgramOverlay(channel)
@@ -2110,8 +2111,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             title = program.title,
             progStartSec = program.startAt,
             progDurationSec = program.durationSec,
-            loadingTitle = "回看 ${program.title}",
-            switchHint = "正在打开…",
+            loadingTitle = program.title,
+            loadingSubtitle = "正在加载回看…",
+            switchHint = "加载中…",
         )
     }
 
@@ -2126,7 +2128,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             loadChannel(channel)
             return
         }
-        beginSwitchHint("正在打开…")
+        beginSwitchHint("加载中…")
         player.switch(channel)
     }
 
@@ -2212,7 +2214,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         CatchupGuides.ensure(this, pid)
     }
 
-    private fun failCurrent(channel: Channel, reason: String, retryTitle: String) {
+    private fun failCurrent(channel: Channel, reason: String, retrySubtitle: String) {
         // 后台初始化 cKey 引擎彻底失败时，不进入重试退避，直接提示原因
         CKey.unavailableReason()?.let {
             qualityState.clearPendingSwitch()
@@ -2224,7 +2226,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             Log.w(TAG, "quality ${player.defn} doesn't work ($reason), back to ${decision.targetFn}")
             revertQuality(channel, decision)
             // 必须在 revertQuality（内部调用 cancelSwitchHint）之后弹提示，避免被慢换台卡片清理顺手抹掉
-            showChannelCard("这个画质暂时看不了，已切回原来的画质", CardKind.TRANSIENT, 4000)
+            showChannelCard("当前画质暂不可用，已切回原画质", CardKind.TRANSIENT, 4000)
             return
         }
         if (catchupStreamStartAtSec != null) {
@@ -2234,17 +2236,17 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (isPlaying) foldCatchupPosition()
             if (retryBackoff.failureStreak >= CATCHUP_FAILURE_FALLBACK) {
                 Log.w(TAG, "catchup keeps failing (#${retryBackoff.failureStreak}), fall back to live")
-                showChannelCard("这个节目暂时看不了，已回到直播", CardKind.TRANSIENT, 4000)
+                showChannelCard("该节目暂无法回看，已回到直播", CardKind.TRANSIENT, 4000)
                 clearCatchupState()
             }
-            recover(channel, retryTitle)
+            recover(channel, retrySubtitle)
             return
         }
         if (isCopyrightRestricted(reason)) {
             showCopyrightRestricted(channel)
             return
         }
-        recover(channel, retryTitle)
+        recover(channel, retrySubtitle)
     }
 
     /** 服务端因版权/停播拒绝下发直播信号：直接展示官方停播文案，隔 60 秒后台静默重查一次 */
@@ -2269,11 +2271,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
-    private fun recover(channel: Channel, retryTitle: String) {
+    private fun recover(channel: Channel, retrySubtitle: String) {
         val delayMs = retryBackoff.onFailure(SystemClock.elapsedRealtime())
         if (delayMs == 0L) {
             Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name}")
-            loadChannel(channel, title = retryTitle, subtitle = "请稍候…")
+            loadChannel(channel, title = loadingTitle(channel.name), subtitle = retrySubtitle)
             return
         }
         Log.d(TAG, "recover (#${retryBackoff.failureStreak}) ${channel.name} in $delayMs ms")
@@ -2498,11 +2500,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         guideDragging = false
     }
 
-    private fun loadingTitle(name: String): String = name.ifEmpty { "正在打开" }
+    private fun loadingTitle(name: String): String = name.ifEmpty { "正在连接" }
 
     private fun giveUpSubtitle(): String {
         val howToSwitch = if (isTelevision) "按上下键或确定键" else "轻点屏幕"
-        return "稍后会自动重连，也可以${howToSwitch}观看其他精彩节目"
+        return "稍后将自动重连，也可${howToSwitch}切换其他频道"
     }
 
     private fun copyrightSubtitle(): String =
@@ -2550,7 +2552,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val LEVEL_INDICATOR_TOP_DP = 58
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L
-        private const val TOUCH_GUIDE_TEXT = "轻点显隐控制栏 · 右滑选台 · 左滑节目单 · 上下滑调亮度/音量"
+        private const val TOUCH_GUIDE_TEXT = "轻点开关控制栏 · 右滑选台 · 左滑节目单 · 上下滑调亮度/音量"
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
         /** 回看这档连着放不出来就回到直播，不在死节目上耗着（2 次立刻重试 + 1 轮退避之后） */
@@ -2562,14 +2564,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val COVER_TITLE_FULL_SP = 22f
         private const val COVER_SUB_FULL_SP = 15f
 
-        private const val LOADING_SUBTITLE = "正在打开…"
+        private const val LOADING_SUBTITLE = "正在加载…"
         private const val COPYRIGHT_TITLE = "应版权方要求，暂停提供直播信号"
-        private const val COPYRIGHT_SUBTITLE_TV = "请按上下键或确定键换其他频道观看"
-        private const val COPYRIGHT_SUBTITLE_TOUCH = "请轻点屏幕换其他频道观看"
+        private const val COPYRIGHT_SUBTITLE_TV = "按上下键或确定键切换其他频道"
+        private const val COPYRIGHT_SUBTITLE_TOUCH = "轻点屏幕切换其他频道"
         private const val GIVE_UP_TITLE = "直播信号暂时中断"
-        private const val STALLED_TEXT = "网络有点慢，正在加载…"
-        private const val PAUSED_TEXT_TV = "画面已暂停，按任意键继续"
-        private const val PAUSED_TEXT_TOUCH = "画面已暂停，轻点屏幕继续"
+        private const val STALLED_TEXT = "当前网络较慢，正在缓冲…"
+        private const val PAUSED_TEXT_TV = "播放已暂停，按任意键继续"
+        private const val PAUSED_TEXT_TOUCH = "播放已暂停，轻点屏幕继续"
 
         /** 换算当前回看播放时刻：仅当播放器已挂上同一回看流时才叠加播放进度，避免切流在途把旧流时长加歪 */
         internal fun resolveCatchupTimeSec(

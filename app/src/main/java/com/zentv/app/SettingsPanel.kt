@@ -462,13 +462,13 @@ internal class SettingsPanel(
                 Section(
                     "画质",
                     qualityEntries,
-                    emptyText = if (qualityEntries.isEmpty()) "暂时没有可选的画质" else null,
+                    emptyText = if (qualityEntries.isEmpty()) "暂无可选画质" else null,
                 ),
             )
             add(Section("解码方式", DECODER_OPTIONS.map { (m, l) -> SettingsEntry.Decoder(m, l) }))
             add(Section("画面比例", ASPECT_OPTIONS.map { (m, l) -> SettingsEntry.Aspect(m, l) }))
-            add(Section("时间显示", CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
-            add(Section("网速显示", NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
+            add(Section("时间常显", CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
+            add(Section("网速常显", NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
             if (showAutoStart) {
                 add(Section("开机自启", AUTO_START_OPTIONS.map { (m, l) -> SettingsEntry.AutoStart(m, l) }))
             }
@@ -849,7 +849,7 @@ internal class SettingsPanel(
             VERSION_TEXT_COLOR,
             includePad = false,
         ).apply {
-            text = "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}"
+            text = "${context.getString(R.string.app_name)} v${BuildConfig.VERSION_NAME}"
             gravity = Gravity.CENTER
             // 手机端补足底部留白，使左下角版本号与右侧「下一档」落齐同一水平基线，呼应电视端观感
             setPadding(
@@ -1222,12 +1222,12 @@ internal class SettingsPanel(
 
         private val CLOCK_OPTIONS = listOf(
             ClockMode.HIDDEN to "关闭",
-            ClockMode.ALWAYS to "显示",
+            ClockMode.ALWAYS to "开启",
         )
 
         private val NET_SPEED_OPTIONS = listOf(
             NetSpeedMode.HIDDEN to "关闭",
-            NetSpeedMode.ALWAYS to "显示",
+            NetSpeedMode.ALWAYS to "开启",
         )
 
         private val AUTO_START_OPTIONS = listOf(

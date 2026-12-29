@@ -137,9 +137,9 @@ class ChannelDrawer(
     /** 「收藏」分组为空时的单视图轻引导（零弹窗完成功能发现） */
     private val emptyFavoritesView: TextView = TextView(context).apply {
         text = if (selectOnTap) {
-            "还没有收藏常看频道\n轻点频道右侧 ☆ 即可加入收藏"
+            "暂无收藏频道\n轻点频道右侧 ☆ 即可添加"
         } else {
-            "还没有收藏常看频道\n在频道上长按「确定键」即可收藏"
+            "暂无收藏频道\n选中频道长按确定键即可添加"
         }
         setTextSize(TypedValue.COMPLEX_UNIT_SP, EMPTY_FAV_TEXT_SP)
         setTextColor(GRAY_MUTED)
