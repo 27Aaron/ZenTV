@@ -39,7 +39,7 @@ internal class GuidePanel(
 
     private var boundChannel: Channel? = null
     private var watchingStartAtSec: Long? = null
-    /** 面板内上次按左键的时刻；350ms 内再按一次左键直接收起面板回到视频 */
+    /** 已在最早可回看日（无法继续往更早跳天）时上次按左键的时刻；350ms 内再按一次左键收起面板回到视频 */
     private var lastLeftTapAtMs: Long = 0L
 
     private val edgePanel = EdgeDrawerPanel(
@@ -140,7 +140,7 @@ internal class GuidePanel(
     fun setWatchingCatchup(startAtSec: Long?) {
         if (watchingStartAtSec == startAtSec) return
         watchingStartAtSec = startAtSec
-        if (isOpen) applyData(resetFocus = true)
+        if (isOpen) applyData(resetFocus = true, scrollToFocus = !selectOnTap)
     }
 
     /** 回看节目单到了/变了：面板开着就就地刷新（保留当前浏览光标） */
@@ -181,15 +181,19 @@ internal class GuidePanel(
 
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.repeatCount == 0) {
-                    val nowMs = SystemClock.uptimeMillis()
-                    if (lastLeftTapAtMs > 0L && nowMs - lastLeftTapAtMs <= DOUBLE_TAP_CLOSE_MS) {
+                    if (catchupPanel.stepDay(-1)) {
                         lastLeftTapAtMs = 0L
-                        edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
-                        close()
-                    } else {
-                        lastLeftTapAtMs = nowMs
                         edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
-                        catchupPanel.stepDay(-1)
+                    } else {
+                        val nowMs = SystemClock.uptimeMillis()
+                        if (lastLeftTapAtMs > 0L && nowMs - lastLeftTapAtMs <= DOUBLE_TAP_CLOSE_MS) {
+                            lastLeftTapAtMs = 0L
+                            edgePanel.root.playTvSound(SoundEffectConstants.CLICK)
+                            close()
+                        } else {
+                            lastLeftTapAtMs = nowMs
+                            edgePanel.root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                        }
                     }
                 }
                 true
@@ -265,7 +269,7 @@ internal class GuidePanel(
      * 「节目单」页的数据：取缓存；过期就经 CatchupGuides 后台拉一份，
      * 到了由播放页的 onUpdated 回调进来（[refresh]）。
      */
-    private fun applyData(resetFocus: Boolean) {
+    private fun applyData(resetFocus: Boolean, scrollToFocus: Boolean = resetFocus) {
         val channel = boundChannel
         if (channel == null) {
             catchupPanel.showUnavailable("", unsupported = true)
@@ -284,7 +288,14 @@ internal class GuidePanel(
         val guide = CatchupGuides.guide(channel.pid)
         when {
             guide != null && !guide.channelPlayable -> catchupPanel.showUnavailable(channel.name, unsupported = true)
-            guide != null -> catchupPanel.setData(channel.pid, channel.name, guide, watchingStartAtSec, resetFocus = resetFocus)
+            guide != null -> catchupPanel.setData(
+                channel.pid,
+                channel.name,
+                guide,
+                watchingStartAtSec,
+                resetFocus = resetFocus,
+                scrollToFocus = scrollToFocus,
+            )
             CatchupGuides.isFailed(channel.pid) -> catchupPanel.showUnavailable(channel.name, unsupported = false)
             else -> catchupPanel.showLoading(channel.name)
         }

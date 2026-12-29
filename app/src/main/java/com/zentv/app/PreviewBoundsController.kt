@@ -84,6 +84,9 @@ internal class PreviewBoundsController(
 
     /** 面板跟手开合：按拖动进度把画面从预览位连续插值到全屏；返回是否生效 */
     fun applyPanelDragProgress(progress: Float): Boolean {
+        // Android 7 以前 SurfaceView 窗口位置异步更新，逐帧改尺寸会撕裂边缘；
+        // 松手后再由 updateBounds 一步到位，这里返回 true 让面板和浮层继续正常跟手
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
         val onRight = isPreviewOnRightPanel()
         if (dragShrunkRect == null || dragFullRect == null || dragOnRightPanel != onRight) {
             dragShrunkRect = computePreviewRect(shrunk = true)
@@ -173,13 +176,15 @@ internal class PreviewBoundsController(
         val totalW = rootView.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
         val totalH = rootView.height.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels
         return if (shrunk) {
+            val innerPad = context.dp(SHRUNK_VIDEO_INNER_PAD_DP)
+            val outerPad = context.dp(SHRUNK_VIDEO_OUTER_PAD_DP)
             if (isPreviewOnRightPanel()) {
                 PlayerActivity.computeShrunkVideoRect(
                     totalWidth = totalW,
                     totalHeight = totalH,
                     leftInset = 0,
-                    leftPadding = context.dp(SHRUNK_VIDEO_LEFT_PAD_DP),
-                    rightPadding = guidePanelWidth() + context.dp(SHRUNK_VIDEO_RIGHT_PAD_DP),
+                    leftPadding = outerPad,
+                    rightPadding = guidePanelWidth() + innerPad,
                     topReserved = context.dp(SHRUNK_VIDEO_TOP_RESERVE_DP),
                     bottomReserved = context.dp(SHRUNK_VIDEO_BOTTOM_RESERVE_DP),
                     aspectRatio = videoAspectRatio(),
@@ -189,8 +194,8 @@ internal class PreviewBoundsController(
                     totalWidth = totalW,
                     totalHeight = totalH,
                     leftInset = drawerPanelWidth(),
-                    leftPadding = context.dp(SHRUNK_VIDEO_LEFT_PAD_DP),
-                    rightPadding = context.dp(SHRUNK_VIDEO_RIGHT_PAD_DP),
+                    leftPadding = innerPad,
+                    rightPadding = outerPad,
                     topReserved = context.dp(SHRUNK_VIDEO_TOP_RESERVE_DP),
                     bottomReserved = context.dp(SHRUNK_VIDEO_BOTTOM_RESERVE_DP),
                     aspectRatio = videoAspectRatio(),
@@ -282,8 +287,8 @@ internal class PreviewBoundsController(
     private companion object {
         const val SHRUNK_COVER_COLOR = 0xFF121212.toInt()
         const val SHRUNK_VIDEO_RADIUS_DP = 10
-        const val SHRUNK_VIDEO_LEFT_PAD_DP = 18
-        const val SHRUNK_VIDEO_RIGHT_PAD_DP = 22
+        const val SHRUNK_VIDEO_INNER_PAD_DP = 18
+        const val SHRUNK_VIDEO_OUTER_PAD_DP = 22
         const val SHRUNK_VIDEO_TOP_RESERVE_DP = 52
         const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 94
         const val COVER_SHRUNK_SCALE = 0.80f

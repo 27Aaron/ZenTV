@@ -257,7 +257,7 @@ class ChannelDrawer(
                 },
             )
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                if (isOpen) {
+                if (isOpen || root.visibility == View.VISIBLE) {
                     updateTabIndicator(
                         animate = false,
                         cursorVisible = !isSettingsTab || settingsPanel.isCursorOnTab,
@@ -543,9 +543,10 @@ class ChannelDrawer(
     }
 
     fun open(currentChannel: Channel?, initialTab: OpenTab = OpenTab.CHANNEL) {
-        prepareOpen(currentChannel, initialTab)
         val wasOpen = isOpen
+        prepareOpen(currentChannel, initialTab)
         edgePanel.animateOpen()
+        if (!isSettingsTab) setPlayingAnimationsRunning(true)
         if (!wasOpen) onVisibilityChanged(true)
     }
 
@@ -567,10 +568,16 @@ class ChannelDrawer(
         if (!commit) {
             stopProgressTicker()
             stopPlayingAnimations()
+            clearSnapshots()
             settingsPanel.setVisible(false)
         }
         edgePanel.finishPullOpen(commit)
         if (commit) {
+            if (!isSettingsTab) setPlayingAnimationsRunning(true)
+            updateTabIndicator(
+                animate = false,
+                cursorVisible = !isSettingsTab || settingsPanel.isCursorOnTab,
+            )
             onVisibilityChanged(true)
         }
     }
@@ -772,7 +779,9 @@ class ChannelDrawer(
         if (!isOpen) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_MENU -> {
+                KeyEvent.KEYCODE_MENU,
+                KeyEvent.KEYCODE_ESCAPE,
+                -> {
                     if (event.repeatCount == 0) {
                         root.playTvSound(SoundEffectConstants.CLICK)
                         close()
@@ -1080,10 +1089,14 @@ class ChannelDrawer(
         }
     }
 
-    private fun stopPlayingAnimations() {
+    private fun setPlayingAnimationsRunning(running: Boolean) {
         for (bars in activePlayingIndicators) {
-            bars.setRunning(false)
+            bars.setRunning(running)
         }
+    }
+
+    private fun stopPlayingAnimations() {
+        setPlayingAnimationsRunning(false)
         activePlayingIndicators.clear()
     }
 

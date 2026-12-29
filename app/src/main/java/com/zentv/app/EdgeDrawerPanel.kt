@@ -71,6 +71,22 @@ internal class EdgeDrawerPanel(
             resetSwipeGesture = { endGesture() }
         }
 
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            val wasSwiping = swiping
+            val handled = super.dispatchTouchEvent(ev)
+            if (!wasSwiping &&
+                !swiping &&
+                (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL)
+            ) {
+                endGesture()
+                // 滑入/回弹动画可能在 ACTION_DOWN 时被取消在半路：没进入横向滑动的
+                // 手势（点击、纵向滚动，即使子列表调了 requestDisallowInterceptTouchEvent）
+                // 结束时把面板送回展开位，别让它一直歪着
+                if (isOpen && translationX != 0f) snapBack()
+            }
+            return handled
+        }
+
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             if (!isOpen) return false
             when (ev.actionMasked) {
@@ -103,15 +119,6 @@ internal class EdgeDrawerPanel(
                         }
                     }
                     if (swiping) return true
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!swiping) {
-                        recycleTracker()
-                        // 滑入/回弹动画可能在 ACTION_DOWN 时被取消在半路：没进入横向滑动的
-                        // 手势（点击、纵向滚动）结束时把面板送回展开位，别让它一直歪着
-                        if (translationX != 0f) snapBack()
-                    }
                 }
             }
             return false
@@ -204,11 +211,12 @@ internal class EdgeDrawerPanel(
          * 「甩一下就收起」就失效了。
          */
         private fun track(ev: MotionEvent) {
-            val tracker = tracker ?: return
-            val copy = MotionEvent.obtain(ev)
-            copy.setLocation(ev.rawX, ev.rawY)
-            tracker.addMovement(copy)
-            copy.recycle()
+            val t = tracker ?: return
+            val dx = ev.rawX - ev.x
+            val dy = ev.rawY - ev.y
+            ev.offsetLocation(dx, dy)
+            t.addMovement(ev)
+            ev.offsetLocation(-dx, -dy)
         }
     }.apply {
         orientation = LinearLayout.VERTICAL

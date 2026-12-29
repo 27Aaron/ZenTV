@@ -521,33 +521,6 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        // 手机上「回到直播」无边框、不占额外行高，用副行的 TouchDelegate 扩大点击热区，
-        // 与 bottomBar 上挂给进度条的 TouchDelegate 互不干扰
-        if (!isTvDevice) {
-            var lastLiveL = Int.MIN_VALUE
-            var lastLiveT = Int.MIN_VALUE
-            var lastLiveR = Int.MIN_VALUE
-            var lastLiveB = Int.MIN_VALUE
-            liveActionView.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
-                val visible = liveActionView.visibility == View.VISIBLE && r > l
-                val hasDelegate = subBarSlot.touchDelegate != null
-                if (visible == hasDelegate && l == lastLiveL && t == lastLiveT && r == lastLiveR && b == lastLiveB) {
-                    return@addOnLayoutChangeListener
-                }
-                lastLiveL = l
-                lastLiveT = t
-                lastLiveR = r
-                lastLiveB = b
-                if (visible) {
-                    val hPad = context.dp(12)
-                    val vPad = context.dp(10)
-                    subBarSlot.touchDelegate = TouchDelegate(Rect(l - hPad, t - vPad, r + hPad, b + vPad), liveActionView)
-                } else {
-                    subBarSlot.touchDelegate = null
-                }
-            }
-        }
-
         bottomBar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = bottomScrim
@@ -583,6 +556,41 @@ class ProgramOverlay(private val context: Context) {
             visibility = View.GONE
         }
 
+        // 手机上「回到直播」自身仅 22dp 高；把 TouchDelegate 挂在带上下/右侧内边距的 bottomBar 上，
+        // 才能真正向外扩出 ~44dp 点击热区（挂在 22dp 同高的 subBarSlot 上超出边界的区域收不到事件）
+        if (!isTvDevice) {
+            var lastLiveL = Int.MIN_VALUE
+            var lastLiveT = Int.MIN_VALUE
+            var lastLiveR = Int.MIN_VALUE
+            var lastLiveB = Int.MIN_VALUE
+            bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                val l = subBarSlot.left + liveActionView.left
+                val t = subBarSlot.top + liveActionView.top
+                val r = subBarSlot.left + liveActionView.right
+                val b = subBarSlot.top + liveActionView.bottom
+                val visible = liveActionView.visibility == View.VISIBLE && r > l
+                val hasDelegate = bottomBar.touchDelegate != null
+                if (visible == hasDelegate && l == lastLiveL && t == lastLiveT && r == lastLiveR && b == lastLiveB) {
+                    return@addOnLayoutChangeListener
+                }
+                lastLiveL = l
+                lastLiveT = t
+                lastLiveR = r
+                lastLiveB = b
+                if (visible) {
+                    val hPad = context.dp(12)
+                    val vPadTop = context.dp(10)
+                    val vPadBottom = context.dp(18)
+                    bottomBar.touchDelegate = TouchDelegate(
+                        Rect(l - hPad, t - vPadTop, r + hPad, b + vPadBottom),
+                        liveActionView,
+                    )
+                } else {
+                    bottomBar.touchDelegate = null
+                }
+            }
+        }
+
         root.addView(
             topBar,
             FrameLayout.LayoutParams(
@@ -602,13 +610,13 @@ class ProgramOverlay(private val context: Context) {
         applyLayoutDensity(1f)
     }
 
-    /** 隐藏态或停靠态关闭顶栏/底栏按钮的 clickable，避免常显时钟下透明控件吞掉点击手势 */
+    /** 隐藏态、停靠态或慢换台加载提示期关闭顶栏/底栏按钮的 clickable，避免透明或非交互控件吞掉点击手势 */
     private fun updateTouchInteractivity() {
         if (isTvDevice) return
         val topInteractive = infoAlpha >= 0.5f && dockFraction >= 0.5f
         channelTrigger.isClickable = topInteractive
         qualityBadgeView.isClickable = topInteractive
-        statusBadgeView.isClickable = topInteractive
+        statusBadgeView.isClickable = topInteractive && catchup != null && loadingHint.isNullOrEmpty()
         val liveInteractive = dockedEdge != DockEdge.RIGHT || dockFraction >= 0.5f
         liveActionView.isClickable = infoAlpha >= 0.5f && liveInteractive
     }
@@ -1151,8 +1159,12 @@ class ProgramOverlay(private val context: Context) {
         if (immediate) {
             // 页面退后台、停靠位放不下：整层收掉，常显时钟也一起（窗口都看不见了，不留后台计时）
             dockDragging = false
+            cancelDockAnimation()
             cancelInfoAnimation()
+            progressBar.cancelAnimation()
+            handler.removeCallbacks(headerReflowRunnable)
             handler.removeCallbacks(clockTickRunnable)
+            if (!docked) setDockLayout(0, 1f)
             applyInfoAlpha(1f)
             topBar.animate().cancel()
             bottomBar.animate().cancel()
@@ -1400,8 +1412,10 @@ class ProgramOverlay(private val context: Context) {
     private fun applyLayoutDensity(fraction: Float) {
         val f = fraction.coerceIn(0f, 1f)
         dockFraction = f
-        val leftPad = lerpDp(COMPACT_LEFT_PADDING_DP, FULL_H_PADDING_DP, f)
-        val rightPad = lerpDp(COMPACT_RIGHT_PADDING_DP, FULL_H_PADDING_DP, f)
+        val compactLeftDp = if (dockedEdge == DockEdge.RIGHT) COMPACT_OUTER_PADDING_DP else COMPACT_INNER_PADDING_DP
+        val compactRightDp = if (dockedEdge == DockEdge.RIGHT) COMPACT_INNER_PADDING_DP else COMPACT_OUTER_PADDING_DP
+        val leftPad = lerpDp(compactLeftDp, FULL_H_PADDING_DP, f)
+        val rightPad = lerpDp(compactRightDp, FULL_H_PADDING_DP, f)
         val topPad = lerpDp(COMPACT_TOP_PADDING_DP, TOP_PADDING_DP, f)
         val topTail = lerpDp(COMPACT_TOP_TAIL_DP, FULL_TOP_TAIL_DP, f)
         val bottomHead = lerpDp(COMPACT_BOTTOM_HEAD_DP, FULL_BOTTOM_HEAD_DP, f)
@@ -1528,6 +1542,7 @@ class ProgramOverlay(private val context: Context) {
             stopStatusPulse()
             statusBadgeView.visibility = View.GONE
         }
+        updateTouchInteractivity()
     }
 
     /** 与加载封面红杠同节拍的轻量呼吸，慢换台等待时传达“正在连接”的状态 */
@@ -1686,14 +1701,14 @@ class ProgramOverlay(private val context: Context) {
         if (seekActive || catchup == null) {
             liveActionView.visibility = View.GONE
             liveActionView.alpha = 1f
-            if (!isTvDevice) subBarSlot.touchDelegate = null
+            if (!isTvDevice) bottomBar.touchDelegate = null
             return
         }
         if (!isTvDevice && dockedEdge == DockEdge.RIGHT) {
             val visible = dockFraction >= 0.5f
             liveActionView.visibility = if (visible) View.VISIBLE else View.GONE
             liveActionView.alpha = ((dockFraction - 0.5f) * 2f).coerceIn(0f, 1f)
-            if (!visible) subBarSlot.touchDelegate = null
+            if (!visible) bottomBar.touchDelegate = null
         } else {
             liveActionView.visibility = View.VISIBLE
             liveActionView.alpha = 1f
@@ -1730,8 +1745,8 @@ class ProgramOverlay(private val context: Context) {
 
         private const val MIN_DOCKED_WIDTH_DP = 240
         private const val FULL_H_PADDING_DP = 32
-        private const val COMPACT_LEFT_PADDING_DP = 18
-        private const val COMPACT_RIGHT_PADDING_DP = 22
+        private const val COMPACT_INNER_PADDING_DP = 18
+        private const val COMPACT_OUTER_PADDING_DP = 22
         private const val TOP_PADDING_DP = 20
         private const val COMPACT_TOP_PADDING_DP = 18
         private const val FULL_TOP_TAIL_DP = 56

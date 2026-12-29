@@ -297,8 +297,9 @@ internal class CatchupPanel(
     /**
      * 摆出节目单。[watchingStartAtSec] 是播放页正在回看的起点（服务器时间，秒），
      * 落在哪一档上就给哪档标「回看中」；普通直播传 null。
-     * [resetFocus] 为真时（新打开面板或切换回看档位）强制把光标落回当前观看/在播档并滚动居中；
-     * 为假时（面板开着收到后台刷新）保留用户当前浏览的光标行。
+     * [resetFocus] 为真时（新打开面板或切换回看档位）强制把光标落回当前观看/在播档；
+     * [scrollToFocus] 区分「打开面板（滚回焦点档）」与手机端「面板内点选（保持滚动位置）」；
+     * [resetFocus] 为假时（面板开着收到后台刷新）保留用户当前浏览的光标行。
      */
     fun setData(
         pid: String,
@@ -306,6 +307,7 @@ internal class CatchupPanel(
         guide: CatchupGuide,
         watchingStartAtSec: Long?,
         resetFocus: Boolean = false,
+        scrollToFocus: Boolean = !selectOnTap && resetFocus,
     ) {
         val inCatchup = watchingStartAtSec != null
         bindHeader(channelName, inCatchup = inCatchup)
@@ -323,10 +325,11 @@ internal class CatchupPanel(
         // 同一频道同一份节目单、只切了回看档位（例如手机上连点不同节目或重新展开面板）：就地改状态和样式，
         // 不拆装整张列表
         if (sameChannel && boundGuide === guide && hasLiveRow == wantLiveRow && entries.isNotEmpty()) {
-            updateExistingRows(guide, now, watching, onAir, resetFocus = resetFocus)
+            updateExistingRows(guide, now, watching, onAir, resetFocus = resetFocus, scrollToFocus = scrollToFocus)
             return
         }
 
+        val wasEmpty = entries.isEmpty()
         val prevFocusedStartAt = if (sameChannel && !resetFocus) {
             (entries.getOrNull(focusedIndex) as? Entry.ProgramRow)?.program?.startAt
         } else {
@@ -394,10 +397,12 @@ internal class CatchupPanel(
         listView.visibility = View.VISIBLE
         focusedIndex = resolveInitialFocus(watching, prevFocusedStartAt, onAir)
         listAdapter.notifyDataSetChanged()
-        pendingScrollToFocused = true
-        pendingScrollAlignDayHeader = false
-        listView.post {
-            if (pendingScrollToFocused) requestScrollToFocused(smooth = false)
+        if (wasEmpty || scrollToFocus || !selectOnTap) {
+            pendingScrollToFocused = true
+            pendingScrollAlignDayHeader = false
+            listView.post {
+                if (pendingScrollToFocused) requestScrollToFocused(smooth = false)
+            }
         }
     }
 
@@ -417,6 +422,7 @@ internal class CatchupPanel(
         watching: CatchupProgram?,
         onAir: CatchupProgram?,
         resetFocus: Boolean,
+        scrollToFocus: Boolean,
     ) {
         for (entry in entries) {
             val row = entry as? Entry.ProgramRow ?: continue
@@ -443,7 +449,7 @@ internal class CatchupPanel(
             focusedIndex = resolveInitialFocus(watching, prevFocusedStartAt = null, onAir = onAir)
         }
         refreshVisibleRows()
-        if (!selectOnTap && (resetFocus || !currentRowValid)) {
+        if (scrollToFocus || (!selectOnTap && (resetFocus || !currentRowValid))) {
             requestScrollToFocused(smooth = false)
         }
     }
@@ -496,10 +502,11 @@ internal class CatchupPanel(
     /**
      * 左右键：跳到上一天/下一天的第一档可选节目。列表按时间升序，[delta] 为负往更早的日期走。
      * 「回到直播」行按今天算；跳过整天没有可选节目的日期，到头就停在原地。
+     * @return 是否成功跳到了另一天；已经在尽头或无可跳日期时返回 false
      */
-    fun stepDay(delta: Int) {
-        if (delta == 0) return
-        val current = entries.getOrNull(focusedIndex) as? Entry.ProgramRow ?: return
+    fun stepDay(delta: Int): Boolean {
+        if (delta == 0) return false
+        val current = entries.getOrNull(focusedIndex) as? Entry.ProgramRow ?: return false
         val currentKey = current.dayKey ?: dayKeyFor(ProgramGuide.nowSec(), TimeZone.getDefault())
         val dayKeys = ArrayList<Long?>(entries.size)
         val selectable = ArrayList<Boolean>(entries.size)
@@ -514,7 +521,9 @@ internal class CatchupPanel(
             currentKey = currentKey,
             delta = delta,
         )
-        if (target >= 0) setFocus(target, smooth = false, alignDayHeaderTop = true)
+        if (target < 0) return false
+        setFocus(target, smooth = false, alignDayHeaderTop = true)
+        return true
     }
 
     /** 确定键/点击：直播行回到直播，节目行从片头开始回看；不可选行没有反应 */

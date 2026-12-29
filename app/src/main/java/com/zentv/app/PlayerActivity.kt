@@ -479,17 +479,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             return
         }
         if (playbacktime != null) {
-            // 带了回看起点：进回看。目标台优先，没带 pid 就回看当前台
-            if (target >= 0 && target != channelIndex) channelIndex = target
-            val channel = channels.getOrNull(channelIndex) ?: return
+            // 带了回看起点：进回看。目标台优先，没带 pid 就回看当前台；先不改 channelIndex，
+            // 避免不可回看频道回落到下方直播分支时误以为已经是目标台而跳过切换
+            val effectiveIdx = if (target >= 0) target else channelIndex
+            val channel = channels.getOrNull(effectiveIdx) ?: return
             if (!CatchupPolicy.canCatchup(channel.pid)) {
                 // DRM / 暂停信号的频道：忽略 playbacktime，继续走下面的直播分支（带 pid 就切过去直播）
                 Log.d(TAG, "intent catchup ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
                 showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
             } else {
+                channelIndex = effectiveIdx
                 if (channelDrawer?.isOpen == true) channelDrawer?.close()
                 if (guidePanel?.isOpen == true) guidePanel?.close()
                 cancelPendingDrawerSwitch()
+                cancelSeekMode()
                 handler.removeCallbacks(singleTapFullscreenRunnable)
                 drawerDragging = false
                 guideDragging = false
@@ -516,9 +519,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (guidePanel?.isOpen == true) guidePanel?.close()
         drawerDragging = false
         guideDragging = false
-        // 同一个台已经在起播途中且画质没变：不用再发一次取流
+        // 同一个台已经在起播途中且画质没变、也不在回看态：不用再发一次取流
         val alreadyLoading = !isPlaying && target == channelIndex && loadingChannelPid == pid
-        if (target != channelIndex || (!isPlaying && !alreadyLoading) || defnChanged) {
+        if (target != channelIndex ||
+            (!isPlaying && !alreadyLoading) ||
+            defnChanged ||
+            catchupStreamStartAtSec != null
+        ) {
             switchToIndex(target)
         }
     }
@@ -2111,11 +2118,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(channelIndex) ?: return
         Log.d(TAG, "catchup -> back to live ${channel.name}")
         clearCatchupState()
+        showChannelCard("已回到直播", CardKind.TRANSIENT, LIVE_BACK_HINT_DURATION_MS)
         if (!isPlaying) {
             loadChannel(channel)
             return
         }
-        showProgramOverlay(channel)
         beginSwitchHint("正在打开…")
         player.switch(channel)
     }
@@ -2246,7 +2253,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         loadingChannelPid = null
         currentQualityName = ""
         programOverlay.updateQuality("")
-        setCoverMessage(COPYRIGHT_TITLE, COPYRIGHT_SUBTITLE)
+        setCoverMessage(COPYRIGHT_TITLE, copyrightSubtitle())
         stopLoadingPulse()
         showCover()
         syncPreviewLayout(channel)
@@ -2425,7 +2432,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun onResume() {
         super.onResume()
         resumed = true
-        resumeIfPaused()
+        if (!resumeIfPaused() && isPlaying && !player.playWhenReady) {
+            setPauseScrimVisible(true)
+            showChannelCard(pausedText(), CardKind.PAUSED, 0)
+        }
         updatePipParams()
         // 从系统「安装未知应用」设置页回来：权限给了就接着装
         UpdateManager.retryInstallIfPossible()
@@ -2498,10 +2508,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 统一清掉在途换台、seek 自动提交、延迟单击、预建和拖动标记 */
     private fun clearPendingInteractionCallbacks() {
         cancelPendingDrawerSwitch()
-        handler.removeCallbacks(seekCommitRunnable)
-        seekActive = false
-        seekHoldDirection = 0
-        seekEnteredByRightAtMs = 0L
+        cancelSeekMode()
         handler.removeCallbacks(singleTapFullscreenRunnable)
         handler.removeCallbacks(drawerPrewarmRunnable)
         drawerPrewarmScheduled = false
@@ -2516,6 +2523,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val howToSwitch = if (isTelevision) "按上下键或确定键" else "轻点屏幕"
         return "稍后会自动重连，也可以${howToSwitch}观看其他精彩节目"
     }
+
+    private fun copyrightSubtitle(): String =
+        if (isTelevision) COPYRIGHT_SUBTITLE_TV else COPYRIGHT_SUBTITLE_TOUCH
 
     private fun pausedText(): String =
         if (isTelevision) PAUSED_TEXT_TV else PAUSED_TEXT_TOUCH
@@ -2543,6 +2553,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val UPDATE_CHECK_DELAY_MS = 8000L
         private const val ASPECT_HINT_DURATION_MS = 1600L
         private const val FAVORITE_HINT_DURATION_MS = 1500L
+        private const val LIVE_BACK_HINT_DURATION_MS = 1800L
         /** Android 画中画比例限制为 1/2.39 .. 2.39，稍微收紧防浮点越界 */
         private const val PIP_MIN_ASPECT = 0.42f
         private const val PIP_MAX_ASPECT = 2.38f
@@ -2565,7 +2576,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
         private const val LOADING_SUBTITLE = "正在打开…"
         private const val COPYRIGHT_TITLE = "应版权方要求，暂停提供直播信号"
-        private const val COPYRIGHT_SUBTITLE = "请点击观看其他精彩节目"
+        private const val COPYRIGHT_SUBTITLE_TV = "请按上下键或确定键换其他频道观看"
+        private const val COPYRIGHT_SUBTITLE_TOUCH = "请轻点屏幕换其他频道观看"
         private const val GIVE_UP_TITLE = "直播信号暂时中断"
         private const val STALLED_TEXT = "网络有点慢，正在加载…"
         private const val PAUSED_TEXT_TV = "画面已暂停，按任意键继续"

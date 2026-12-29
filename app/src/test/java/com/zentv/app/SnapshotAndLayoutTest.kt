@@ -150,6 +150,42 @@ class SnapshotAndLayoutTest {
     }
 
     @Test
+    fun shrunkVideoRectMirrorsInnerAndOuterPaddingAcrossLeftAndRightPanels() {
+        val totalW = 1920
+        val totalH = 1080
+        val panelW = 680
+        val innerPad = 36
+        val outerPad = 44
+        val leftPanelRect = PlayerActivity.computeShrunkVideoRect(
+            totalWidth = totalW,
+            totalHeight = totalH,
+            leftInset = panelW,
+            leftPadding = innerPad,
+            rightPadding = outerPad,
+            topReserved = 104,
+            bottomReserved = 188,
+            aspectRatio = 16f / 9f,
+        )!!
+        val rightPanelRect = PlayerActivity.computeShrunkVideoRect(
+            totalWidth = totalW,
+            totalHeight = totalH,
+            leftInset = 0,
+            leftPadding = outerPad,
+            rightPadding = panelW + innerPad,
+            topReserved = 104,
+            bottomReserved = 188,
+            aspectRatio = 16f / 9f,
+        )!!
+        assertEquals(leftPanelRect.width, rightPanelRect.width)
+        assertEquals(leftPanelRect.height, rightPanelRect.height)
+        assertEquals(leftPanelRect.top, rightPanelRect.top)
+        // 右侧面板展开时视频靠左、左留 outerPad、右贴面板留 innerPad，与左侧面板镜像对称
+        assertEquals(totalW - (leftPanelRect.left + leftPanelRect.width), rightPanelRect.left)
+        assertEquals(outerPad, rightPanelRect.left)
+        assertEquals(totalW - panelW - innerPad, rightPanelRect.left + rightPanelRect.width)
+    }
+
+    @Test
     fun fullScreenVideoRectLetterboxesTallAndWideScreens() {
         // 16:9 电视：正好铺满，没有黑边
         val tv = PlayerActivity.computeVideoRect(1920, 1080, 16f / 9f, AspectMode.FIT)

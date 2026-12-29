@@ -68,10 +68,12 @@ fun View.hapticConfirm() {
 @SuppressLint("ClickableViewAccessibility")
 fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
     if (context.isTv()) return
+    var pressed = false
     setOnTouchListener { v, event ->
-        if (!v.isClickable) return@setOnTouchListener false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (!v.isClickable) return@setOnTouchListener false
+                pressed = true
                 v.animate().cancel()
                 v.animate()
                     .scaleX(pressedScale)
@@ -82,13 +84,18 @@ fun View.attachTouchPressScale(pressedScale: Float = 0.97f) {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                v.animate().cancel()
-                v.animate()
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(Motion.PRESS_UP_MS)
-                    .setInterpolator(Motion.FLUID_SPRING)
-                    .start()
+                if (pressed || v.scaleX != 1f || v.scaleY != 1f) {
+                    pressed = false
+                    v.animate().cancel()
+                    if (v.scaleX != 1f || v.scaleY != 1f) {
+                        v.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(Motion.PRESS_UP_MS)
+                            .setInterpolator(Motion.FLUID_SPRING)
+                            .start()
+                    }
+                }
             }
         }
         false
