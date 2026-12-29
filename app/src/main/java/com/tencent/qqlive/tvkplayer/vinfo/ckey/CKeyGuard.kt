@@ -13,83 +13,79 @@ import android.util.Log
  *
  * guard 走纯 Kotlin 的 [GuardCodec]，不读硬件/Android ID。
  */
-class CKeyGuard {
+object CKeyGuard {
 
-    companion object {
-        private const val TAG = "CKeyGuard"
+    private const val TAG = "CKeyGuard"
 
-        /** 加载状态：0 未试，1 成功，-1 永久失败（避免每次换台重复调 System.loadLibrary） */
-        @Volatile
-        private var loadState = 0
+    /** 加载状态：0 未试，1 成功，-1 永久失败（避免每次换台重复调 System.loadLibrary） */
+    @Volatile
+    private var loadState = 0
 
-        val INSTANCE = CKeyGuard()
-
-        /** 加载 libckguard；失败只影响引擎那条路，纯 Kotlin 的 guard 不受影响 */
-        fun ensureLoaded(): Boolean {
-            val state = loadState
-            if (state != 0) return state > 0
-            return synchronized(this) {
-                if (loadState != 0) return@synchronized loadState > 0
-                try {
-                    System.loadLibrary("ckguard")
-                    loadState = 1
-                    true
-                } catch (t: LinkageError) {
-                    Log.e(TAG, "load libckguard failed", t)
-                    loadState = -1
-                    false
-                } catch (t: Throwable) {
-                    Log.e(TAG, "load libckguard failed", t)
-                    false
-                }
-            }
-        }
-
-        /** 初始化引擎的 guard 上下文（给 revoi / registerEst 用） */
-        fun init(context: Context, versionName: String) {
-            if (!ensureLoaded()) return
+    /** 加载 libckguard；失败只影响引擎那条路，纯 Kotlin 的 guard 不受影响 */
+    fun ensureLoaded(): Boolean {
+        val state = loadState
+        if (state != 0) return state > 0
+        return synchronized(this) {
+            if (loadState != 0) return@synchronized loadState > 0
             try {
-                INSTANCE.sGuardInit(context.applicationContext, "ffff", versionName)
-                Log.i(TAG, "sGuardInit ok, version=" + (INSTANCE.sVersion() ?: ""))
+                System.loadLibrary("ckguard")
+                loadState = 1
+                true
+            } catch (t: LinkageError) {
+                Log.e(TAG, "load libckguard failed", t)
+                loadState = -1
+                false
             } catch (t: Throwable) {
-                Log.e(TAG, "sGuardInit failed", t)
+                Log.e(TAG, "load libckguard failed", t)
+                false
             }
         }
+    }
 
-        /** 生成 guard。[ts] 是 Unix 秒，跟取流参数里的 fntick 用同一个值 */
-        fun genGuard(ts: Long, originPkg: String): String {
-            return try {
-                GuardCodec.encode(ts, "", originPkg, originPkg, "1100", kotlin.random.Random.Default)
-            } catch (t: Throwable) {
-                Log.e(TAG, "genGuard failed", t)
-                ""
-            }
+    /** 初始化引擎的 guard 上下文（给 revoi / registerEst 用） */
+    fun init(context: Context, versionName: String) {
+        if (!ensureLoaded()) return
+        try {
+            sGuardInit(context.applicationContext, "ffff", versionName)
+            Log.i(TAG, "sGuardInit ok, version=" + (sVersion() ?: ""))
+        } catch (t: Throwable) {
+            Log.e(TAG, "sGuardInit failed", t)
         }
+    }
 
-        /** revoi 换算，换台请求要带。引擎不可用就回空串，调用方不带这个参数 */
-        fun revoi(context: Context, code: String): String {
-            if (code.isEmpty() || !ensureLoaded()) return ""
-            return try {
-                INSTANCE.sRevoi(context.applicationContext, code) ?: ""
-            } catch (t: Throwable) {
-                Log.e(TAG, "getRevoi failed", t)
-                ""
-            }
+    /** 生成 guard。[ts] 是 Unix 秒，跟取流参数里的 fntick 用同一个值 */
+    fun genGuard(ts: Long, originPkg: String): String {
+        return try {
+            GuardCodec.encode(ts, "", originPkg, originPkg, "1100", kotlin.random.Random.Default)
+        } catch (t: Throwable) {
+            Log.e(TAG, "genGuard failed", t)
+            ""
         }
+    }
 
-        /**
-         * 注册设备指纹，产出 estid。返回引擎错误码，负数是没调起来。
-         *
-         * 引擎在调用线程上直接连服务器，连接本身没有超时，别在主线程上调。
-         */
-        fun registerEst(versionName: String, gzip: ByteArray, estPath: String): Int {
-            if (!ensureLoaded()) return -1
-            return try {
-                INSTANCE.registerEstId(versionName, "", gzip, estPath)
-            } catch (t: Throwable) {
-                Log.e(TAG, "registerEstId failed", t)
-                -1
-            }
+    /** revoi 换算，换台请求要带。引擎不可用就回空串，调用方不带这个参数 */
+    fun revoi(context: Context, code: String): String {
+        if (code.isEmpty() || !ensureLoaded()) return ""
+        return try {
+            sRevoi(context.applicationContext, code) ?: ""
+        } catch (t: Throwable) {
+            Log.e(TAG, "getRevoi failed", t)
+            ""
+        }
+    }
+
+    /**
+     * 注册设备指纹，产出 estid。返回引擎错误码，负数是没调起来。
+     *
+     * 引擎在调用线程上直接连服务器，连接本身没有超时，别在主线程上调。
+     */
+    fun registerEst(versionName: String, gzip: ByteArray, estPath: String): Int {
+        if (!ensureLoaded()) return -1
+        return try {
+            registerEstId(versionName, "", gzip, estPath)
+        } catch (t: Throwable) {
+            Log.e(TAG, "registerEstId failed", t)
+            -1
         }
     }
 

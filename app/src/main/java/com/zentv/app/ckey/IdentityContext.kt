@@ -14,7 +14,9 @@ import android.content.pm.PackageManager
  */
 class IdentityContext(base: Context) : ContextWrapper(base) {
 
-    private val identityPm = IdentityPm(base.packageManager, base.packageName)
+    private val identityPm: PackageManager by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        IdentityPm(base.packageManager, base.packageName)
+    }
 
     override fun getPackageName(): String = SERVICE_PKG
 

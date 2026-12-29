@@ -1,6 +1,13 @@
 package com.zentv.app.ckey
 
+import android.content.Context
+import com.tencent.qqlive.tvkplayer.vinfo.ckey.CKeyFacade
+import com.tencent.qqlive.tvkplayer.vinfo.ckey.CKeyGuard
 import com.tencent.qqlive.tvkplayer.vinfo.ckey.GuardCodec
+import com.tencent.qqlive.tvkplayer.vinfo.ckey.comm.AESUtil
+import com.tencent.qqlive.tvkplayer.vinfo.ckey.comm.ChallengeUtil
+import com.tencent.qqlive.tvkplayer.vinfo.ckey.comm.VsReporter
+import com.tencent.qqlive.tvkplayer.vinfo.ckey.comm.VsUtils
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,7 +16,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.lang.reflect.Modifier
 import java.util.Random
+import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * cKey / 身份层的属性测试：
@@ -201,6 +212,122 @@ class CKeyAndGuardPropertyTest {
             assertEquals(original, e)
         }
     }
+
+    @Test
+    fun vsUtilsUnzipDatasHandlesGzipZipAndRejectsMultiEntryZipBomb() {
+        val payload = "hello-zentv-ckey".toByteArray(Charsets.UTF_8)
+        assertNull(VsUtils.unzipDatas(null, 2))
+        assertArrayEquals(payload, VsUtils.unzipDatas(payload, -1))
+        assertNull(VsUtils.unzipDatas(payload, 99))
+
+        val gzipped = ByteArrayOutputStream().apply {
+            GZIPOutputStream(this).use { it.write(payload) }
+        }.toByteArray()
+        assertArrayEquals(payload, VsUtils.unzipDatas(gzipped, 2))
+
+        val multiEntryOk = zipEntries("first" to ByteArray(512) { 1 }, "second" to payload)
+        assertArrayEquals(payload, VsUtils.unzipDatas(multiEntryOk, 1))
+
+        // 单条目均小于 2 MB，但多条目累计超出 2 MB：必须拦截返回 null，防 Zip 炸弹
+        val chunk = ByteArray(1_200_000)
+        val bomb = zipEntries("a" to chunk, "b" to chunk)
+        assertNull(VsUtils.unzipDatas(bomb, 1))
+    }
+
+    @Test
+    fun jniBridgesPreserveRequiredMethodModifiersAndDropCompanionClasses() {
+        val initMethod = CKeyFacade::class.java.getDeclaredMethod(
+            "CkeyMoudleInit",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            Context::class.java,
+        )
+        assertTrue(Modifier.isNative(initMethod.modifiers))
+        assertFalse("CkeyMoudleInit 必须保持实例方法", Modifier.isStatic(initMethod.modifiers))
+
+        val genCKey = CKeyFacade::class.java.getDeclaredMethod(
+            "GenCKey",
+            Long::class.java,
+            Int::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            IntArray::class.java,
+            Int::class.java,
+            String::class.java,
+            String::class.java,
+        )
+        assertTrue(Modifier.isNative(genCKey.modifiers) && Modifier.isStatic(genCKey.modifiers))
+
+        val getVersion = CKeyFacade::class.java.getDeclaredMethod("getCKeyVersion")
+        assertTrue(Modifier.isNative(getVersion.modifiers) && Modifier.isStatic(getVersion.modifiers))
+
+        for ((name, params) in listOf(
+            "sGuardInit" to arrayOf<Class<*>>(Context::class.java, String::class.java, String::class.java),
+            "sRevoi" to arrayOf<Class<*>>(Context::class.java, String::class.java),
+            "sVersion" to emptyArray(),
+            "registerEstId" to arrayOf<Class<*>>(String::class.java, String::class.java, ByteArray::class.java, String::class.java),
+        )) {
+            val m = CKeyGuard::class.java.getDeclaredMethod(name, *params)
+            assertTrue(Modifier.isNative(m.modifiers))
+            assertFalse("$name 必须保持实例方法", Modifier.isStatic(m.modifiers))
+        }
+
+        assertTrue(Modifier.isStatic(AESUtil::class.java.getDeclaredMethod("de", String::class.java).modifiers))
+        assertTrue(
+            Modifier.isStatic(
+                AESUtil::class.java.getDeclaredMethod("ed3", String::class.java, String::class.java, String::class.java).modifiers,
+            ),
+        )
+        assertTrue(
+            Modifier.isStatic(
+                ChallengeUtil::class.java.getDeclaredMethod("VerifySign", String::class.java, String::class.java).modifiers,
+            ),
+        )
+        assertTrue(
+            Modifier.isStatic(
+                VsUtils::class.java.getDeclaredMethod("unzipDatas", ByteArray::class.java, Int::class.java).modifiers,
+            ),
+        )
+        for (methodName in listOf("reportChallenge", "reportRevoi")) {
+            val m = VsReporter::class.java.getDeclaredMethod(
+                methodName,
+                Context::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+            )
+            assertTrue(Modifier.isStatic(m.modifiers))
+        }
+
+        for (cls in listOf(
+            CKeyFacade::class.java,
+            CKeyGuard::class.java,
+            AESUtil::class.java,
+            ChallengeUtil::class.java,
+            VsReporter::class.java,
+            VsUtils::class.java,
+        )) {
+            assertTrue(runCatching { Class.forName(cls.name + $$"$Companion") }.isFailure)
+        }
+    }
+
+    private fun zipEntries(vararg entries: Pair<String, ByteArray>): ByteArray =
+        ByteArrayOutputStream().apply {
+            ZipOutputStream(this).use { zos ->
+                for ((name, bytes) in entries) {
+                    zos.putNextEntry(ZipEntry(name))
+                    zos.write(bytes)
+                    zos.closeEntry()
+                }
+            }
+        }.toByteArray()
 
     // ---- 原始 GuardCodec 参考实现（用于逐字节等价验证） ----
 

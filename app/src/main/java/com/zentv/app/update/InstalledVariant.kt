@@ -16,48 +16,59 @@ internal object InstalledVariant {
     /** 64 位 ARM，`splits.abi` 里的一份 */
     const val ARM64 = "arm64-v8a"
 
-    /** 32 位 ARM，`splits.abi` 里的另一份 */
+    /** 32 位 ARM，`splits.abi` 里的一份 */
     const val ARM32 = "armeabi-v7a"
 
     /** 通用包（两个架构都带） */
     const val UNIVERSAL = "universal"
 
-    private val KNOWN = setOf(ARM64, ARM32)
+    private const val LIB_PREFIX = "lib/"
+
+    /** 进程存活期内已安装 APK 的架构变体不变，查一次缓存即可 */
+    @Volatile
+    private var cached: String? = null
 
     fun detect(context: Context): String {
+        cached?.let { return it }
         val sourceDir = context.applicationInfo?.sourceDir ?: return deviceFallback()
         return runCatching {
             ZipFile(sourceDir).use { zip ->
-                val entries = zip.entries().asSequence().map { it.name }.toList()
-                fromLibEntries(entries)
+                fromLibEntries(zip.entries().asSequence().map { it.name }.asIterable())
             }
-        }.getOrElse { deviceFallback() }
+        }.getOrElse { deviceFallback() }.also { cached = it }
     }
 
-    /** 纯函数，方便单元测试：给它 APK 里的全部条目名 */
-    fun fromLibEntries(entries: List<String>): String {
-        val abis = entries.mapNotNullTo(HashSet()) { abiOf(it) }
+    /** 纯函数，方便单元测试：给它 APK 里的条目名序列（找齐两个架构即短路） */
+    fun fromLibEntries(entries: Iterable<String>): String {
+        var hasArm64 = false
+        var hasArm32 = false
+        for (entry in entries) {
+            when (abiOf(entry)) {
+                ARM64 -> hasArm64 = true
+                ARM32 -> hasArm32 = true
+            }
+            if (hasArm64 && hasArm32) return UNIVERSAL
+        }
         return when {
-            abis.containsAll(KNOWN) -> UNIVERSAL
-            ARM64 in abis -> ARM64
-            ARM32 in abis -> ARM32
+            hasArm64 -> ARM64
+            hasArm32 -> ARM32
             else -> deviceFallback()
         }
     }
 
     private fun abiOf(entry: String): String? {
         if (!entry.startsWith(LIB_PREFIX)) return null
-        val rest = entry.substring(LIB_PREFIX.length)
-        val slash = rest.indexOf('/')
-        if (slash <= 0 || slash == rest.lastIndex) return null
-        return rest.substring(0, slash).takeIf { it in KNOWN }
+        val slash = entry.indexOf('/', LIB_PREFIX.length)
+        if (slash <= LIB_PREFIX.length || slash == entry.lastIndex) return null
+        val len = slash - LIB_PREFIX.length
+        return when {
+            len == ARM64.length && entry.regionMatches(LIB_PREFIX.length, ARM64, 0, len) -> ARM64
+            len == ARM32.length && entry.regionMatches(LIB_PREFIX.length, ARM32, 0, len) -> ARM32
+            else -> null
+        }
     }
 
-    /** APK 读不出来时按设备架构兜底；设备两个都不认就下通用包 */
+    /** APK 读不出来时按设备首选 ABI 兜底；设备两个都不认就下通用包 */
     private fun deviceFallback(): String =
-        Build.SUPPORTED_ABIS.firstOrNull { it == ARM64 }
-            ?: Build.SUPPORTED_ABIS.firstOrNull { it == ARM32 }
-            ?: UNIVERSAL
-
-    private const val LIB_PREFIX = "lib/"
+        Build.SUPPORTED_ABIS.firstOrNull { it == ARM64 || it == ARM32 } ?: UNIVERSAL
 }

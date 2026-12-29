@@ -15,51 +15,49 @@ import javax.crypto.spec.SecretKeySpec
  * 引擎可能传空指针过来，这时不能抛异常：JNI 层带着没处理的异常往下跑，
  * 整个进程会被 ART 直接 abort。参数按可空处理，出错一律回 null。
  */
-class AESUtil {
+object AESUtil {
 
-    companion object {
-        private const val TAG = "AESUtil"
+    private const val TAG = "AESUtil"
+    private const val KEY = "abcdefghijklmop"
 
-        @JvmStatic
-        var key = "abcdefghijklmop"
+    private val aesKeySpec: SecretKeySpec by lazy {
+        SecretKeySpec(MessageDigest.getInstance("SHA-256").digest(KEY.toByteArray()), 0, 16, "AES")
+    }
 
-        @JvmStatic
-        fun de(str: String?): String? {
-            if (str == null) return null
-            return try {
-                val decoded = Base64.decode(str, 0)
-                if (decoded.size < 16) return null
-                val ivSpec = IvParameterSpec(decoded, 0, 16)
-                val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
-                val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(digest, 0, 16, "AES"), ivSpec)
-                String(cipher.doFinal(decoded, 16, decoded.size - 16), Charsets.UTF_8)
-            } catch (t: Throwable) {
-                Log.w(TAG, "de failed", t)
-                null
-            }
+    @JvmStatic
+    fun de(str: String?): String? {
+        if (str == null) return null
+        return try {
+            val decoded = Base64.decode(str, 0)
+            if (decoded.size < 16) return null
+            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, aesKeySpec, IvParameterSpec(decoded, 0, 16))
+            String(cipher.doFinal(decoded, 16, decoded.size - 16), Charsets.UTF_8)
+        } catch (t: Throwable) {
+            Log.w(TAG, "de failed", t)
+            null
         }
+    }
 
-        @JvmStatic
-        fun ed3(str: String?, str2: String?, str3: String?): ByteArray? {
-            if (str == null || str2 == null || str3 == null) return null
-            return try {
-                val decoded = Base64.decode(str2, 0)
-                if (decoded.size > 64) return null
-                val iv = Base64.decode(str3, 0)
-                val keyBuf = ByteArray(64)
-                System.arraycopy(decoded, 0, keyBuf, 0, decoded.size)
-                val cipher = Cipher.getInstance("DESede/CBC/PKCS5Padding")
-                cipher.init(
-                    Cipher.ENCRYPT_MODE,
-                    SecretKeyFactory.getInstance("DESede").generateSecret(DESedeKeySpec(keyBuf)),
-                    IvParameterSpec(iv),
-                )
-                cipher.doFinal(str.toByteArray(Charsets.UTF_8))
-            } catch (t: Throwable) {
-                Log.w(TAG, "ed3 failed", t)
-                null
-            }
+    @JvmStatic
+    fun ed3(str: String?, str2: String?, str3: String?): ByteArray? {
+        if (str == null || str2 == null || str3 == null) return null
+        return try {
+            val decoded = Base64.decode(str2, 0)
+            if (decoded.size > 64) return null
+            val iv = Base64.decode(str3, 0)
+            // 必须保留 64 字节零填充 + DESedeKeySpec，兼容短密钥
+            val keyBuf = decoded.copyOf(64)
+            val cipher = Cipher.getInstance("DESede/CBC/PKCS5Padding")
+            cipher.init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeyFactory.getInstance("DESede").generateSecret(DESedeKeySpec(keyBuf)),
+                IvParameterSpec(iv),
+            )
+            cipher.doFinal(str.toByteArray(Charsets.UTF_8))
+        } catch (t: Throwable) {
+            Log.w(TAG, "ed3 failed", t)
+            null
         }
     }
 }

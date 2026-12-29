@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.tencent.qqlive.tvkplayer.vinfo.ckey.CKeyFacade
 import com.tencent.qqlive.tvkplayer.vinfo.ckey.CKeyGuard
+import com.zentv.app.BuildConfig
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -80,9 +81,6 @@ object CKey {
     /** .so 加载不起来（依赖缺失或装坏），不会自己好，记下来免得每次都白试 */
     @Volatile
     private var loadError: String? = null
-
-    @Volatile
-    private var cachedVersionName: String? = null
 
     /** 注册成功的 estid，注册一次就不再变 */
     @Volatile
@@ -169,17 +167,8 @@ object CKey {
                     editor.apply()
                 }
 
-                CKeyFacade.mBsGuid = staGuid
-                CKeyFacade.mGuid = deviceGuid
-                CKeyFacade.mVsKey = VSKEY
-                CKeyFacade.mPlatform = PLATFORM.toString()
-                CKeyFacade.mSdtfrom = SDTFROM
-                CKeyFacade.mPkgName = IdentityContext.SERVICE_PKG
-                CKeyFacade.mBeaconID = staGuid
-                CKeyFacade.mContext = identity
-
-                CKeyGuard.init(identity, versionName())
-                CKeyFacade().CkeyMoudleInit(staGuid, deviceGuid, VSKEY, identity)
+                CKeyGuard.init(identity, BuildConfig.VERSION_NAME)
+                CKeyFacade.CkeyMoudleInit(staGuid, deviceGuid, VSKEY, identity)
                 if (!BssIdentity.apply()) Log.w(TAG, "identity fields not in place after init")
                 val version = runCatching { CKeyFacade.getCKeyVersion() }.getOrNull() ?: ""
                 inited = true
@@ -272,15 +261,16 @@ object CKey {
         val flags = probeFlags ?: DLNA_FLAGS
         return try {
             CKeyFacade.getCKey(
-                staGuid,
-                fntick,
-                vid,
-                APP_VER,
-                PLATFORM.toString(),
-                SDTFROM,
-                flags.copyOf(),
-                flags.size,
-                guard(fntick),
+                staGuid = staGuid,
+                deviceGuid = deviceGuid,
+                vsKey = VSKEY,
+                fntick = fntick,
+                vid = vid,
+                appVer = APP_VER,
+                platform = PLATFORM,
+                sdtfrom = SDTFROM,
+                flags = flags.copyOf(),
+                guard = guard(fntick),
             )
         } catch (t: Throwable) {
             Log.e(TAG, "getCKey failed", t)
@@ -302,7 +292,7 @@ object CKey {
                 val bos = ByteArrayOutputStream()
                 GZIPOutputStream(bos).use { it.write(info) }
                 val tmp = File(ctx.filesDir, "$EST_FILE.tmp")
-                val code = CKeyGuard.registerEst(versionName(), bos.toByteArray(), tmp.absolutePath)
+                val code = CKeyGuard.registerEst(BuildConfig.VERSION_NAME, bos.toByteArray(), tmp.absolutePath)
                 val done = tmp.length() > 0 && tmp.renameTo(file)
                 if (!done) tmp.delete()
                 Log.i(TAG, "registerEstId code=$code est=$done")
@@ -360,19 +350,6 @@ object CKey {
         return synchronized(revoiLock) {
             CKeyGuard.revoi(context, code)
         }
-    }
-
-    private fun versionName(): String {
-        cachedVersionName?.let { return it }
-        val context = appContext ?: return ""
-        @Suppress("DEPRECATION")
-        val name = try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
-        } catch (_: Throwable) {
-            ""
-        }
-        cachedVersionName = name
-        return name
     }
 
     private fun deviceInfo(context: Context): String {

@@ -6,7 +6,6 @@ import org.json.JSONObject
 internal data class UpdateAsset(
     val name: String,
     val url: String,
-    val size: Long,
 )
 
 /** 解析后的最新版本：版本号、适合本机的安装包，以及可选的 SHA256SUMS 校验文件 */
@@ -24,6 +23,8 @@ internal data class UpdateRelease(
  * 版本不比当前新（包括同版本）返回 null，调用方据此显示「已是最新版本」。
  */
 internal object UpdateReleaseParser {
+
+    private const val SHA256_HEX_LEN = 64
 
     class ReleaseException(message: String) : Exception(message)
 
@@ -55,17 +56,33 @@ internal object UpdateReleaseParser {
     }
 
     /** 从 `sha256sum` 格式的清单里取某个文件名的哈希；没有或格式不对返回 null */
-    fun digestFor(sums: String, assetName: String): String? =
-        sums.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { it.split(WHITESPACE, limit = 2) }
-            .firstOrNull { parts ->
-                parts.size == 2 && parts[1].trim().removePrefix("*") == assetName
+    fun digestFor(sums: String, assetName: String): String? {
+        if (assetName.isEmpty()) return null
+        for (rawLine in sums.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.length <= SHA256_HEX_LEN || !line[SHA256_HEX_LEN].isWhitespace()) continue
+            var nameStart = SHA256_HEX_LEN + 1
+            while (nameStart < line.length && line[nameStart].isWhitespace()) nameStart++
+            if (nameStart < line.length && line[nameStart] == '*') nameStart++
+            if (line.length - nameStart != assetName.length ||
+                !line.regionMatches(nameStart, assetName, 0, assetName.length)
+            ) {
+                continue
             }
-            ?.firstOrNull()
-            ?.lowercase()
-            ?.takeIf { it.matches(SHA256_HEX) }
+            if (!isHex64(line)) return null
+            return line.substring(0, SHA256_HEX_LEN).lowercase()
+        }
+        return null
+    }
+
+    private fun isHex64(s: String): Boolean {
+        for (i in 0 until SHA256_HEX_LEN) {
+            val c = s[i]
+            val ok = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+            if (!ok) return false
+        }
+        return true
+    }
 
     private fun assetOf(json: JSONObject): UpdateAsset {
         val name = json.optString("name")
@@ -73,9 +90,6 @@ internal object UpdateReleaseParser {
         if (name.isEmpty() || !(url.startsWith("https://") || url.startsWith("http://"))) {
             throw ReleaseException("安装包地址不对")
         }
-        return UpdateAsset(name, url, json.optLong("size", 0L))
+        return UpdateAsset(name, url)
     }
-
-    private val WHITESPACE = Regex("\\s+")
-    private val SHA256_HEX = Regex("[0-9a-f]{64}")
 }

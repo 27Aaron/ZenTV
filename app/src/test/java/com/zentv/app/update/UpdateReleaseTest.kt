@@ -124,6 +124,21 @@ class UpdateReleaseTest {
         )
         assertNull(UpdateReleaseParser.digestFor(sums, "missing.apk"))
         assertNull(UpdateReleaseParser.digestFor("not a sums file", "x.apk"))
+        assertNull(UpdateReleaseParser.digestFor(sums, ""))
+
+        // 二进制模式 * 前缀、大写十六进制、Tab 分隔、非法长度/非 hex 字符
+        val variants = """
+            ${"A".repeat(64)} *ZenTV-v0.6.4-universal.apk
+            ${"c".repeat(64)}	ZenTV-v0.6.4-arm64-v8a.apk  
+            ${"g".repeat(64)}  bad-hex.apk
+            ${"a".repeat(63)}  short-hex.apk
+            ${"a".repeat(65)}  long-hex.apk
+        """.trimIndent()
+        assertEquals("a".repeat(64), UpdateReleaseParser.digestFor(variants, "ZenTV-v0.6.4-universal.apk"))
+        assertEquals("c".repeat(64), UpdateReleaseParser.digestFor(variants, "ZenTV-v0.6.4-arm64-v8a.apk"))
+        assertNull(UpdateReleaseParser.digestFor(variants, "bad-hex.apk"))
+        assertNull(UpdateReleaseParser.digestFor(variants, "short-hex.apk"))
+        assertNull(UpdateReleaseParser.digestFor(variants, "long-hex.apk"))
     }
 
     @Test
@@ -144,6 +159,15 @@ class UpdateReleaseTest {
             InstalledVariant.UNIVERSAL,
             InstalledVariant.fromLibEntries(listOf(classes, arm64, arm32)),
         )
+
+        // 流式遍历找齐两个架构后立即短路，不继续扫描后续条目
+        val lazyEntries = sequence {
+            yield(classes)
+            yield(arm64)
+            yield(arm32)
+            error("should short-circuit once both ABIs are found")
+        }.asIterable()
+        assertEquals(InstalledVariant.UNIVERSAL, InstalledVariant.fromLibEntries(lazyEntries))
     }
 
     @Test

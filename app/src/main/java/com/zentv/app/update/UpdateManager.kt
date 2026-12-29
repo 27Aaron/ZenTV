@@ -33,6 +33,7 @@ internal object UpdateManager {
     internal const val INVALID_SESSION_ID = -1
     private const val MAX_SUMS_BYTES = 64L * 1024
     private const val UPDATE_DIR = "update"
+    private const val USER_AGENT = "ZenTV/${BuildConfig.VERSION_NAME}"
 
     /** 更新相关的界面状态 */
     sealed interface State {
@@ -173,13 +174,13 @@ internal object UpdateManager {
                     BuildConfig.UPDATE_LATEST_URL,
                     headers = mapOf(
                         "Accept" to "application/vnd.github+json",
-                        "User-Agent" to userAgent(context),
+                        "User-Agent" to USER_AGENT,
                     ),
                 )
                 markChecked(context)
                 lastCheckFailedAtMs = -1L
                 val variant = InstalledVariant.detect(context)
-                val installed = installedVersion(context)
+                val installed = BuildConfig.VERSION_NAME
                 found = UpdateReleaseParser.parse(body, installed, variant)
                 nextState = if (found == null) {
                     // 升级后自杀进程前可能来不及删旧包；确认已是最新版时顺手清掉更新缓存目录
@@ -250,7 +251,7 @@ internal object UpdateManager {
                 Http.download(
                     url = target.apk.url,
                     dest = part,
-                    headers = mapOf("User-Agent" to userAgent(context)),
+                    headers = mapOf("User-Agent" to USER_AGENT),
                     requireHttps = !BuildConfig.DEBUG,
                     onProgress = { done, total ->
                         if (total > 0) {
@@ -447,13 +448,6 @@ internal object UpdateManager {
             .apply()
     }
 
-    private fun installedVersion(context: Context): String =
-        runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty()
-
-    private fun userAgent(context: Context): String = "ZenTV/${installedVersion(context)}"
-
     private fun verifyDigest(context: Context, apk: File, target: UpdateRelease) {
         val sums = target.sums ?: return
         val requireHttps = !BuildConfig.DEBUG
@@ -467,7 +461,7 @@ internal object UpdateManager {
             Http.download(
                 url = sums.url,
                 dest = sumsFile,
-                headers = mapOf("User-Agent" to userAgent(context)),
+                headers = mapOf("User-Agent" to USER_AGENT),
                 timeoutMs = Http.TIMEOUT_MS,
                 maxBytes = MAX_SUMS_BYTES,
                 requireHttps = requireHttps,
