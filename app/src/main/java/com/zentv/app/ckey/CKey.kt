@@ -2,6 +2,7 @@ package com.zentv.app.ckey
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import com.tencent.qqlive.tvkplayer.vinfo.ckey.CKeyFacade
 import com.tencent.qqlive.tvkplayer.vinfo.ckey.CKeyGuard
@@ -58,6 +59,9 @@ object CKey {
     /** 引擎写进 files/est 的文件名 */
     private const val EST_FILE = "est"
 
+    /** 设备指纹注册失败后的退避时长，避免离线/弱网选台时反复起线程与 IPC */
+    private const val EST_RETRY_BACKOFF_MS = 60_000L
+
     @Volatile
     private var appContext: Context? = null
 
@@ -83,6 +87,10 @@ object CKey {
     /** 注册成功的 estid，注册一次就不再变 */
     @Volatile
     private var cachedEstId: String? = null
+
+    /** 注册失败后的下次允许重试时刻（elapsedRealtime 毫秒） */
+    @Volatile
+    private var estNextRetryAtMs = 0L
 
     /** 同一个进程里只让一个线程去注册，防止重复起线程 */
     private val estStarted = AtomicBoolean(false)
@@ -130,9 +138,13 @@ object CKey {
     /** 确保引擎已初始化就位（含 guid 读取、.so 加载、BssIdentity 修正）；应在后台线程调用。 */
     fun ensureReady(): Boolean {
         if (inited) {
-            // 首次注册可能因为开机没网失败（estStarted 已经复位）。每次取流前补一次；
-            // 注册线程自己会检查 est 文件，已有结果时不会真的跑。
-            if (cachedEstId == null && currentEstId().isEmpty()) {
+            // 首次注册可能因为开机没网失败（estStarted 已经复位）。退避期满后再补一次；
+            // 先查 estStarted 和退避计时，避免注册中或退避期内无意义 stat 磁盘。
+            if (cachedEstId == null &&
+                !estStarted.get() &&
+                SystemClock.elapsedRealtime() >= estNextRetryAtMs &&
+                currentEstId().isEmpty()
+            ) {
                 appContext?.let { registerEstAsync(it) }
             }
             return true
@@ -146,14 +158,16 @@ object CKey {
                 if (!ensureLoaded()) return false
 
                 val prefs = identity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                staGuid = prefs.getString(STA_GUID_KEY, null)?.takeIf { it.isNotBlank() }
-                    ?: UUID.randomUUID().toString().replace("-", "").also {
-                        prefs.edit().putString(STA_GUID_KEY, it).apply()
-                    }
-                deviceGuid = prefs.getString(DEVICE_GUID_KEY, null)?.takeIf { it.isNotBlank() }
-                    ?: UUID.randomUUID().toString().also {
-                        prefs.edit().putString(DEVICE_GUID_KEY, it).apply()
-                    }
+                val savedSta = prefs.getString(STA_GUID_KEY, null)?.takeIf { it.isNotBlank() }
+                val savedDevice = prefs.getString(DEVICE_GUID_KEY, null)?.takeIf { it.isNotBlank() }
+                staGuid = savedSta ?: UUID.randomUUID().toString().replace("-", "")
+                deviceGuid = savedDevice ?: UUID.randomUUID().toString()
+                if (savedSta == null || savedDevice == null) {
+                    val editor = prefs.edit()
+                    if (savedSta == null) editor.putString(STA_GUID_KEY, staGuid)
+                    if (savedDevice == null) editor.putString(DEVICE_GUID_KEY, deviceGuid)
+                    editor.apply()
+                }
 
                 CKeyFacade.mBsGuid = staGuid
                 CKeyFacade.mGuid = deviceGuid
@@ -300,18 +314,26 @@ object CKey {
 
     private fun registerEstAsync(ctx: Context) {
         if (!estStarted.compareAndSet(false, true)) return
+        if (SystemClock.elapsedRealtime() < estNextRetryAtMs) {
+            estStarted.set(false)
+            return
+        }
         try {
             Thread({
                 try {
                     registerEst(ctx)
                 } finally {
-                    if (!File(ctx.filesDir, EST_FILE).exists()) estStarted.set(false)
+                    if (!File(ctx.filesDir, EST_FILE).exists()) {
+                        estNextRetryAtMs = SystemClock.elapsedRealtime() + EST_RETRY_BACKOFF_MS
+                        estStarted.set(false)
+                    }
                 }
             }, "ysp-est").apply {
                 isDaemon = true
                 start()
             }
         } catch (t: Throwable) {
+            estNextRetryAtMs = SystemClock.elapsedRealtime() + EST_RETRY_BACKOFF_MS
             estStarted.set(false)
             Log.w(TAG, "start ysp-est failed", t)
         }

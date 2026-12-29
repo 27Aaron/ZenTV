@@ -3,10 +3,7 @@ package com.zentv.app.ckey
 import android.os.Build
 import android.os.Process
 import android.util.Log
-import java.io.BufferedReader
 import java.io.File
-import java.io.FileInputStream
-import java.io.InputStreamReader
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -141,11 +138,7 @@ object BssIdentity {
     private fun moduleBase(): Long? {
         cachedModuleBase?.let { return it }
         return try {
-            BufferedReader(InputStreamReader(FileInputStream(File("/proc/self/maps")))).use { reader ->
-                val base = parseModuleBase(reader.lineSequence())
-                if (base != null) cachedModuleBase = base
-                base
-            }
+            File("/proc/self/maps").useLines { parseModuleBase(it) }?.also { cachedModuleBase = it }
         } catch (t: Throwable) {
             Log.e(TAG, "读 /proc/self/maps 失败", t)
             null
@@ -204,8 +197,9 @@ object BssIdentity {
             val total = value.length + 1
             var i = 0
             val gl = getLong
-            // 用 getLong 一次校验 8 字节，把每次生成 cKey 的反射调用次数从 162 次降到 ~24 次
-            if (gl != null) {
+            // 用 getLong 一次校验 8 字节，把每次生成 cKey 的反射调用次数从 162 次降到 ~24 次；
+            // 32 位 ARMv7 上 Unsafe.getLong 走 LDRD 指令，要求 4 字节对齐，否则非对齐偏移会触发 SIGBUS
+            if (gl != null && (is64Bit || (addr and 3L) == 0L)) {
                 while (i + 8 <= total) {
                     val word = gl.invoke(unsafe, addr + i) as Long
                     for (k in 0 until 8) {
