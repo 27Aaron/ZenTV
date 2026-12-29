@@ -40,8 +40,6 @@ import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -90,7 +88,7 @@ class ChannelDrawer(
     /** 频道分组列表：「收藏」常驻首位，无收藏时展示空状态引导 */
     private val groups: List<String> = listOf(FAVORITE_GROUP) + baseGroups
 
-    /** 环形频道滚轮固定 7 个槽位（偏移 -3..+3，中间 5 个可见，首尾 2 个供过渡） */
+    /** 环形频道滚轮固定 9 个槽位（偏移 -4..+4，长按连滚或大屏高视口下边缘也始终铺满不露黑底） */
     private val wheelSlots = ArrayList<ChannelRow>(WHEEL_SLOT_COUNT)
     private val activePlayingIndicators = ArrayList<PlayingBarsView>()
 
@@ -151,6 +149,7 @@ class ChannelDrawer(
     }
     private val wheelTrack: FrameLayout = FrameLayout(context).apply {
         clipChildren = false
+        clipToPadding = false
     }
     private val edgeFade = BlackEdgeFadeHelper(context.dp(EDGE_FADE_DP))
     private val tabRow: LinearLayout = LinearLayout(context).apply {
@@ -302,8 +301,12 @@ class ChannelDrawer(
         }
 
         wheelViewport = createWheelViewport().apply {
-            clipChildren = true
-            clipToPadding = true
+            // 严禁开 clipChildren：否则 wheelTrack 做纵向 translationY 滚动时会被裁在自身位移后的矩形内，
+            // 快速滑动时顶部/底部露出大片纯黑断层；改由 outlineProvider=BOUNDS + clipToOutline 按视口本身裁切
+            clipChildren = false
+            clipToPadding = false
+            outlineProvider = ViewOutlineProvider.BOUNDS
+            clipToOutline = true
             centerFocusFrame?.let { frame ->
                 addView(
                     frame,
@@ -448,9 +451,15 @@ class ChannelDrawer(
 
         return object : FrameLayout(context) {
             override fun dispatchDraw(canvas: Canvas) {
-                super.dispatchDraw(canvas)
-                if (!isSettingsTab && activeChannels.isNotEmpty()) {
-                    edgeFade.draw(canvas, width, height, showTop = true, showBottom = true)
+                val save = canvas.save()
+                canvas.clipRect(0, 0, width, height)
+                try {
+                    super.dispatchDraw(canvas)
+                    if (!isSettingsTab && activeChannels.isNotEmpty()) {
+                        edgeFade.draw(canvas, width, height, showTop = true, showBottom = true)
+                    }
+                } finally {
+                    canvas.restoreToCount(save)
                 }
             }
 
@@ -1025,7 +1034,7 @@ class ChannelDrawer(
         }
     }
 
-    /** 把 7 个槽位以视口垂直正中为基准排布（用 translationY 定位，环形轮转槽位时零 requestLayout） */
+    /** 把全部槽位以视口垂直正中为基准排布（用 translationY 定位，环形轮转槽位时零 requestLayout） */
     private fun positionWheelSlots() {
         val viewportH = wheelViewport.height.takeIf { it > 0 } ?: return
         val rowH = rowHeightPx()
@@ -1044,10 +1053,11 @@ class ChannelDrawer(
     }
 
     /**
-     * 最上/最下两个槽位按露出比例淡入淡出，静止时不露残字；
-     * 电视端同时按距中央的距离叠一层景深：居中行缩略图微放大、非居中行轻降透明度。
+     * 电视端按距中央的距离叠一层景深：居中行缩略图微放大、非居中行轻降透明度；
+     * 上下边缘统一交给视口顶底的渐变遮罩平滑淡出，避免边缘行整行突兀变黑留下空洞。
      */
     private fun updateWheelSlotAlpha() {
+        if (selectOnTap) return
         val viewportH = wheelViewport.height
         if (viewportH <= 0) return
         val rowH = rowHeightPx().toFloat()
@@ -1055,21 +1065,12 @@ class ChannelDrawer(
         val offsetY = wheelTrack.translationY
         for ((index, slot) in wheelSlots.withIndex()) {
             val top = centerTop + (index - WHEEL_CENTER_SLOT) * rowH + offsetY
-            val visible = (min(top + rowH, viewportH.toFloat()) - max(top, 0f)).coerceAtLeast(0f)
-            val fraction = visible / rowH
-            val edgeAlpha = ((fraction - EDGE_SLOT_FADE_START) / (EDGE_SLOT_FADE_END - EDGE_SLOT_FADE_START))
-                .coerceIn(0f, 1f)
-            if (!selectOnTap) {
-                val distSteps = abs(top - centerTop) / rowH
-                val proximity = (1f - distSteps).coerceIn(0f, 1f)
-                val depthAlpha = TV_OUTER_ROW_ALPHA + (1f - TV_OUTER_ROW_ALPHA) * proximity
-                slot.root.alpha = edgeAlpha * depthAlpha
-                val thumbScale = 1f + (TV_CENTER_THUMB_SCALE - 1f) * proximity
-                slot.thumbContainer.scaleX = thumbScale
-                slot.thumbContainer.scaleY = thumbScale
-            } else {
-                slot.root.alpha = edgeAlpha
-            }
+            val distSteps = abs(top - centerTop) / rowH
+            val proximity = (1f - distSteps).coerceIn(0f, 1f)
+            slot.root.alpha = TV_OUTER_ROW_ALPHA + (1f - TV_OUTER_ROW_ALPHA) * proximity
+            val thumbScale = 1f + (TV_CENTER_THUMB_SCALE - 1f) * proximity
+            slot.thumbContainer.scaleX = thumbScale
+            slot.thumbContainer.scaleY = thumbScale
         }
     }
 
@@ -1180,7 +1181,7 @@ class ChannelDrawer(
 
     /**
      * 只刷新进度条；节目跨档（含连续同名分集）时才重绑整轮，
-     * 避免每 15 秒重复格式化时间与触发 7 次 TextView 排版。
+     * 避免每 15 秒重复格式化时间与触发整轮 TextView 排版。
      */
     private fun refreshProgress() {
         if (activeChannels.isEmpty()) return
@@ -1206,8 +1207,8 @@ class ChannelDrawer(
     }
 
     /**
-     * 滚动步进小（通常 ±1 格）时环形轮转槽位：只重绑新滑入的 1 行、其余 6 行保留已有文字与缩略图，
-     * 仅更新中央选中态与音浪，省掉每格 14 次排版、7 次快照绑定与整批布局开销。
+     * 滚动步进小（通常 ±1 格）时环形轮转槽位：只重绑新滑入的行、其余槽位保留已有文字与缩略图，
+     * 仅更新中央选中态与音浪，省掉每格整批排版、快照绑定与布局开销。
      */
     private fun rotateOrBindWheelSlots(delta: Int) {
         val count = activeChannels.size
@@ -1698,11 +1699,9 @@ class ChannelDrawer(
         private const val PROGRESS_TICK_MS = 15_000L
         private const val MINUTES_PER_DAY = 24 * 60L
 
-        private const val WHEEL_CENTER_SLOT = 3
+        private const val WHEEL_CENTER_SLOT = 4
         private const val WHEEL_SLOT_COUNT = WHEEL_CENTER_SLOT * 2 + 1
         private const val MIN_CIRCULAR_ITEMS = 5
-        private const val EDGE_SLOT_FADE_START = 0.3f
-        private const val EDGE_SLOT_FADE_END = 0.55f
         /** 电视端景深层级：居中行缩略图微放大、非居中行轻降透明度，随滚动连续插值 */
         private const val TV_OUTER_ROW_ALPHA = 0.72f
         private const val TV_CENTER_THUMB_SCALE = 1.05f
