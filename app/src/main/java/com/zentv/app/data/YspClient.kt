@@ -167,7 +167,7 @@ object YspClient {
         )
         // 回看流可能被服务端标成 DRM 加密（CCTV15、CCTV16 这类频道）；密文直接交给解码器会花屏
         val encrypt = obj.optInt("encrypt", 0)
-        Log.d(
+        Log.i(
             TAG,
             "resolve ch=${channel.name} defn=$actualDefn vkeyRenew=${renewIntervalSec}s encrypt=$encrypt " +
                 "url=${playurl.substringBefore('?')} (${playurl.length} chars)",

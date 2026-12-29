@@ -288,7 +288,7 @@ class NativePlayer(
     private val renewRunnable = Runnable {
         if (released || !isAppliedCurrent()) return@Runnable
         val channel = currentChannel ?: return@Runnable
-        Log.d(TAG, "vkey renew: re-resolve ${channel.name} defn=$defn")
+        Log.i(TAG, "vkey renew: re-resolve ${channel.name} defn=$defn")
         resolveAsync(
             channel = channel,
             targetDefn = defn,
@@ -902,7 +902,7 @@ class NativePlayer(
             Log.d(TAG, "prefetch for ${channel.name} too old (${ageMs}ms), resolve again")
             return null
         }
-        Log.d(TAG, "prefetch hit for ${channel.name} defn=${info.defn} age=${ageMs}ms")
+        Log.i(TAG, "prefetch hit for ${channel.name} defn=${info.defn} age=${ageMs}ms")
         return info to ageMs
     }
 
