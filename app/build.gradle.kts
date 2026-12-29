@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 import java.io.File
 import java.util.Properties
 
@@ -76,6 +77,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo.include = false
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -97,9 +99,28 @@ android {
         }
     }
 
+    androidResources {
+        // 防御性锁定中文资源，避免依赖升级时把多语言资源带进包里
+        localeFilters += listOf("zh")
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // 仅排除无用编译元数据；绝不碰 /META-INF/*.RSA、*.SF、MANIFEST.MF
+            // （libckeygenerator.so 硬编码校验 v1 签名证书）
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/*.version",
+                "/META-INF/kotlin-tooling-metadata.json",
+                "/META-INF/version-control-info.textproto",
+                "/kotlin/**",
+                "DebugProbesKt.bin",
+            )
         }
         jniLibs {
             // .so 压进 APK、安装时解压到 lib/ 目录，不直接从 APK 里映射。
@@ -127,4 +148,17 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // 电脑上的单元测试没有手机里的 org.json，更新信息解析的测试要靠它
     testImplementation("org.json:json:20240303")
+}
+
+// 仅对 Release 编译关闭 Kotlin 非空参数/调用断言桩，Debug 与单元测试保留完整校验
+tasks.withType<KotlinJvmCompile>().configureEach {
+    if (name.contains("Release")) {
+        compilerOptions {
+            freeCompilerArgs.addAll(
+                "-Xno-param-assertions",
+                "-Xno-call-assertions",
+                "-Xno-receiver-assertions",
+            )
+        }
+    }
 }
