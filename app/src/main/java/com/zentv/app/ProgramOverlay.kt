@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
 /**
  * 播放页信息浮层（TV 与手机横屏通用）：
  * - 顶部羽化半透遮罩：左上「频道名 + 画质标签（以及慢换台状态）」，右上「服务器校对时钟」；
- * - 底部羽化半透遮罩：当前节目名 + 起止时间、央视红微渐变细进度条（纯展示不可拖动）、
+ * - 底部羽化半透遮罩：当前节目名 + 起止时间、央视红细进度条（支持回看定位与拖动）、
  *   下一档预告。
  *
  * 用多段缓动曲线渐变（无硬边框、无悬浮黑块），老旧设备的 SurfaceView 硬解画面上也是虚化暗角。
@@ -530,8 +530,8 @@ class ProgramOverlay(private val context: Context) {
             if (isTvDevice) {
                 setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             } else {
-                // 手机端采用与顶部画质/回看标签统一的深底圆角样式（无描边），任何亮暗画面都清晰可点
-                setPadding(context.dp(LIVE_TAG_H_PADDING_DP), 0, context.dp(LIVE_TAG_H_PADDING_DP), 0)
+                // 手机端采用与顶部画质/回看标签统一的深底圆角描边样式，任何亮暗画面都清晰可点
+                setPadding(context.dp(BADGE_H_PADDING_DP), 0, context.dp(BADGE_H_PADDING_DP), 0)
                 background = liveActionBackground
                 isClickable = true
                 attachTouchPressScale(0.94f)
@@ -2177,7 +2177,6 @@ class ProgramOverlay(private val context: Context) {
         private const val BADGE_H_PADDING_DP = 8
         private const val STATUS_DOT_DP = 5
         private const val SUB_ROW_MIN_HEIGHT_DP = 22
-        private const val LIVE_TAG_H_PADDING_DP = 9
         private const val MENU_ICON_W_DP = 19
         private const val MENU_ICON_H_DP = 15
         private const val MENU_ICON_GAP_DP = 10

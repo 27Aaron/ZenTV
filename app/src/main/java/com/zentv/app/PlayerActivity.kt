@@ -570,13 +570,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_TITLE_FULL_SP)
             setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = false
             gravity = Gravity.CENTER
             text = loadingTitle(initialName)
         }
 
         statusSubtitle = TextView(this).apply {
-            setTextColor(GRAY_SUB)
+            setTextColor(COVER_SUBTITLE_COLOR)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_FULL_SP)
+            includeFontPadding = false
             gravity = Gravity.CENTER
             text = LOADING_SUBTITLE
         }
@@ -751,6 +753,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setPadding(dp(hPadDp), dp(vPadDp), dp(hPadDp), dp(vPadDp))
             background = createToastPillDrawable()
@@ -2556,7 +2559,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         /** 折算回看位置的最小已播时长：更短的零头不值得折，直接从上次的起点重连 */
         private const val CATCHUP_FOLD_MIN_POS_SEC = 5L
 
-        private const val GRAY_SUB = 0xFFB5B5B5.toInt()
+        private const val COVER_SUBTITLE_COLOR = 0xFFB5B5B5.toInt()
         private const val COVER_TITLE_FULL_SP = 22f
         private const val COVER_SUB_FULL_SP = 15f
 

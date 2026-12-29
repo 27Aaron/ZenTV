@@ -55,7 +55,7 @@ internal sealed interface SettingsEntry {
  * 上下键在行之间移动，左右键在同一行里移动；到行头/行尾就停住，不循环也不切分组。
  * 确定键分两下：第一下让光标停着的选项生效并保存，页面留着；
  * 再按一次同一个选项才收起侧边栏、回到全屏播放。
- * 最后一组「版本更新」是一条命令项：名字占第一列、状态占后两列，两段文字同一行同高，字号比选项小一档。
+ * 最后一组「版本更新」是一条命令项：左侧「检查更新」、右侧状态文案，两段文字同一行垂直居中，字号比选项小一档。
  */
 internal class SettingsPanel(
     private val context: Context,
@@ -156,8 +156,6 @@ internal class SettingsPanel(
     private val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
-        // 版本号离底边留一点，别贴着面板边缘
-        setPadding(0, 0, 0, context.dp(ROOT_BOTTOM_PADDING_DP))
         addView(scrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
@@ -284,7 +282,7 @@ internal class SettingsPanel(
     /** 状态行在面板不可见时也会变（预建之后、打开之前查到新版本），打开时要补上 */
     private fun applyUpdateDetailToCell() {
         val detailView = updateCell?.detail ?: return
-        detailView.text = updateDetail
+        detailView.text = Typography.format(updateDetail)
         detailView.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
     }
 
@@ -598,7 +596,7 @@ internal class SettingsPanel(
                         cell.label.text = "检查更新"
                         cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionLabelSp())
                         cell.detail?.let { detailView ->
-                            detailView.text = updateDetail
+                            detailView.text = Typography.format(updateDetail)
                             detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
                             detailView.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
                         }
@@ -1181,8 +1179,8 @@ internal class SettingsPanel(
         private const val SCROLL_BOTTOM_BREATH_DP = 4
         private const val COLUMNS_PER_ROW = 3
         private const val SECTION_DIVIDER_COLOR = 0x12FFFFFF
-        private const val SECTION_HEADER_COLOR = 0xFF7A7A80.toInt()
-        private const val OPTION_TEXT_COLOR = 0xFFEAEAEF.toInt()
+        private const val SECTION_HEADER_COLOR = 0xFF7A7A7A.toInt()
+        private const val OPTION_TEXT_COLOR = 0xFFEBEBEB.toInt()
         private const val TV_SECTION_TEXT_SP = 12f
         private const val PHONE_SECTION_TEXT_SP = 11f
         private const val TV_OPTION_TEXT_SP = 17f
@@ -1218,11 +1216,10 @@ internal class SettingsPanel(
         private const val TV_CONTENT_BOTTOM_PADDING_DP = 4
         private const val PHONE_CONTENT_TOP_PADDING_DP = 1
         private const val PHONE_CONTENT_BOTTOM_PADDING_DP = 2
-        private const val ROOT_BOTTOM_PADDING_DP = 0
         private const val PHONE_FOOTER_BOTTOM_PADDING_DP = 10
         private const val TV_VERSION_TEXT_SP = 12.5f
         private const val PHONE_VERSION_TEXT_SP = 11.5f
-        private const val VERSION_TEXT_COLOR = 0xFF75757A.toInt()
+        private const val VERSION_TEXT_COLOR = DISABLED_COLOR
 
         private val DECODER_OPTIONS = listOf(
             DecoderMode.AUTO to "自动",

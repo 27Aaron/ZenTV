@@ -270,7 +270,7 @@ class ChannelDrawer(
                     context.dp(SHORT_BAR_H_DP).coerceAtLeast(3),
                     Gravity.BOTTOM or Gravity.START,
                 ).apply {
-                    bottomMargin = context.dp(if (context.isTv()) 2 else 6)
+                    bottomMargin = context.dp(if (context.isTv()) 2 else 5)
                 },
             )
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -1227,7 +1227,7 @@ class ChannelDrawer(
     }
 
     /**
-     * 电视端按距当前焦点框的距离叠一层景深：聚焦行缩略图微放大、非聚焦行轻降透明度；
+     * 电视端按距当前焦点框的距离叠一层景深：非聚焦行轻降透明度，随焦点与滚动连续插值；
      * 上下边缘统一交给视口顶底的渐变遮罩平滑淡出，避免边缘行整行突兀变黑留下空洞。
      */
     private fun updateWheelSlotAlpha() {
@@ -1736,7 +1736,7 @@ class ChannelDrawer(
     }
 
     private fun createGroupTab(title: String, index: Int): GroupTab {
-        val label = context.singleLineText(TAB_TEXT_SP, Color.WHITE, includePad = true).apply {
+        val label = context.singleLineText(TAB_TEXT_SP, Color.WHITE).apply {
             text = title
             gravity = Gravity.CENTER
         }
@@ -1745,9 +1745,9 @@ class ChannelDrawer(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             isFocusable = false
-            // 手机上把标签加到接近 48dp 的触摸目标；电视用遥控器，保持原来的紧凑高度
-            val topPadding = context.dp(if (context.isTv()) 4 else 12)
-            val bottomPadding = context.dp(if (context.isTv()) 10 else 15)
+            // 手机端与右侧节目单顶部留白齐平（8dp）并保留充裕触控高度；电视用遥控器保持紧凑高度
+            val topPadding = context.dp(if (context.isTv()) 4 else 8)
+            val bottomPadding = context.dp(if (context.isTv()) 10 else 13)
             setPadding(0, topPadding, 0, bottomPadding)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight)
             addView(label)
@@ -1980,10 +1980,6 @@ class ChannelDrawer(
             View(context).apply {
                 background = roundedFill(BRAND_RED, context.dp(2).toFloat())
                 visibility = View.INVISIBLE
-                layoutParams = LinearLayout.LayoutParams(
-                    context.dp(SHORT_BAR_W_DP),
-                    context.dp(SHORT_BAR_H_DP).coerceAtLeast(3),
-                )
             }
 
         /** 收藏分组常驻首位：未指定当前台且尚无收藏时，默认落到首个非空频道分组（央视）而非空白收藏页 */

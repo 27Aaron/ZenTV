@@ -49,7 +49,7 @@ internal class CatchupPanel(
 
     private sealed class Entry {
         class DayHeader(
-            val label: String,
+            val label: CharSequence,
             val isFirst: Boolean,
         ) : Entry()
 
@@ -399,7 +399,7 @@ internal class CatchupPanel(
             if (key != lastDayKey) {
                 entries.add(
                     Entry.DayHeader(
-                        label = formatDayLabel(cal, key, todayKey, yesterdayKey),
+                        label = Typography.format(formatDayLabel(cal, key, todayKey, yesterdayKey)),
                         isFirst = entries.isEmpty(),
                     ),
                 )
@@ -830,7 +830,10 @@ internal class CatchupPanel(
                 LinearLayout.LayoutParams(
                     context.dp(PLAYING_BARS_SIZE_DP),
                     context.dp(PLAYING_BARS_SIZE_DP),
-                ).apply { marginStart = context.dp(6) },
+                ).apply {
+                    marginStart = context.dp(6)
+                    bottomMargin = context.dp(1)
+                },
             )
             addView(
                 statusView,
