@@ -50,4 +50,18 @@ class CatchupPanelTest {
         assertEquals(1, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026343L, delta = -1))
         assertEquals(-1, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026343L, delta = 1))
     }
+
+    @Test
+    fun findAdjacentPlayableDaySkipsUnplayableDaysAndStopsAtBounds() {
+        // 5 天：第 0 天可看，第 1 天全不可看，第 2 天可看，第 3 天全不可看，第 4 天可看
+        val hasSelectable = listOf(true, false, true, false, true)
+
+        assertEquals(2, CatchupPanel.findAdjacentPlayableDay(hasSelectable, currentDayIndex = 4, delta = -1))
+        assertEquals(0, CatchupPanel.findAdjacentPlayableDay(hasSelectable, currentDayIndex = 2, delta = -1))
+        assertEquals(-1, CatchupPanel.findAdjacentPlayableDay(hasSelectable, currentDayIndex = 0, delta = -1))
+
+        assertEquals(2, CatchupPanel.findAdjacentPlayableDay(hasSelectable, currentDayIndex = 0, delta = 1))
+        assertEquals(4, CatchupPanel.findAdjacentPlayableDay(hasSelectable, currentDayIndex = 2, delta = 1))
+        assertEquals(-1, CatchupPanel.findAdjacentPlayableDay(hasSelectable, currentDayIndex = 4, delta = 1))
+    }
 }
