@@ -30,7 +30,6 @@ internal sealed interface SettingsEntry {
     class Quality(
         val definition: YspClient.Definition,
         val title: String,
-        val detail: String,
     ) : SettingsEntry
 
     class Decoder(val mode: DecoderMode, val label: String) : SettingsEntry
@@ -69,8 +68,8 @@ internal class SettingsPanel(
     private class OptionCell(
         val root: LinearLayout,
         val label: TextView,
-        val detail: TextView,
-        /** 「检查更新」这种整行命令项：横向布局，不复用选项格的池子 */
+        /** 仅「检查更新」整行命令项带右侧状态文案，常规选项格单行展示不建多余 TextView */
+        val detail: TextView? = null,
         val action: Boolean = false,
     )
 
@@ -228,7 +227,7 @@ internal class SettingsPanel(
                         if (cell.action) actionLabelSp() else mainTextSp,
                     )
                     if (cell.action) {
-                        cell.detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
+                        cell.detail?.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
                     }
                 }
             }
@@ -275,9 +274,9 @@ internal class SettingsPanel(
 
     /** 状态行在面板不可见时也会变（预建之后、打开之前查到新版本），打开时要补上 */
     private fun applyUpdateDetailToCell() {
-        val cell = updateCell ?: return
-        cell.detail.text = updateDetail
-        cell.detail.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
+        val detailView = updateCell?.detail ?: return
+        detailView.text = updateDetail
+        detailView.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
     }
 
     fun setVisible(visible: Boolean) {
@@ -449,8 +448,7 @@ internal class SettingsPanel(
 
     private fun rebuild() {
         val qualityEntries = qualities.map { def ->
-            val (title, detail) = qualityParts(def.name)
-            SettingsEntry.Quality(def, title, detail)
+            SettingsEntry.Quality(def, qualityTitle(def.name))
         }
         sections = buildList {
             add(
@@ -563,21 +561,10 @@ internal class SettingsPanel(
             }
             var start = 0
             val columns = columnsOf(section)
+            val rowVerticalPad = context.dp(if (isTvDevice) TV_CELL_V_PAD_DP else PHONE_CELL_V_PAD_DP)
             while (start < section.entries.size) {
                 val isFirstRowInSection = start == 0
                 val end = minOf(start + columns, section.entries.size)
-                val rowHasDetail = (start until end).any {
-                    val e = section.entries[it]
-                    (e is SettingsEntry.Quality && e.detail.isNotEmpty()) ||
-                        (e is SettingsEntry.Update && updateDetail.isNotEmpty())
-                }
-                val rowVerticalPad = context.dp(
-                    when {
-                        rowHasDetail -> if (isTvDevice) TV_CELL_DETAIL_V_PAD_DP else PHONE_CELL_DETAIL_V_PAD_DP
-                        isTvDevice -> TV_CELL_V_PAD_DP
-                        else -> PHONE_CELL_V_PAD_DP
-                    },
-                )
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -596,21 +583,14 @@ internal class SettingsPanel(
                         cell = obtainUpdateCell()
                         cell.label.text = "检查更新"
                         cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionLabelSp())
-                        cell.detail.text = updateDetail
-                        cell.detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
-                        cell.detail.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
+                        cell.detail?.let { detailView ->
+                            detailView.text = updateDetail
+                            detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
+                            detailView.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
+                        }
                     } else {
                         cell = obtainCell()
                         cell.label.text = mainLabelOf(entry)
-                        val detail = (entry as? SettingsEntry.Quality)?.detail.orEmpty()
-                        cell.detail.text = detail
-                        // 只有同行存在副标题（如画质分辨率）时才用 INVISIBLE 占位对齐；
-                        // 整行无副标题的分组直接 GONE，避免下方多出一大截隐形空白
-                        cell.detail.visibility = when {
-                            detail.isNotEmpty() -> View.VISIBLE
-                            rowHasDetail -> View.INVISIBLE
-                            else -> View.GONE
-                        }
                         cell.root.setPadding(
                             context.dp(CELL_H_PADDING_DP),
                             rowVerticalPad,
@@ -659,7 +639,7 @@ internal class SettingsPanel(
                 else -> GRAY_MUTED
             }
             Motion.animateTextColor(cell.label, color, animate = animateCursor)
-            Motion.animateTextColor(cell.detail, detailColor, animate = animateCursor)
+            cell.detail?.let { Motion.animateTextColor(it, detailColor, animate = animateCursor) }
             when {
                 focused -> cell.label.setTypeface(null, Typeface.BOLD)
                 active -> cell.label.typeface = mediumTypeface
@@ -717,18 +697,15 @@ internal class SettingsPanel(
         SettingsEntry.Update -> "检查更新"
     }
 
-    private fun qualityParts(name: String): Pair<String, String> {
+    /** 去掉画质名后的分辨率数字（如「蓝光 1080P」→「蓝光」、「高清540P」→「高清」），纯数字开头（如「4K」）原样保留 */
+    private fun qualityTitle(name: String): String {
         val trimmed = name.trim()
-        if (trimmed.isEmpty()) return "" to ""
+        if (trimmed.isEmpty()) return ""
         val ws = trimmed.indexOfFirst { it.isWhitespace() }
-        if (ws > 0) {
-            val rest = trimmed.substring(ws + 1).trimStart()
-            if (rest.isNotEmpty()) return trimmed.substring(0, ws) to rest
-        }
-        // 服务端偶尔不给空格：「高清540P」
+        if (ws > 0) return trimmed.substring(0, ws)
         val digit = trimmed.indexOfFirst { it.isDigit() }
-        if (digit > 0) return trimmed.substring(0, digit).trim() to trimmed.substring(digit).trim()
-        return trimmed to ""
+        if (digit > 0) return trimmed.substring(0, digit).trim()
+        return trimmed
     }
 
     fun destroy() {
@@ -768,19 +745,7 @@ internal class SettingsPanel(
         updateCell ?: createUpdateCell().also { updateCell = it }
 
     private fun createCell(): OptionCell {
-        // 分辨率小字用固定行高跟其他格子对齐；系统字号放大时行高也跟着长，不然文字会被裁掉
-        val detailRowDp = if (isTvDevice) TV_DETAIL_ROW_HEIGHT_DP else PHONE_DETAIL_ROW_HEIGHT_DP
-        val detailHeight = (context.dp(detailRowDp) * context.resources.configuration.fontScale)
-            .toInt()
-            .coerceAtLeast(context.dp(detailRowDp))
         val label = context.singleLineText(mainTextSp, OPTION_TEXT_COLOR, ellipsizeEnd = true, includePad = false).apply {
-            gravity = Gravity.CENTER
-        }
-        val detail = context.singleLineText(
-            if (isTvDevice) TV_DETAIL_TEXT_SP else PHONE_DETAIL_TEXT_SP,
-            GRAY_MUTED,
-            includePad = false,
-        ).apply {
             gravity = Gravity.CENTER
         }
         val cellRoot = LinearLayout(context).apply {
@@ -799,14 +764,8 @@ internal class SettingsPanel(
             attachTouchPressScale(0.95f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(
-                detail,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, detailHeight).apply {
-                    topMargin = context.dp(DETAIL_TOP_MARGIN_DP)
-                },
-            )
         }
-        return OptionCell(cellRoot, label, detail)
+        return OptionCell(cellRoot, label)
     }
 
     /** 「检查更新」命令项：两段文字在同一行内垂直居中对齐，左右两端在 onMeasure 同步对齐上方三列外缘 */
@@ -1184,31 +1143,24 @@ internal class SettingsPanel(
         private const val TV_UPDATE_DETAIL_TEXT_SP = 12f
         private const val PHONE_UPDATE_DETAIL_TEXT_SP = 11.5f
         private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11f
-        private const val TV_DETAIL_TEXT_SP = 11f
-        private const val PHONE_DETAIL_TEXT_SP = 10.5f
-        private const val TV_DETAIL_ROW_HEIGHT_DP = 14
-        private const val PHONE_DETAIL_ROW_HEIGHT_DP = 13
-        private const val DETAIL_TOP_MARGIN_DP = 3
         private const val HEADER_H_PADDING_DP = 10
         private const val CELL_H_PADDING_DP = 4
-        private const val TV_CELL_V_PAD_DP = 7
-        private const val PHONE_CELL_V_PAD_DP = 6
-        private const val TV_CELL_DETAIL_V_PAD_DP = 5
-        private const val PHONE_CELL_DETAIL_V_PAD_DP = 5
-        private const val TV_UPDATE_V_PAD_DP = 7
-        private const val PHONE_UPDATE_V_PAD_DP = 6
+        private const val TV_CELL_V_PAD_DP = 8
+        private const val PHONE_CELL_V_PAD_DP = 7
+        private const val TV_UPDATE_V_PAD_DP = 8
+        private const val PHONE_UPDATE_V_PAD_DP = 7
         private const val UPDATE_GAP_DP = 12
         private const val COMPACT_COLUMN_WIDTH_DP = 80
         private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
         private const val BOUNDARY_BUMP_DP = 5
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
-        private const val FIRST_SECTION_TOP_PADDING_DP = 1
+        private const val FIRST_SECTION_TOP_PADDING_DP = 2
         private const val TV_DIVIDER_TOP_MARGIN_DP = 2
-        private const val PHONE_DIVIDER_TOP_MARGIN_DP = 1
-        private const val TV_SECTION_TOP_PADDING_DP = 6
-        private const val PHONE_SECTION_TOP_PADDING_DP = 5
-        private const val TV_SECTION_BOTTOM_PADDING_DP = 2
+        private const val PHONE_DIVIDER_TOP_MARGIN_DP = 2
+        private const val TV_SECTION_TOP_PADDING_DP = 7
+        private const val PHONE_SECTION_TOP_PADDING_DP = 6
+        private const val TV_SECTION_BOTTOM_PADDING_DP = 3
         private const val PHONE_SECTION_BOTTOM_PADDING_DP = 2
         private const val CONTENT_TOP_PADDING_DP = 2
         private const val CONTENT_BOTTOM_PADDING_DP = 2
