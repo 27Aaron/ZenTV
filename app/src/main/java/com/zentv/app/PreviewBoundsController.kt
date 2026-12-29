@@ -53,6 +53,7 @@ internal class PreviewBoundsController(
     private var previewAnimator: ValueAnimator? = null
     private var previewTargetRect: VideoRect? = null
     private var previewTargetShrunk: Boolean? = null
+    private var previewOnEnd: (() -> Unit)? = null
     private var hasLastVideoRect = false
     private var lastVideoLeft = 0
     private var lastVideoTop = 0
@@ -73,13 +74,21 @@ internal class PreviewBoundsController(
         shrunk: Boolean,
         animate: Boolean = false,
         durationMs: Long = if (shrunk) Motion.DRAWER_OPEN_MS else Motion.DRAWER_CLOSE_MS,
+        onComplete: (() -> Unit)? = null,
     ) {
         val pendingDrag = dragProgress
         clearDragRectCache()
-        val rect = computePreviewRect(shrunk) ?: return
+        val rect = computePreviewRect(shrunk)
+        if (rect == null) {
+            onComplete?.invoke()
+            return
+        }
         val inFlight = previewAnimator?.isRunning == true
         // 过渡途中同一目标又被要求一次（首帧回调常落在这段时间里）：不打断，免得画面一顿
-        if (inFlight && previewTargetShrunk == shrunk && previewTargetRect == rect) return
+        if (inFlight && previewTargetShrunk == shrunk && previewTargetRect == rect) {
+            onComplete?.invoke()
+            return
+        }
         cancelAnimation()
         val from = if (hasLastVideoRect) {
             VideoRect(lastVideoLeft, lastVideoTop, lastVideoWidth, lastVideoHeight)
@@ -96,11 +105,12 @@ internal class PreviewBoundsController(
             } else {
                 durationMs
             }
-            startPreviewMorph(from, rect, shrunk, effectiveMs)
+            startPreviewMorph(from, rect, shrunk, effectiveMs, onComplete)
             return
         }
         applyPreviewRect(rect)
         applyPreviewStyle(shrunk)
+        onComplete?.invoke()
     }
 
     /** 面板跟手开合：按拖动进度把画面从预览位连续插值到全屏；返回是否生效 */
@@ -137,10 +147,13 @@ internal class PreviewBoundsController(
     }
 
     fun cancelAnimation() {
+        val pendingEnd = previewOnEnd
+        previewOnEnd = null
         previewAnimator?.cancel()
         previewAnimator = null
         previewTargetRect = null
         previewTargetShrunk = null
+        pendingEnd?.invoke()
     }
 
     private fun clearDragRectCache() {
@@ -154,6 +167,7 @@ internal class PreviewBoundsController(
         rect: VideoRect,
         shrunk: Boolean,
         durationMs: Long,
+        onComplete: (() -> Unit)?,
     ) {
         val toRadius = if (shrunk) shrunkRadiusPx else 0f
         val fromRadius = previewCornerRadiusPx
@@ -168,6 +182,7 @@ internal class PreviewBoundsController(
         }
         previewTargetRect = rect
         previewTargetShrunk = shrunk
+        previewOnEnd = onComplete
         previewAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = durationMs
             interpolator = Motion.FLUID_OUT
@@ -188,6 +203,9 @@ internal class PreviewBoundsController(
                         previewTargetRect = null
                         previewTargetShrunk = null
                         previewAnimator = null
+                        val endAction = previewOnEnd
+                        previewOnEnd = null
+                        endAction?.invoke()
                     }
                 }
             })

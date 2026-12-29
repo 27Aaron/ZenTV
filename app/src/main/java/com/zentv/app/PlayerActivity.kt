@@ -1147,13 +1147,27 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 画面比例即时生效，不用重新取流 */
     private fun selectAspectMode(mode: AspectMode) {
         if (mode == aspectMode) return
+        val prevMode = aspectMode
         aspectMode = mode
         PlaybackSettings.saveAspectMode(this, mode)
-        player.setVideoScalingMode(mode.scalingMode())
         channelDrawer?.setAspectMode(mode)
         Log.d(TAG, "aspect mode -> $mode")
-        // 画面容器按新的比例重排，和面板开合同一条 200 ms，别一帧跳过去
-        updatePreviewBounds(shrunk = drawerOpen || guideOpen, animate = true)
+        val shrunk = drawerOpen || guideOpen
+        // 「铺满 → 适应」若立刻切 SCALE_TO_FIT，第 0 帧容器仍为铺满宽会短暂横向拉伸；
+        // 过渡期先保裁剪比例让容器平滑缩回原宽高比，落位后再切回 SCALE_TO_FIT，全程零变形
+        val deferScaling = prevMode == AspectMode.CROP && mode == AspectMode.FIT && !shrunk
+        if (!deferScaling) {
+            player.setVideoScalingMode(mode.scalingMode())
+        }
+        updatePreviewBounds(
+            shrunk = shrunk,
+            animate = true,
+            onComplete = if (deferScaling) {
+                { if (!isDestroyed) player.setVideoScalingMode(aspectMode.scalingMode()) }
+            } else {
+                null
+            },
+        )
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -1423,8 +1437,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         shrunk: Boolean,
         animate: Boolean = false,
         durationMs: Long = if (shrunk) Motion.DRAWER_OPEN_MS else Motion.DRAWER_CLOSE_MS,
+        onComplete: (() -> Unit)? = null,
     ) {
-        previewBounds.updateBounds(shrunk, animate, durationMs)
+        previewBounds.updateBounds(shrunk, animate, durationMs, onComplete)
     }
 
     /**

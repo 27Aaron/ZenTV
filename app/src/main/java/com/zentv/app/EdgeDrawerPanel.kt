@@ -1,5 +1,6 @@
 package com.zentv.app
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -40,6 +41,7 @@ internal class EdgeDrawerPanel(
     private val isTvDevice: Boolean = context.isTv()
     private val closedSign: Float = if (edge == Edge.START) -1f else 1f
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
+    private val contentParallaxPx: Float = context.dp(CONTENT_PARALLAX_DP).toFloat()
     private var containerWidthPx: Int = context.resources.displayMetrics.widthPixels
     private var lastScreenWidth: Int = -1
     private var cutoutTop = 0
@@ -52,18 +54,28 @@ internal class EdgeDrawerPanel(
         private set
 
     val panel: LinearLayout
-        get() = panelView
+        get() = contentView
 
     val panelWidth: Int
         get() = computePanelWidth()
 
     val horizontalPaddingPx: Int
-        get() = panelView.paddingLeft + panelView.paddingRight
+        get() = contentView.paddingLeft + contentView.paddingRight
+
+    private val contentView: LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+    }
 
     private val panelView: PanelView = PanelView().apply {
-        orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.BLACK)
         isClickable = true
+        addView(
+            contentView,
+            LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
     }
 
     init {
@@ -105,7 +117,7 @@ internal class EdgeDrawerPanel(
         val bottomDp = if (isTvDevice) TV_PANEL_BOTTOM_PADDING_DP else PANEL_BOTTOM_PADDING_DP
         val outer = context.dp(outerDp) + outerCutoutPx
         val inner = context.dp(PANEL_INNER_PADDING_DP)
-        panelView.setPadding(
+        contentView.setPadding(
             if (edge == Edge.START) outer else inner,
             context.dp(topDp) + cutoutTop,
             if (edge == Edge.START) inner else outer,
@@ -131,18 +143,27 @@ internal class EdgeDrawerPanel(
 
     fun animateOpen() {
         val wasOpen = isOpen
+        val startingFromClosed = visibility != View.VISIBLE
         isOpen = true
-        if (visibility != View.VISIBLE) {
+        if (startingFromClosed) {
             panelView.translationX = closedTranslationX()
+            contentView.animate().cancel()
+            contentView.translationX = closedSign * contentParallaxPx
             visibility = View.VISIBLE
         }
-        slidePanelTo(0f, Motion.DRAWER_OPEN_MS)
+        val useParallax = startingFromClosed || contentView.translationX != 0f
+        slidePanelTo(0f, Motion.DRAWER_OPEN_MS, useLayer = !useParallax)
+        if (useParallax) {
+            settleContentParallax(Motion.DRAWER_OPEN_MS + PARALLAX_TAIL_MS)
+        }
         if (!wasOpen) onVisibilityChanged(true)
     }
 
     fun beginPullOpen() {
         panelView.animate().cancel()
+        contentView.animate().cancel()
         panelView.translationX = closedTranslationX()
+        contentView.translationX = closedSign * contentParallaxPx
         visibility = View.VISIBLE
     }
 
@@ -150,14 +171,18 @@ internal class EdgeDrawerPanel(
         if (isOpen || visibility != View.VISIBLE) return
         val clamped = openFraction.coerceIn(0f, 1f)
         panelView.translationX = closedTranslationX() * (1f - clamped)
+        contentView.translationX = closedSign * contentParallaxPx * (1f - clamped)
     }
 
     fun finishPullOpen(commit: Boolean) {
         if (commit) {
             isOpen = true
-            slidePanelTo(0f, Motion.DRAWER_OPEN_MS)
+            val remaining = remainingFractionTo(0f)
+            slidePanelTo(0f, Motion.DRAWER_OPEN_MS, useLayer = false)
+            settleContentParallax(Motion.scaledDuration(Motion.DRAWER_OPEN_MS + PARALLAX_TAIL_MS, remaining))
             onVisibilityChanged(true)
         } else {
+            resetContentParallax()
             slidePanelTo(closedTranslationX(), Motion.DRAWER_SNAP_BACK_MS, hideOnEnd = true)
         }
     }
@@ -167,6 +192,7 @@ internal class EdgeDrawerPanel(
         isOpen = false
         panelView.endGesture()
         panelView.animate().cancel()
+        resetContentParallax()
         if (immediate) {
             panelView.translationX = closedTranslationX()
             visibility = View.GONE
@@ -179,25 +205,52 @@ internal class EdgeDrawerPanel(
     fun destroy() {
         panelView.endGesture()
         panelView.animate().cancel()
+        resetContentParallax()
         isOpen = false
     }
 
-    private fun slidePanelTo(targetX: Float, baseMs: Long, hideOnEnd: Boolean = false) {
-        panelView.animate().cancel()
+    private fun remainingFractionTo(targetX: Float): Float {
         val w = panelWidth.toFloat()
-        val remaining = if (w > 0f) (abs(targetX - panelView.translationX) / w).coerceIn(0f, 1f) else 1f
+        return if (w > 0f) (abs(targetX - panelView.translationX) / w).coerceIn(0f, 1f) else 1f
+    }
+
+    private fun slidePanelTo(
+        targetX: Float,
+        baseMs: Long,
+        hideOnEnd: Boolean = false,
+        useLayer: Boolean = true,
+    ) {
+        panelView.animate().cancel()
+        val remaining = remainingFractionTo(targetX)
         val endAction = if (hideOnEnd) {
             Runnable { if (!isOpen) visibility = View.GONE }
         } else {
             null
         }
-        panelView.animate()
+        val anim = panelView.animate()
             .translationX(targetX)
             .setDuration(Motion.scaledDuration(baseMs, remaining))
             .setInterpolator(Motion.FLUID_OUT)
-            .withLayer()
             .withEndAction(endAction)
+        if (useLayer) anim.withLayer()
+        anim.start()
+    }
+
+    /** 面板展开时让内部文字/列表略晚 50ms 落位，借单层 GPU 纹理做出轻盈的层次跟随，避免外层 FBO 逐帧重绘 */
+    private fun settleContentParallax(durationMs: Long) {
+        contentView.animate().cancel()
+        if (contentView.translationX == 0f) return
+        contentView.animate()
+            .translationX(0f)
+            .setDuration(durationMs)
+            .setInterpolator(Motion.FLUID_OUT)
+            .withLayer()
             .start()
+    }
+
+    private fun resetContentParallax() {
+        contentView.animate().cancel()
+        if (contentView.translationX != 0f) contentView.translationX = 0f
     }
 
     private fun closedTranslationX(): Float = closedSign * panelWidth.toFloat()
@@ -213,7 +266,7 @@ internal class EdgeDrawerPanel(
         return (containerWidthPx * ratio).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
     }
 
-    private inner class PanelView : LinearLayout(context) {
+    private inner class PanelView : FrameLayout(context) {
         /**
          * 手势坐标一律用屏幕坐标（rawX/rawY）：面板自己会跟着手指横向移动，
          * MotionEvent 的 x 是相对面板的，每移动一次下一次事件的 x 就反向抵消一段，
@@ -226,7 +279,8 @@ internal class EdgeDrawerPanel(
         private var swiping = false
         private var crossedCloseThreshold = false
         private var tracker: VelocityTracker? = null
-        private val edgeDividerPaint = Paint()
+        private var dividerPulseAnimator: ValueAnimator? = null
+        private val edgeDividerPaint = Paint().apply { alpha = EDGE_DIVIDER_BASE_ALPHA }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
@@ -256,7 +310,12 @@ internal class EdgeDrawerPanel(
                 // 滑入/回弹动画可能在 ACTION_DOWN 时被取消在半路：没进入横向滑动的
                 // 手势（点击、纵向滚动，即使子列表调了 requestDisallowInterceptTouchEvent）
                 // 结束时把面板送回展开位，别让它一直歪着
-                if (isOpen && translationX != 0f) slidePanelTo(0f, Motion.DRAWER_SNAP_BACK_MS)
+                if (isOpen && translationX != 0f) {
+                    slidePanelTo(0f, Motion.DRAWER_SNAP_BACK_MS, useLayer = contentView.translationX == 0f)
+                }
+                if (isOpen && contentView.translationX != 0f) {
+                    settleContentParallax(Motion.DRAWER_SNAP_BACK_MS)
+                }
             }
             return handled
         }
@@ -286,6 +345,7 @@ internal class EdgeDrawerPanel(
                             decided = true
                             swiping = dx * closedSign > 0f && abs(dx) > abs(dy) * SWIPE_DOMINANCE
                             if (swiping) {
+                                resetContentParallax()
                                 translationX = clampTranslation(startTranslation + dx, width.toFloat())
                                 reportDrag()
                                 return true
@@ -342,10 +402,16 @@ internal class EdgeDrawerPanel(
             }
         }
 
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            cancelDividerPulse()
+        }
+
         fun endGesture() {
             swiping = false
             decided = false
             crossedCloseThreshold = false
+            cancelDividerPulse()
             recycleTracker()
         }
 
@@ -359,9 +425,39 @@ internal class EdgeDrawerPanel(
             val crossed = progress >= CLOSE_DRAG_FRACTION
             if (crossed != crossedCloseThreshold) {
                 crossedCloseThreshold = crossed
-                if (crossed) hapticTick()
+                if (crossed) {
+                    hapticTick()
+                    pulseDividerGlow()
+                }
             }
             onDragProgress(progress)
+        }
+
+        /** 拖过收起阈值线时让内侧 1px 羽化分隔线轻闪一次，与轻触觉同步给出松手即关的信号 */
+        private fun pulseDividerGlow() {
+            dividerPulseAnimator?.cancel()
+            dividerPulseAnimator = ValueAnimator.ofInt(
+                EDGE_DIVIDER_BASE_ALPHA,
+                EDGE_DIVIDER_PEAK_ALPHA,
+                EDGE_DIVIDER_BASE_ALPHA,
+            ).apply {
+                duration = DIVIDER_PULSE_MS
+                interpolator = Motion.FLUID_OUT
+                addUpdateListener { a ->
+                    edgeDividerPaint.alpha = a.animatedValue as Int
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        private fun cancelDividerPulse() {
+            dividerPulseAnimator?.cancel()
+            dividerPulseAnimator = null
+            if (edgeDividerPaint.alpha != EDGE_DIVIDER_BASE_ALPHA) {
+                edgeDividerPaint.alpha = EDGE_DIVIDER_BASE_ALPHA
+                invalidate()
+            }
         }
 
         private fun recycleTracker() {
@@ -403,8 +499,14 @@ internal class EdgeDrawerPanel(
         const val CLOSE_DRAG_FRACTION = 0.25f
         /** 甩手收起速度阈值（dp/s），按屏幕密度换算 */
         const val CLOSE_FLING_VELOCITY_DP = 280f
-        /** 侧栏内侧 1px 纵向羽化分隔线：上下两端 12% 自然消隐 */
-        val EDGE_DIVIDER_COLORS = intArrayOf(0x00FFFFFF, 0x26FFFFFF, 0x26FFFFFF, 0x00FFFFFF)
+        /** 面板展开时内部内容的微视差位移与拖尾时长 */
+        const val CONTENT_PARALLAX_DP = 12
+        const val PARALLAX_TAIL_MS = 50L
+        /** 侧栏内侧 1px 纵向羽化分隔线：满白渐变 + 画笔 alpha 调亮，脉冲期零 Shader 重建 */
+        const val EDGE_DIVIDER_BASE_ALPHA = 0x26
+        const val EDGE_DIVIDER_PEAK_ALPHA = 0x78
+        const val DIVIDER_PULSE_MS = 180L
+        val EDGE_DIVIDER_COLORS = intArrayOf(0x00FFFFFF, 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF)
         val EDGE_DIVIDER_STOPS = floatArrayOf(0f, 0.12f, 0.88f, 1f)
     }
 }
