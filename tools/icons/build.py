@@ -15,6 +15,9 @@
 import argparse
 import math
 import pathlib
+import shutil
+import subprocess
+import tempfile
 
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
@@ -57,15 +60,19 @@ BANNER_DP = (160, 90)
 # 官方要求 xhdpi 必须有；再给一份 xxxhdpi，桌面放大显示时不糊，
 # 中间的密度由系统从这两张里挑合适的一张缩放。
 BANNER_DENSITIES = ("xhdpi", "xxxhdpi")
-# ZenTV 字标本身就是应用名，居中摆在纯黑底板上，左右各留 20dp（远宽于官方 10dp 安全边）。
-LOGO_IN_BANNER = 0.75
+# ZenTV 字标本身就是应用名，占宽 65%（对齐流媒体横幅留白比，左右各留 28dp 安全边）。
+LOGO_IN_BANNER = 0.65
 
 # ---- 应用商店要的图（Play 商店：图标 512×512，电视横幅 1280×720）----
 STORE_ICON_PX = 512
 STORE_BANNER_PX = (1280, 720)
 
-# 底色：自适应图标的背景层、旧版图标和横幅的底板，纯黑
+# 底色：自适应图标的背景层与旧版图标底板，纯黑
 BACKGROUND_RGB = (0, 0, 0)
+# 电视横幅底板：纯平深曜石底色 + 四周 1px 微高光内框，深色电视桌面卡片边界清晰且保持 VP8L 高效游程压缩
+BANNER_BG_RGB = (0x10, 0x12, 0x16)
+BANNER_BORDER_RGB = (0x22, 0x25, 0x2C)
+BANNER_DARK_CLAMP = 16 / 255.0
 
 # 桌面小图标的清晰度微调（保留原柔和渐变立体字标风格，补偿大幅缩小后的对比度损失）
 ICON_SATURATION = 1.15
@@ -73,8 +80,15 @@ ICON_BRIGHTNESS = 1.03
 ICON_SHARPEN_PERCENT = 70
 BANNER_SHARPEN_PERCENT = 45
 
-# res 下的位图存什么格式，--png 改成 png
+# 母版去噪：仅对不透明字标内部（alpha >= 0.95，即 >= 242/255）做轻度归一化高斯平滑，保留外缘 alpha 锐度
+MASTER_DENOISE_ALPHA = 0.95
+MASTER_DENOISE_SIGMA = 1.2
+# 抑制 2× Lanczos 降采样在字标外侧产生的微弱正旁瓣振铃（< 4/255），同时保持边缘顺滑抗锯齿
+ALPHA_RINGING_FLOOR = 4 / 255.0
+
+# res 下的位图存什么格式，--png 改成 png；有 cwebp 时用近无损 VP8L（4:4:4 无色度抽样，maxΔ <= 1/255）
 FORMAT = "webp"
+WEBP_NEAR_LOSSLESS = 80
 
 # 抠图：黑底 JPEG 杂点最亮不超过 7，字标本体亮度在 220 以上。
 # 在低阈值到高阈值之间做线性软边缘，保留抗锯齿过渡，不留暗边也不生硬。
@@ -87,11 +101,71 @@ EXTRACT_MIN_RUN = 8
 MASTER_LOGO_PX = 960
 
 
+def _gaussian_blur_2d(arr, sigma):
+    """可分离二维浮点高斯模糊（边缘复制填充），用于母版内部归一化去噪。"""
+    radius = max(1, math.ceil(3.0 * sigma))
+    xs = np.arange(-radius, radius + 1, dtype=np.float32)
+    kernel = np.exp(-0.5 * (xs / sigma) ** 2)
+    kernel /= kernel.sum()
+
+    pad_x = np.pad(arr, ((0, 0), (radius, radius)) + ((0, 0),) * (arr.ndim - 2), mode="edge")
+    mid = np.zeros_like(arr, dtype=np.float32)
+    for idx, weight in enumerate(kernel):
+        mid += weight * pad_x[:, idx : idx + arr.shape[1]]
+
+    pad_y = np.pad(mid, ((radius, radius), (0, 0)) + ((0, 0),) * (arr.ndim - 2), mode="edge")
+    out = np.zeros_like(arr, dtype=np.float32)
+    for idx, weight in enumerate(kernel):
+        out += weight * pad_y[idx : idx + arr.shape[0], :]
+    return out
+
+
+def _bleed_rgb(rgb, alpha, threshold=0.05, passes=6):
+    """将有效字标边缘色向透明区外扩若干像素，使直通 RGB 锐化时不产生黑边/灰边光晕。"""
+    valid = alpha > threshold
+    out = rgb.copy()
+    height, width = valid.shape
+    for _ in range(passes):
+        if valid.all():
+            break
+        acc = np.zeros_like(out)
+        count = np.zeros((height, width), dtype=np.float32)
+        pad_rgb = np.pad(out, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        pad_valid = np.pad(valid.astype(np.float32), ((1, 1), (1, 1)), mode="constant", constant_values=0.0)
+        for dy in (0, 1, 2):
+            for dx in (0, 1, 2):
+                if dy == 1 and dx == 1:
+                    continue
+                neighbor = pad_valid[dy : dy + height, dx : dx + width]
+                acc += pad_rgb[dy : dy + height, dx : dx + width] * neighbor[..., None]
+                count += neighbor
+        fill = (~valid) & (count > 0.0)
+        if not fill.any():
+            break
+        out[fill] = acc[fill] / count[fill, None]
+        valid = valid | fill
+    return out
+
+
+def composite_over(straight_rgb, alpha, background_rgb):
+    """将直通 RGB 按 alpha 合成到指定纯色底板上。"""
+    bg = np.asarray(background_rgb, np.float32) / 255.0
+    return straight_rgb * alpha[..., None] + bg * (1.0 - alpha[..., None])
+
+
 def load_master_image():
-    """加载母版并抚平笔画内部倒角阴影处的轻微半透凹陷，同时保留外缘平滑抗锯齿。"""
+    """加载母版：对 alpha >= 0.95 内部 RGB 做归一化平滑去 JPG 块噪，并抚平笔画倒角轻微半透凹陷。"""
     rgba = np.asarray(Image.open(MASTER).convert("RGBA")).astype(np.float32) / 255.0
     rgb = rgba[..., :3]
-    alpha = np.clip((rgba[..., 3] - 0.02) / 0.90, 0.0, 1.0)
+    raw_alpha = rgba[..., 3]
+    interior = raw_alpha >= MASTER_DENOISE_ALPHA
+    if MASTER_DENOISE_SIGMA > 0.0 and interior.any():
+        weight = interior.astype(np.float32)
+        num = _gaussian_blur_2d(rgb * weight[..., None], MASTER_DENOISE_SIGMA)
+        den = _gaussian_blur_2d(weight, MASTER_DENOISE_SIGMA)
+        smoothed = np.where(den[..., None] > 1e-6, num / np.maximum(den[..., None], 1e-6), rgb)
+        rgb = np.where(interior[..., None], smoothed, rgb)
+    alpha = np.clip((raw_alpha - 0.02) / 0.90, 0.0, 1.0)
     out = np.dstack([np.clip(rgb * 255.0, 0, 255), np.clip(alpha * 255.0, 0, 255)]).round().astype(np.uint8)
     return Image.fromarray(out, "RGBA")
 
@@ -160,8 +234,9 @@ def place_area(premul, alpha, size, rect):
 
 def render_centered_logo(master, size, logo_width_px, sharpen_percent=0, saturation=1.0, brightness=1.0):
     """
-    2× 超采样 + Lanczos 重采样把母版居中放到 size = (宽, 高) 的纯黑画布上。
-    返回 (黑底上的预乘 RGB 浮点数组 高×宽×3, alpha 浮点数组 高×宽)。
+    2× 超采样 + Lanczos 重采样把母版居中放到 size = (宽, 高) 透明画布上。
+    先外扩边缘色再对缩放后的直通字标 RGB 做调色与锐化，避免 unpremultiply 产生浅灰光晕。
+    返回 (直通 RGB 浮点数组 高×宽×3, alpha 浮点数组 高×宽)。
     """
     width, height = size
     aspect = master.width / master.height
@@ -170,29 +245,31 @@ def render_centered_logo(master, size, logo_width_px, sharpen_percent=0, saturat
     lh = max(1, round(lw / aspect))
     resized = master.resize((lw, lh), Image.Resampling.LANCZOS)
 
-    bg = Image.new("RGBA", (ss_w, ss_h), (*BACKGROUND_RGB, 255))
+    canvas = Image.new("RGBA", (ss_w, ss_h), (0, 0, 0, 0))
     x0 = (ss_w - lw) // 2
     y0 = (ss_h - lh) // 2
-    bg.alpha_composite(resized, (x0, y0))
+    canvas.paste(resized, (x0, y0))
+    down = canvas.resize((width, height), Image.Resampling.LANCZOS)
 
-    rgb_img = bg.convert("RGB")
+    arr = np.asarray(down).astype(np.float32) / 255.0
+    rgb = arr[..., :3]
+    alpha = arr[..., 3]
+    if ALPHA_RINGING_FLOOR > 0.0:
+        alpha = np.where(alpha < ALPHA_RINGING_FLOOR, 0.0, (alpha - ALPHA_RINGING_FLOOR) / (1.0 - ALPHA_RINGING_FLOOR))
+
+    bled = _bleed_rgb(rgb, alpha)
+    rgb_img = Image.fromarray(np.clip(np.round(bled * 255.0), 0, 255).astype(np.uint8), "RGB")
     if saturation != 1.0:
         rgb_img = ImageEnhance.Color(rgb_img).enhance(saturation)
     if brightness != 1.0:
         rgb_img = ImageEnhance.Brightness(rgb_img).enhance(brightness)
-    rgb_img = rgb_img.resize((width, height), Image.Resampling.LANCZOS)
     if sharpen_percent > 0:
         radius = 0.9 if min(width, height) <= 256 else 1.0
         rgb_img = rgb_img.filter(ImageFilter.UnsharpMask(radius=radius, percent=sharpen_percent, threshold=2))
 
-    alpha_canvas = Image.new("L", (ss_w, ss_h), 0)
-    alpha_canvas.paste(resized.getchannel("A"), (x0, y0))
-    alpha_img = alpha_canvas.resize((width, height), Image.Resampling.LANCZOS)
-
-    return (
-        np.asarray(rgb_img).astype(np.float32) / 255.0,
-        np.asarray(alpha_img).astype(np.float32) / 255.0,
-    )
+    straight = np.asarray(rgb_img).astype(np.float32) / 255.0
+    straight[alpha <= 0.0] = 0.0
+    return straight, alpha
 
 
 def unpremultiply(color, alpha):
@@ -210,7 +287,8 @@ def res(folder, name):
 def save(path, rgb, alpha=None):
     """
     存 8 位位图，后缀是 .webp 还是 .png 就存哪种，返回 (路径, 字节数)。
-    WebP 使用无损编码（lossless=True）：不做 4:2:0 色度抽样，细笔画和彩色边缘完全不发虚。
+    WebP 优先用 cwebp -z 9 -near_lossless 80（保持 VP8L 4:4:4 无色度抽样，maxΔ <= 1/255），
+    环境缺少 cwebp 时回退到 Pillow 无损 WebP。
     """
     encoding = path.suffix.lstrip(".")
     data = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
@@ -222,7 +300,27 @@ def save(path, rgb, alpha=None):
     path.with_suffix(".png" if encoding == "webp" else ".webp").unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     if encoding == "webp":
-        image.save(path, "WEBP", lossless=True, quality=100, method=6)
+        cwebp = shutil.which("cwebp")
+        if cwebp is not None:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp_png = pathlib.Path(tmp_dir) / "input.png"
+                image.save(tmp_png, "PNG")
+                subprocess.run(
+                    [
+                        cwebp,
+                        "-quiet",
+                        "-z",
+                        "9",
+                        "-near_lossless",
+                        str(WEBP_NEAR_LOSSLESS),
+                        str(tmp_png),
+                        "-o",
+                        str(path),
+                    ],
+                    check=True,
+                )
+        else:
+            image.save(path, "WEBP", lossless=True, quality=100, method=6)
     else:
         image.save(path, optimize=True)
     return path, path.stat().st_size
@@ -237,8 +335,8 @@ def squircle(size, extent_px, curve, samples=12):
 
 
 def banner_canvas(master, size):
-    """电视横幅：ZenTV 字标居中，纯黑底板。返回不透明 RGB。"""
-    color, _ = render_centered_logo(
+    """电视横幅：纯平深曜石底色 #101216 + 四周 1px #22252C 微高光内框 + 居中 ZenTV 字标。返回不透明 RGB。"""
+    straight, alpha = render_centered_logo(
         master,
         size,
         LOGO_IN_BANNER * size[0],
@@ -246,7 +344,17 @@ def banner_canvas(master, size):
         saturation=1.08,
         brightness=1.02,
     )
-    return color
+    canvas = composite_over(straight, alpha, BANNER_BG_RGB)
+    bg = np.asarray(BANNER_BG_RGB, np.float32) / 255.0
+    dark_noise = (alpha > 0.0) & (canvas.max(axis=2) < BANNER_DARK_CLAMP)
+    canvas[dark_noise] = bg
+
+    border = np.asarray(BANNER_BORDER_RGB, np.float32) / 255.0
+    canvas[0, :] = border
+    canvas[-1, :] = border
+    canvas[:, 0] = border
+    canvas[:, -1] = border
+    return canvas
 
 
 def check_safe_zone(aspect):
@@ -277,9 +385,9 @@ def build(master):
     remove_legacy_density_duplicates()
     files = []
 
-    # 自适应图标前景层与单色层：单份 432px 无损 WebP 放 drawable-nodpi
+    # 自适应图标前景层与单色层：单份 432px VP8L WebP 放 drawable-nodpi
     viewport_px = ADAPTIVE_PX * VIEWPORT_DP / ADAPTIVE_DP
-    color, a = render_centered_logo(
+    straight, a = render_centered_logo(
         master,
         (ADAPTIVE_PX, ADAPTIVE_PX),
         LOGO_IN_VIEWPORT * viewport_px,
@@ -287,12 +395,14 @@ def build(master):
         saturation=ICON_SATURATION,
         brightness=ICON_BRIGHTNESS,
     )
-    files.append(save(res("drawable-nodpi", "ic_launcher_foreground"), unpremultiply(color, a), a))
-    files.append(save(res("drawable-nodpi", "ic_launcher_monochrome"), np.ones_like(color), a))
+    mono = np.ones_like(straight)
+    mono[a <= 0.0] = 0.0
+    files.append(save(res("drawable-nodpi", "ic_launcher_foreground"), straight, a))
+    files.append(save(res("drawable-nodpi", "ic_launcher_monochrome"), mono, a))
 
-    # 旧版图标：单份 256px 无损 WebP 放 mipmap-nodpi，避免老电视桌面把低密度小图拉糊
+    # 旧版图标：单份 256px VP8L WebP 放 mipmap-nodpi，避免老电视桌面把低密度小图拉糊
     tile_px = LEGACY_PX * TILE_DP / LEGACY_DP
-    color, _ = render_centered_logo(
+    straight, a = render_centered_logo(
         master,
         (LEGACY_PX, LEGACY_PX),
         LOGO_IN_VIEWPORT * tile_px,
@@ -300,6 +410,7 @@ def build(master):
         saturation=ICON_SATURATION,
         brightness=ICON_BRIGHTNESS,
     )
+    color = composite_over(straight, a, BACKGROUND_RGB)
     files.append(save(res("mipmap-nodpi", "ic_launcher"), color, squircle(LEGACY_PX, tile_px, TILE_CURVE)))
 
     # 电视横幅：保留 xhdpi（官方要求）与 xxxhdpi
@@ -341,7 +452,6 @@ def preview(master):
         saturation=ICON_SATURATION,
         brightness=ICON_BRIGHTNESS,
     )
-    color = unpremultiply(color, a)
 
     def over(background, mask):
         rgb = np.array(background, np.float32) / 255
@@ -380,7 +490,7 @@ def store(master):
     """design/store/：Play 商店的图标（512×512，铺满，圆角由商店自己加）和电视横幅（1280×720）。商店只收 PNG。"""
     out = ROOT / "design" / "store"
     side = STORE_ICON_PX
-    color, _ = render_centered_logo(
+    straight, a = render_centered_logo(
         master,
         (side, side),
         LOGO_IN_VIEWPORT * side,
@@ -388,6 +498,7 @@ def store(master):
         saturation=1.08,
         brightness=1.02,
     )
+    color = composite_over(straight, a, BACKGROUND_RGB)
     save(out / "icon-512.png", color, np.ones((side, side), np.float32))
 
     width, height = STORE_BANNER_PX

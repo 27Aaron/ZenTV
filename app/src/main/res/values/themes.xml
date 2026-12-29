@@ -2,6 +2,8 @@
 <resources>
     <style name="Base.Theme.Player" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#000000</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
         <item name="android:colorAccent">#FF4D4F</item>
     </style>
 
