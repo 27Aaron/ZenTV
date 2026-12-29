@@ -49,6 +49,9 @@ internal class GuidePanel(
         onVisibilityChanged = onVisibilityChanged,
         onDragProgress = onDragProgress,
         onDragCanceled = onDragCanceled,
+        shouldYieldHorizontalSwipe = { rawX, rawY, dx ->
+            selectOnTap && catchupPanel.shouldConsumeHorizontalSwipe(rawX, rawY, dx)
+        },
     )
 
     val view: View

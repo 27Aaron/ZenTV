@@ -31,6 +31,8 @@ internal class EdgeDrawerPanel(
     private val onVisibilityChanged: (Boolean) -> Unit,
     private val onDragProgress: (Float) -> Unit,
     private val onDragCanceled: () -> Unit,
+    /** 面板内子视图是否优先消费本次横向滑动（如节目单按天横滑）；返回真时抽屉让出本次手势不抢收起 */
+    private val shouldYieldHorizontalSwipe: (rawX: Float, rawY: Float, dx: Float) -> Boolean = { _, _, _ -> false },
 ) : FrameLayout(context) {
 
     enum class Edge {
@@ -339,28 +341,39 @@ internal class EdgeDrawerPanel(
 
                 MotionEvent.ACTION_MOVE -> {
                     track(ev)
-                    if (!decided) {
-                        val dx = ev.rawX - downX
-                        val dy = ev.rawY - downY
-                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
-                            decided = true
-                            swiping = dx * closedSign > 0f && abs(dx) > abs(dy) * SWIPE_DOMINANCE
-                            if (swiping) {
-                                resetContentParallax()
-                                translationX = clampTranslation(startTranslation + dx, width.toFloat())
-                                reportDrag()
-                                return true
-                            }
-                        }
-                    }
-                    if (swiping) return true
+                    if (maybeStartSwipe(ev)) return true
                 }
             }
             return false
         }
 
+        private fun maybeStartSwipe(ev: MotionEvent): Boolean {
+            if (swiping) return true
+            if (decided) return false
+            val dx = ev.rawX - downX
+            val dy = ev.rawY - downY
+            if (abs(dx) <= touchSlop && abs(dy) <= touchSlop) return false
+            decided = true
+            swiping = dx * closedSign > 0f &&
+                abs(dx) > abs(dy) * SWIPE_DOMINANCE &&
+                !shouldYieldHorizontalSwipe(downX, downY, dx)
+            if (swiping) {
+                resetContentParallax()
+                translationX = clampTranslation(startTranslation + dx, width.toFloat())
+                reportDrag()
+            }
+            return swiping
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(ev: MotionEvent): Boolean {
-            if (!swiping) return super.onTouchEvent(ev)
+            if (!swiping) {
+                if (ev.actionMasked == MotionEvent.ACTION_MOVE) {
+                    track(ev)
+                    if (maybeStartSwipe(ev)) return true
+                }
+                return super.onTouchEvent(ev)
+            }
             track(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {

@@ -64,4 +64,18 @@ class CatchupPanelTest {
         assertEquals(4, CatchupPanel.findAdjacentPlayableDay(hasSelectable, currentDayIndex = 2, delta = 1))
         assertEquals(-1, CatchupPanel.findAdjacentPlayableDay(hasSelectable, currentDayIndex = 4, delta = 1))
     }
+
+    @Test
+    fun shouldCommitDaySwipeCommitsOnDistanceOrMatchingFling() {
+        // 宽度 300px（20% = 60px），甩动阈值 800px/s
+        assertEquals(true, CatchupPanel.shouldCommitDaySwipe(dxPx = 65f, velocityXPx = 0f, widthPx = 300, flingThresholdPx = 800f))
+        assertEquals(true, CatchupPanel.shouldCommitDaySwipe(dxPx = -65f, velocityXPx = 0f, widthPx = 300, flingThresholdPx = 800f))
+        // 距离不够但同向快甩：提交
+        assertEquals(true, CatchupPanel.shouldCommitDaySwipe(dxPx = 28f, velocityXPx = 900f, widthPx = 300, flingThresholdPx = 800f))
+        assertEquals(true, CatchupPanel.shouldCommitDaySwipe(dxPx = -28f, velocityXPx = -900f, widthPx = 300, flingThresholdPx = 800f))
+        // 距离不够且反向甩回（用户反悔）：取消
+        assertEquals(false, CatchupPanel.shouldCommitDaySwipe(dxPx = 28f, velocityXPx = -900f, widthPx = 300, flingThresholdPx = 800f))
+        // 距离与速度都不足：取消
+        assertEquals(false, CatchupPanel.shouldCommitDaySwipe(dxPx = 25f, velocityXPx = 200f, widthPx = 300, flingThresholdPx = 800f))
+    }
 }

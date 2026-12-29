@@ -1,5 +1,6 @@
 package com.zentv.app
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,7 +14,10 @@ import android.text.SpannedString
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.AbsListView
 import android.widget.BaseAdapter
@@ -26,6 +30,7 @@ import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.ProgramGuide
 import java.util.Calendar
 import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /**
@@ -42,68 +47,59 @@ internal class CatchupPanel(
 ) {
 
     private val selectOnTap = !context.isTv()
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val measurePaint = Paint()
+    private val screenLocScratch = IntArray(2)
     private val liveRowTitle: CharSequence = SpannableStringBuilder("● 回到直播").apply {
         setSpan(ForegroundColorSpan(BRAND_RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }.let(::SpannedString)
 
-    private sealed class Entry {
-        class DayHeader(
-            val label: CharSequence,
-            val isFirst: Boolean,
-        ) : Entry()
-
-        class ProgramRow(
-            val program: CatchupProgram?,
-            /** 顶部的「回到直播」快捷行 */
-            val isLiveRow: Boolean,
-            /** 缓存所属日期 key（供左右键按天跳转直接复用，不再重复建 Calendar）；直播行为 null */
-            val dayKey: Long?,
-            /** 格式化好的开播时刻（如 19:00 或「现在」） */
-            val clockText: String,
-            /** 预排版标题（含混排光学对齐），滚动复用 getView 零锁零排版分配 */
-            val titleText: CharSequence,
-            /** 光标能不能停在这一行、点下去有没有反应 */
-            var selectable: Boolean = true,
-            /** 当前正在看的那档（回看中那档，或直播时的正在播档） */
-            var active: Boolean = false,
-            var status: String = "",
-        ) : Entry() {
-            fun syncState(
-                channelPlayable: Boolean,
-                now: Long,
-                watching: CatchupProgram?,
-                onAir: CatchupProgram?,
-            ) {
-                if (isLiveRow) {
-                    active = false
-                    return
-                }
-                val p = program ?: return
-                val future = p.startAt > now
-                val playable = channelPlayable && p.playable && !future
-                val isWatching = watching != null && p.startAt == watching.startAt
-                val isOnAir = onAir != null && p.startAt == onAir.startAt
-                selectable = playable
-                active = if (watching != null) isWatching else isOnAir
-                status = when {
-                    isWatching -> WATCHING_TEXT
-                    isOnAir -> ON_AIR_TEXT
-                    !playable && !future -> UNPLAYABLE_TEXT
-                    else -> ""
-                }
+    private class ProgramRow(
+        val program: CatchupProgram?,
+        /** 顶部的「回到直播」快捷行 */
+        val isLiveRow: Boolean,
+        /** 格式化好的开播时刻（如 19:00 或「现在」） */
+        val clockText: String,
+        /** 预排版标题（含混排光学对齐），滚动复用 getView 零锁零排版分配 */
+        val titleText: CharSequence,
+        /** 光标能不能停在这一行、点下去有没有反应 */
+        var selectable: Boolean = true,
+        /** 当前正在看的那档（回看中那档，或直播时的正在播档） */
+        var active: Boolean = false,
+        var status: String = "",
+    ) {
+        fun syncState(
+            channelPlayable: Boolean,
+            now: Long,
+            watching: CatchupProgram?,
+            onAir: CatchupProgram?,
+        ) {
+            if (isLiveRow) {
+                active = false
+                return
+            }
+            val p = program ?: return
+            val future = p.startAt > now
+            val playable = channelPlayable && p.playable && !future
+            val isWatching = watching != null && p.startAt == watching.startAt
+            val isOnAir = onAir != null && p.startAt == onAir.startAt
+            selectable = playable
+            active = if (watching != null) isWatching else isOnAir
+            status = when {
+                isWatching -> WATCHING_TEXT
+                isOnAir -> ON_AIR_TEXT
+                !playable && !future -> UNPLAYABLE_TEXT
+                else -> ""
             }
         }
     }
 
-    /** 电视端按天分页的节目桶：顶部固定日期栏展示当前天，左右键直接翻页、上下键触边自动跨天 */
+    /** 双端统一的按天分页节目桶：顶部固定日期栏展示当前天，电视用左右键、手机用左右滑或点箭头翻天 */
     private class DayBucket(
         val dayKey: Long,
         val label: CharSequence,
-        val rows: ArrayList<Entry.ProgramRow> = ArrayList(),
+        val rows: ArrayList<ProgramRow> = ArrayList(),
     )
-
-    private class HeaderHolder(val labelView: TextView)
 
     private class RowHolder(
         val root: LinearLayout,
@@ -112,7 +108,7 @@ internal class CatchupPanel(
         val titleView: TextView,
         val playingBars: PlayingBarsView,
         val statusView: TextView,
-        var boundRow: Entry.ProgramRow? = null,
+        var boundRow: ProgramRow? = null,
         var appliedCompact: Boolean = false,
     )
 
@@ -150,66 +146,73 @@ internal class CatchupPanel(
 
     private val mediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
-    private val tvDayLabelView: TextView? = if (!selectOnTap) {
-        context.singleLineText(TV_DAY_BAR_TEXT_SP, TV_DAY_BAR_TEXT_COLOR, ellipsizeEnd = true).apply {
-            typeface = mediumTypeface
-            letterSpacing = 0.02f
-        }
-    } else {
-        null
+    private val dayLabelView = context.singleLineText(
+        dayBarTextSp(),
+        DAY_BAR_TEXT_COLOR,
+        ellipsizeEnd = true,
+    ).apply {
+        typeface = mediumTypeface
+        letterSpacing = 0.02f
     }
 
-    private val tvDayPrevArrow: TextView? = if (!selectOnTap) {
-        context.singleLineText(TV_DAY_ARROW_SP, TV_DAY_ARROW_DISABLED_COLOR).apply {
-            text = "◀"
-        }
-    } else {
-        null
-    }
+    private val dayPrevArrow = createDayArrow("◀", delta = -1)
 
-    private val tvDayNextArrow: TextView? = if (!selectOnTap) {
-        context.singleLineText(TV_DAY_ARROW_SP, TV_DAY_ARROW_DISABLED_COLOR).apply {
-            text = "▶"
-        }
-    } else {
-        null
-    }
+    private val dayNextArrow = createDayArrow("▶", delta = 1)
 
-    /** 电视端常驻在列表顶部的当前日期栏：清晰标出具体哪天，并在右侧以亮暗箭头提示左右键可翻方向 */
-    private val tvDayBar: LinearLayout? = if (!selectOnTap) {
-        LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
+    /** 双端常驻在列表顶部的当前日期栏：清晰标出具体哪天，并在右侧以亮暗箭头提示/触控切换方向 */
+    private val dayBar = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+        if (selectOnTap) {
+            // 手机端左右箭头自带 10dp 水平热区内边距，右侧 padding 归零使「▶」视觉右缘精准对齐下方行内边距
+            setPadding(
+                context.dp(ROW_H_PADDING_DP),
+                0,
+                0,
+                context.dp(PHONE_DAY_BAR_BOTTOM_PADDING_DP),
+            )
+        } else {
             setPadding(
                 context.dp(ROW_H_PADDING_DP),
                 context.dp(TV_DAY_BAR_TOP_PADDING_DP),
                 context.dp(ROW_H_PADDING_DP),
                 context.dp(TV_DAY_BAR_BOTTOM_PADDING_DP),
             )
-            tvDayLabelView?.let { label ->
-                addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            tvDayPrevArrow?.let { prev ->
-                addView(
-                    prev,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = context.dp(10)
-                    },
+        }
+        addView(dayLabelView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(
+            dayPrevArrow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (!selectOnTap) marginStart = context.dp(10)
+            },
+        )
+        addView(
+            dayNextArrow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (!selectOnTap) marginStart = context.dp(TV_DAY_ARROW_GAP_DP)
+            },
+        )
+    }
+
+    private fun createDayArrow(glyph: String, delta: Int): TextView =
+        context.singleLineText(DAY_ARROW_SP, DAY_ARROW_DISABLED_COLOR).apply {
+            text = glyph
+            isFocusable = false
+            if (selectOnTap) {
+                setPadding(
+                    context.dp(ROW_H_PADDING_DP),
+                    context.dp(PHONE_DAY_ARROW_V_PAD_DP),
+                    context.dp(ROW_H_PADDING_DP),
+                    context.dp(PHONE_DAY_ARROW_V_PAD_DP),
                 )
-            }
-            tvDayNextArrow?.let { next ->
-                addView(
-                    next,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = context.dp(TV_DAY_ARROW_GAP_DP)
-                    },
-                )
+                attachTouchPressScale(0.86f)
+                isClickable = false
+                setOnClickListener {
+                    if (stepDay(delta)) hapticTick()
+                }
             }
         }
-    } else {
-        null
-    }
 
     private val headerView = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -225,7 +228,13 @@ internal class CatchupPanel(
                 0,
                 context.dp(HEADER_ACTION_V_PAD_DP),
                 context.dp(HEADER_ACTION_H_PAD_DP),
+                context.dp(PHONE_HEADER_BOTTOM_PADDING_DP),
+            )
+            headerLiveAction?.setPadding(
+                context.dp(HEADER_ACTION_H_PAD_DP),
                 context.dp(HEADER_ACTION_V_PAD_DP),
+                context.dp(HEADER_ACTION_H_PAD_DP),
+                context.dp(PHONE_HEADER_BOTTOM_PADDING_DP),
             )
         } else {
             setPadding(
@@ -248,7 +257,7 @@ internal class CatchupPanel(
         visibility = View.GONE
     }
 
-    private val entries = ArrayList<Entry>()
+    private val entries = ArrayList<ProgramRow>()
     private val dayBuckets = ArrayList<DayBucket>()
     private var activeDayIndex = -1
     private var focusedIndex = -1
@@ -263,25 +272,17 @@ internal class CatchupPanel(
     private val listAdapter = object : BaseAdapter() {
         override fun getCount(): Int = entries.size
 
-        override fun getItem(position: Int): Entry = entries[position]
+        override fun getItem(position: Int): ProgramRow = entries[position]
 
         override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getViewTypeCount(): Int = 2
-
-        override fun getItemViewType(position: Int): Int =
-            if (entries[position] is Entry.DayHeader) TYPE_HEADER else TYPE_ROW
 
         override fun areAllItemsEnabled(): Boolean = false
 
         override fun isEnabled(position: Int): Boolean =
-            (entries.getOrNull(position) as? Entry.ProgramRow)?.selectable == true
+            entries.getOrNull(position)?.selectable == true
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-            when (val entry = entries[position]) {
-                is Entry.DayHeader -> bindHeaderView(convertView, entry)
-                is Entry.ProgramRow -> bindProgramRowView(convertView, entry, position)
-            }
+            bindProgramRowView(convertView, entries[position], position)
     }
 
     private val listView = ListView(context).apply {
@@ -295,7 +296,7 @@ internal class CatchupPanel(
         clipToPadding = false
         setPadding(
             0,
-            context.dp(if (selectOnTap) 0 else TV_LIST_TOP_PADDING_DP),
+            context.dp(LIST_TOP_PADDING_DP),
             0,
             context.dp(CONTENT_BOTTOM_PADDING_DP),
         )
@@ -336,6 +337,174 @@ internal class CatchupPanel(
         )
     }
 
+    /** 手机端包住「日期栏 + 节目列表」的横向切天容器：有相邻天时跟手阻尼横拉切换，到最早天再右滑自动交还外层抽屉收起 */
+    private val daySwipeContainer = object : LinearLayout(context) {
+        private var downX = 0f
+        private var downY = 0f
+        private var decided = false
+        private var swiping = false
+        private var swipeDelta = 0
+        private var canStepSwipe = false
+        private var tracker: VelocityTracker? = null
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            if (!selectOnTap || !isVisible || dayBuckets.isEmpty() || listView.visibility != View.VISIBLE) {
+                return false
+            }
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    decided = false
+                    swiping = false
+                    swipeDelta = 0
+                    canStepSwipe = false
+                    recycleTracker()
+                    tracker = VelocityTracker.obtain()
+                    track(ev)
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    track(ev)
+                    if (maybeStartSwipe(ev)) return true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    recycleTracker()
+                }
+            }
+            return false
+        }
+
+        private fun maybeStartSwipe(ev: MotionEvent): Boolean {
+            if (swiping) return true
+            if (decided) return false
+            val dx = ev.rawX - downX
+            val dy = ev.rawY - downY
+            if (abs(dx) <= touchSlop && abs(dy) <= touchSlop) return false
+            decided = true
+            if (abs(dx) > abs(dy) * DAY_SWIPE_DOMINANCE) {
+                val delta = if (dx > 0f) -1 else 1
+                val canStep = findAdjacentPlayableDayIndex(delta) >= 0
+                // 右滑且已到最早一天：不拦截，交还外层 EdgeDrawerPanel 跟手右滑收起面板
+                if (dx > 0f && !canStep) {
+                    recycleTracker()
+                    return false
+                }
+                swiping = true
+                swipeDelta = delta
+                canStepSwipe = canStep
+                parent?.requestDisallowInterceptTouchEvent(true)
+                listView.animate().cancel()
+                dayLabelView.animate().cancel()
+                applyDragOffset(dx)
+                return true
+            }
+            return false
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (!selectOnTap || !isVisible || dayBuckets.isEmpty() || listView.visibility != View.VISIBLE) {
+                return super.onTouchEvent(ev)
+            }
+            if (!swiping) {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> return true
+                    MotionEvent.ACTION_MOVE -> {
+                        track(ev)
+                        if (maybeStartSwipe(ev)) return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endDrag()
+                }
+                return super.onTouchEvent(ev)
+            }
+            track(ev)
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downX
+                    val delta = if (dx > 0f) -1 else 1
+                    if (dx != 0f && delta != swipeDelta) {
+                        swipeDelta = delta
+                        canStepSwipe = findAdjacentPlayableDayIndex(delta) >= 0
+                    }
+                    applyDragOffset(dx)
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    val dx = ev.rawX - downX
+                    tracker?.computeCurrentVelocity(1000)
+                    val velocityX = tracker?.xVelocity ?: 0f
+                    val flingPx = DAY_SWIPE_FLING_VELOCITY_DP * resources.displayMetrics.density
+                    val commit = canStepSwipe &&
+                        shouldCommitDaySwipe(dxPx = dx, velocityXPx = velocityX, widthPx = width, flingThresholdPx = flingPx)
+                    endDrag()
+                    if (commit) {
+                        val targetDay = findAdjacentPlayableDayIndex(swipeDelta)
+                        if (targetDay >= 0) {
+                            hapticTick()
+                            switchDay(targetDayIndex = targetDay, focusLastSelectable = false, animateDelta = swipeDelta)
+                        } else {
+                            snapBackDayDrag()
+                        }
+                    } else {
+                        snapBackDayDrag()
+                    }
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    endDrag()
+                    snapBackDayDrag()
+                }
+            }
+            return true
+        }
+
+        override fun onDetachedFromWindow() {
+            endDrag()
+            super.onDetachedFromWindow()
+        }
+
+        private fun applyDragOffset(dx: Float) {
+            if (canStepSwipe) {
+                val maxShift = width.toFloat().coerceAtLeast(1f) * 0.45f
+                listView.translationX = (dx * DAY_SWIPE_DAMPING).coerceIn(-maxShift, maxShift)
+                listView.alpha = (1f - abs(dx) / (width.toFloat().coerceAtLeast(1f) * 2.2f)).coerceIn(DAY_FLIP_START_ALPHA, 1f)
+                dayLabelView.translationX = (dx * DAY_LABEL_DRAG_DAMPING).coerceIn(-maxShift * 0.4f, maxShift * 0.4f)
+            } else {
+                val maxBounce = context.dp(DAY_SWIPE_EDGE_BOUNCE_DP).toFloat()
+                listView.translationX = (dx * DAY_SWIPE_EDGE_DAMPING).coerceIn(-maxBounce, maxBounce)
+                listView.alpha = 1f
+                dayLabelView.translationX = listView.translationX * 0.5f
+            }
+        }
+
+        private fun track(ev: MotionEvent) {
+            val copy = MotionEvent.obtain(ev)
+            copy.setLocation(ev.rawX, ev.rawY)
+            tracker?.addMovement(copy)
+            copy.recycle()
+        }
+
+        private fun endDrag() {
+            swiping = false
+            decided = false
+            recycleTracker()
+        }
+
+        private fun recycleTracker() {
+            tracker?.recycle()
+            tracker = null
+        }
+    }.apply {
+        orientation = LinearLayout.VERTICAL
+        addView(
+            dayBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        addView(bodyHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
     private val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
@@ -343,16 +512,23 @@ internal class CatchupPanel(
             headerView,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        tvDayBar?.let { bar ->
-            addView(
-                bar,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-        }
-        addView(bodyHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(daySwipeContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     val view: View get() = root
+
+    /** 手机端判断外层右侧抽屉是否应让出本次横向滑动给节目单切天；标题栏区域始终留给抽屉右滑收起 */
+    fun shouldConsumeHorizontalSwipe(rawX: Float, rawY: Float, dx: Float): Boolean {
+        if (!selectOnTap || !isVisible || dayBuckets.isEmpty() || listView.visibility != View.VISIBLE) return false
+        daySwipeContainer.getLocationOnScreen(screenLocScratch)
+        val left = screenLocScratch[0].toFloat()
+        val top = screenLocScratch[1].toFloat()
+        if (rawX < left || rawX > left + daySwipeContainer.width || rawY < top || rawY > top + daySwipeContainer.height) {
+            return false
+        }
+        val delta = if (dx > 0f) -1 else 1
+        return findAdjacentPlayableDayIndex(delta) >= 0
+    }
 
     fun setVisible(visible: Boolean) {
         isVisible = visible
@@ -367,6 +543,7 @@ internal class CatchupPanel(
     fun setCompact(isCompact: Boolean) {
         if (compact == isCompact) return
         compact = isCompact
+        dayLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, dayBarTextSp())
         for (i in 0 until listView.childCount) {
             val holder = listView.getChildAt(i).tag as? RowHolder ?: continue
             applyHolderDensity(holder)
@@ -389,7 +566,7 @@ internal class CatchupPanel(
         entries.clear()
         dayBuckets.clear()
         activeDayIndex = -1
-        tvDayBar?.visibility = View.GONE
+        dayBar.visibility = View.GONE
         boundPid = null
         boundGuide = null
         focusedIndex = -1
@@ -400,21 +577,32 @@ internal class CatchupPanel(
         listView.animate().cancel()
         listView.translationX = 0f
         listView.alpha = 1f
-        tvDayLabelView?.let { label ->
-            label.animate().cancel()
-            label.translationX = 0f
-            label.alpha = 1f
-        }
-        tvDayPrevArrow?.let { arrow ->
-            arrow.animate().cancel()
-            arrow.scaleX = 1f
-            arrow.scaleY = 1f
-        }
-        tvDayNextArrow?.let { arrow ->
-            arrow.animate().cancel()
-            arrow.scaleX = 1f
-            arrow.scaleY = 1f
-        }
+        dayLabelView.animate().cancel()
+        dayLabelView.translationX = 0f
+        dayLabelView.alpha = 1f
+        dayPrevArrow.animate().cancel()
+        dayPrevArrow.scaleX = 1f
+        dayPrevArrow.scaleY = 1f
+        dayNextArrow.animate().cancel()
+        dayNextArrow.scaleX = 1f
+        dayNextArrow.scaleY = 1f
+    }
+
+    private fun snapBackDayDrag() {
+        listView.animate().cancel()
+        listView.animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(DAY_SWIPE_SNAP_BACK_MS)
+            .setInterpolator(Motion.FLUID_SPRING)
+            .start()
+        dayLabelView.animate().cancel()
+        dayLabelView.animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(DAY_SWIPE_SNAP_BACK_MS)
+            .setInterpolator(Motion.FLUID_SPRING)
+            .start()
     }
 
     /** 打开页面还没数据时 */
@@ -436,7 +624,7 @@ internal class CatchupPanel(
         focusedIndex = -1
         activeDayIndex = -1
         dayBuckets.clear()
-        tvDayBar?.visibility = View.GONE
+        dayBar.visibility = View.GONE
         if (entries.isNotEmpty()) {
             entries.clear()
             listAdapter.notifyDataSetChanged()
@@ -476,14 +664,14 @@ internal class CatchupPanel(
 
         // 同一频道同一份节目单、只切了回看档位（例如手机上连点不同节目或重新展开面板）：就地改状态和样式，
         // 不拆装整张列表
-        if (sameChannel && boundGuide === guide && hasLiveRow == wantLiveRow && entries.isNotEmpty()) {
+        if (sameChannel && boundGuide === guide && hasLiveRow == wantLiveRow && dayBuckets.isNotEmpty()) {
             updateExistingRows(guide, now, watching, onAir, resetFocus = resetFocus, scrollToFocus = scrollToFocus)
             return
         }
 
         val wasEmpty = entries.isEmpty()
         val prevFocusedStartAt = if (sameChannel && !resetFocus) {
-            (entries.getOrNull(focusedIndex) as? Entry.ProgramRow)?.program?.startAt
+            entries.getOrNull(focusedIndex)?.program?.startAt
         } else {
             null
         }
@@ -500,79 +688,48 @@ internal class CatchupPanel(
         entries.clear()
         dayBuckets.clear()
         activeDayIndex = -1
-        if (selectOnTap) {
-            entries.ensureCapacity(guide.programs.size + 10)
-            var lastDayKey = Long.MIN_VALUE
-            for (program in guide.programs) {
-                cal.timeInMillis = program.startAt * 1000L
-                val key = calendarDayKey(cal)
-                if (key != lastDayKey) {
-                    entries.add(
-                        Entry.DayHeader(
-                            label = Typography.format(formatDayLabel(cal, key, todayKey, yesterdayKey)),
-                            isFirst = entries.isEmpty(),
-                        ),
-                    )
-                    lastDayKey = key
-                }
-                entries.add(
-                    Entry.ProgramRow(
-                        program = program,
-                        isLiveRow = false,
-                        dayKey = key,
-                        clockText = ChannelDrawer.formatClock(program.startAt, tzOffsetMs),
-                        titleText = Typography.format(program.title),
-                    ).apply {
-                        syncState(guide.channelPlayable, now, watching, onAir)
-                    },
-                )
-            }
-            focusedIndex = resolveInitialFocus(watching, prevFocusedStartAt, onAir)
-        } else {
-            var liveRowInserted = false
-            var currentBucket: DayBucket? = null
-            for (program in guide.programs) {
-                cal.timeInMillis = program.startAt * 1000L
-                val key = calendarDayKey(cal)
-                val bucket = if (currentBucket != null && currentBucket.dayKey == key) {
-                    currentBucket
-                } else {
-                    DayBucket(
-                        dayKey = key,
-                        label = Typography.format(formatDayLabel(cal, key, todayKey, yesterdayKey)),
-                    ).also {
-                        dayBuckets.add(it)
-                        currentBucket = it
-                    }
-                }
-                val row = Entry.ProgramRow(
-                    program = program,
-                    isLiveRow = false,
+        var liveRowInserted = false
+        var currentBucket: DayBucket? = null
+        for (program in guide.programs) {
+            cal.timeInMillis = program.startAt * 1000L
+            val key = calendarDayKey(cal)
+            val bucket = if (currentBucket != null && currentBucket.dayKey == key) {
+                currentBucket
+            } else {
+                DayBucket(
                     dayKey = key,
-                    clockText = ChannelDrawer.formatClock(program.startAt, tzOffsetMs),
-                    titleText = Typography.format(program.title),
-                ).apply {
-                    syncState(guide.channelPlayable, now, watching, onAir)
-                }
-                bucket.rows.add(row)
-                if (wantLiveRow && !liveRowInserted && onAir != null && program.startAt == onAir.startAt) {
-                    bucket.rows.add(buildLiveRow())
-                    liveRowInserted = true
+                    label = Typography.format(formatDayLabel(cal, key, todayKey, yesterdayKey)),
+                ).also {
+                    dayBuckets.add(it)
+                    currentBucket = it
                 }
             }
-            if (wantLiveRow && !liveRowInserted && dayBuckets.isNotEmpty()) {
-                val targetBucket = dayBuckets.lastOrNull { b -> b.rows.any { it.selectable } } ?: dayBuckets.last()
-                val insertAt = targetBucket.rows.indexOfLast { it.selectable } + 1
-                targetBucket.rows.add(insertAt, buildLiveRow())
+            val row = ProgramRow(
+                program = program,
+                isLiveRow = false,
+                clockText = ChannelDrawer.formatClock(program.startAt, tzOffsetMs),
+                titleText = Typography.format(program.title),
+            ).apply {
+                syncState(guide.channelPlayable, now, watching, onAir)
             }
-            val (dayIdx, rowIdx) = resolveInitialTvFocus(watching, prevFocusedStartAt, onAir)
-            activeDayIndex = dayIdx
-            if (dayIdx in dayBuckets.indices) {
-                entries.addAll(dayBuckets[dayIdx].rows)
+            bucket.rows.add(row)
+            if (wantLiveRow && !liveRowInserted && onAir != null && program.startAt == onAir.startAt) {
+                bucket.rows.add(buildLiveRow())
+                liveRowInserted = true
             }
-            focusedIndex = rowIdx
-            syncTvDayBar(animateDelta = 0)
         }
+        if (wantLiveRow && !liveRowInserted && dayBuckets.isNotEmpty()) {
+            val targetBucket = dayBuckets.lastOrNull { b -> b.rows.any { it.selectable } } ?: dayBuckets.last()
+            val insertAt = targetBucket.rows.indexOfLast { it.selectable } + 1
+            targetBucket.rows.add(insertAt, buildLiveRow())
+        }
+        val (dayIdx, rowIdx) = resolveInitialFocus(watching, prevFocusedStartAt, onAir)
+        activeDayIndex = dayIdx
+        if (dayIdx in dayBuckets.indices) {
+            entries.addAll(dayBuckets[dayIdx].rows)
+        }
+        focusedIndex = rowIdx
+        syncDayBar(animateDelta = 0)
 
         tipView.visibility = View.GONE
         listView.visibility = View.VISIBLE
@@ -589,10 +746,9 @@ internal class CatchupPanel(
         }
     }
 
-    private fun buildLiveRow(): Entry.ProgramRow = Entry.ProgramRow(
+    private fun buildLiveRow(): ProgramRow = ProgramRow(
         program = null,
         isLiveRow = true,
-        dayKey = null,
         clockText = "现在",
         titleText = liveRowTitle,
     )
@@ -605,49 +761,40 @@ internal class CatchupPanel(
         resetFocus: Boolean,
         scrollToFocus: Boolean,
     ) {
-        if (!selectOnTap) {
-            for (bucket in dayBuckets) {
-                for (row in bucket.rows) {
-                    row.syncState(guide.channelPlayable, now, watching, onAir)
-                }
+        for (bucket in dayBuckets) {
+            for (row in bucket.rows) {
+                row.syncState(guide.channelPlayable, now, watching, onAir)
             }
-            val currentRowValid = (entries.getOrNull(focusedIndex) as? Entry.ProgramRow)?.selectable == true
-            if (resetFocus || !currentRowValid) {
-                val (dayIdx, rowIdx) = resolveInitialTvFocus(watching, prevFocusedStartAt = null, onAir = onAir)
-                val dayChanged = dayIdx != activeDayIndex
-                activeDayIndex = dayIdx
-                focusedIndex = rowIdx
-                if (dayChanged) {
-                    entries.clear()
-                    if (dayIdx in dayBuckets.indices) {
-                        entries.addAll(dayBuckets[dayIdx].rows)
-                    }
-                    listAdapter.notifyDataSetChanged()
-                } else {
-                    refreshVisibleRows()
+        }
+        val currentRowValid = entries.getOrNull(focusedIndex)?.selectable == true
+        if (resetFocus || !currentRowValid) {
+            val (dayIdx, rowIdx) = resolveInitialFocus(watching, prevFocusedStartAt = null, onAir = onAir)
+            val dayChanged = dayIdx != activeDayIndex
+            activeDayIndex = dayIdx
+            focusedIndex = rowIdx
+            if (dayChanged) {
+                entries.clear()
+                if (dayIdx in dayBuckets.indices) {
+                    entries.addAll(dayBuckets[dayIdx].rows)
                 }
-                syncTvDayBar(animateDelta = 0)
-                requestScrollToFocused(smooth = false, scrollMode = SCROLL_CENTER)
+                listAdapter.notifyDataSetChanged()
             } else {
                 refreshVisibleRows()
-                syncTvDayBar(animateDelta = 0)
             }
-            return
-        }
-        for (entry in entries) {
-            (entry as? Entry.ProgramRow)?.syncState(guide.channelPlayable, now, watching, onAir)
-        }
-        val currentRowValid = (entries.getOrNull(focusedIndex) as? Entry.ProgramRow)?.selectable == true
-        if (resetFocus || !currentRowValid) {
-            focusedIndex = resolveInitialFocus(watching, prevFocusedStartAt = null, onAir = onAir)
-        }
-        refreshVisibleRows()
-        if (scrollToFocus) {
-            requestScrollToFocused(smooth = false, scrollMode = SCROLL_CENTER)
+            syncDayBar(animateDelta = 0)
+            if (scrollToFocus || dayChanged || !selectOnTap) {
+                requestScrollToFocused(smooth = false, scrollMode = SCROLL_CENTER)
+            }
+        } else {
+            refreshVisibleRows()
+            syncDayBar(animateDelta = 0)
+            if (scrollToFocus) {
+                requestScrollToFocused(smooth = false, scrollMode = SCROLL_CENTER)
+            }
         }
     }
 
-    private fun resolveInitialTvFocus(
+    private fun resolveInitialFocus(
         watching: CatchupProgram?,
         prevFocusedStartAt: Long?,
         onAir: CatchupProgram?,
@@ -673,32 +820,7 @@ internal class CatchupPanel(
         return if (dayBuckets.isNotEmpty()) (dayBuckets.lastIndex to -1) else (-1 to -1)
     }
 
-    private fun resolveInitialFocus(
-        watching: CatchupProgram?,
-        prevFocusedStartAt: Long?,
-        onAir: CatchupProgram?,
-    ): Int {
-        fun indexOfStartAt(startAt: Long): Int = entries.indexOfFirst {
-            it is Entry.ProgramRow && it.program?.startAt == startAt && it.selectable
-        }
-        if (prevFocusedStartAt != null) {
-            val idx = indexOfStartAt(prevFocusedStartAt)
-            if (idx >= 0) return idx
-        }
-        if (watching != null) {
-            val idx = indexOfStartAt(watching.startAt)
-            if (idx >= 0) return idx
-        }
-        if (onAir != null) {
-            val idx = indexOfStartAt(onAir.startAt)
-            if (idx >= 0) return idx
-        }
-        val lastPlayable = entries.indexOfLast { it is Entry.ProgramRow && it.selectable && !it.isLiveRow }
-        if (lastPlayable >= 0) return lastPlayable
-        return entries.indexOfFirst { it is Entry.ProgramRow && it.selectable }
-    }
-
-    /** 上下键：跳到上一个/下一个可选行；电视端触到当天头尾时自动平滑跨天，到 7 天尽头停住不循环 */
+    /** 上下键：跳到上一个/下一个可选行；触到当天头尾时自动平滑跨天，到 7 天尽头停住不循环 */
     fun step(delta: Int) {
         if (entries.isEmpty() || delta == 0) return
         var index = if (focusedIndex in entries.indices) {
@@ -709,49 +831,31 @@ internal class CatchupPanel(
         while (true) {
             index += delta
             if (index !in entries.indices) {
-                if (!selectOnTap) {
-                    val nextDay = findAdjacentPlayableDayIndex(delta)
-                    if (nextDay >= 0) {
-                        switchTvDay(
-                            targetDayIndex = nextDay,
-                            focusLastSelectable = delta < 0,
-                            animateDelta = delta,
-                        )
-                    }
+                val nextDay = findAdjacentPlayableDayIndex(delta)
+                if (nextDay >= 0) {
+                    switchDay(
+                        targetDayIndex = nextDay,
+                        focusLastSelectable = delta < 0,
+                        animateDelta = delta,
+                    )
                 }
                 return
             }
-            val row = entries[index] as? Entry.ProgramRow
-            if (row != null && row.selectable) break
+            if (entries[index].selectable) break
         }
         setFocus(index, smooth = true, scrollMode = SCROLL_CENTER)
     }
 
     /**
-     * 左右键：跳到上一天/下一天的第一档可选节目。列表按时间升序，[delta] 为负往更早的日期走。
+     * 按天跳转：切到上一天（[delta] < 0）或下一天（[delta] > 0）的第一档可选节目。
      * 跳过整天没有可选节目的日期，到头就停在原地。
      * @return 是否成功跳到了另一天；已经在尽头或无可跳日期时返回 false
      */
     fun stepDay(delta: Int): Boolean {
         if (delta == 0) return false
-        if (!selectOnTap) {
-            val targetDay = findAdjacentPlayableDayIndex(delta)
-            if (targetDay < 0) return false
-            switchTvDay(targetDayIndex = targetDay, focusLastSelectable = false, animateDelta = delta)
-            return true
-        }
-        val current = entries.getOrNull(focusedIndex) as? Entry.ProgramRow ?: return false
-        val currentKey = current.dayKey ?: dayKeyFor(ProgramGuide.nowSec(), TimeZone.getDefault())
-        val target = findDayStepTarget(
-            size = entries.size,
-            currentKey = currentKey,
-            delta = delta,
-            isSelectable = { (entries[it] as? Entry.ProgramRow)?.selectable == true },
-            dayKeyAt = { (entries[it] as? Entry.ProgramRow)?.dayKey },
-        )
-        if (target < 0) return false
-        setFocus(target, smooth = false, scrollMode = SCROLL_TOP)
-        animateDayFlip(delta)
+        val targetDay = findAdjacentPlayableDayIndex(delta)
+        if (targetDay < 0) return false
+        switchDay(targetDayIndex = targetDay, focusLastSelectable = false, animateDelta = delta)
         return true
     }
 
@@ -763,7 +867,7 @@ internal class CatchupPanel(
             hasSelectable = { idx -> dayBuckets[idx].rows.any { it.selectable } },
         )
 
-    private fun switchTvDay(targetDayIndex: Int, focusLastSelectable: Boolean, animateDelta: Int) {
+    private fun switchDay(targetDayIndex: Int, focusLastSelectable: Boolean, animateDelta: Int) {
         if (targetDayIndex !in dayBuckets.indices) return
         activeDayIndex = targetDayIndex
         val bucket = dayBuckets[targetDayIndex]
@@ -775,55 +879,62 @@ internal class CatchupPanel(
             bucket.rows.indexOfFirst { it.selectable }
         }
         listAdapter.notifyDataSetChanged()
-        syncTvDayBar(animateDelta = animateDelta)
+        syncDayBar(animateDelta = animateDelta)
         val scrollMode = if (focusLastSelectable) SCROLL_BOTTOM else SCROLL_TOP
         requestScrollToFocused(smooth = false, scrollMode = scrollMode)
         animateDayFlip(animateDelta)
     }
 
-    private fun syncTvDayBar(animateDelta: Int) {
-        val bar = tvDayBar ?: return
+    private fun syncDayBar(animateDelta: Int) {
         val bucket = dayBuckets.getOrNull(activeDayIndex)
         if (bucket == null) {
-            bar.visibility = View.GONE
+            dayBar.visibility = View.GONE
             return
         }
-        bar.visibility = View.VISIBLE
-        tvDayLabelView?.text = bucket.label
+        dayBar.visibility = View.VISIBLE
+        dayLabelView.text = bucket.label
         val hasPrev = findAdjacentPlayableDayIndex(-1) >= 0
         val hasNext = findAdjacentPlayableDayIndex(1) >= 0
-        tvDayPrevArrow?.setTextColor(if (hasPrev) TV_DAY_ARROW_ENABLED_COLOR else TV_DAY_ARROW_DISABLED_COLOR)
-        tvDayNextArrow?.setTextColor(if (hasNext) TV_DAY_ARROW_ENABLED_COLOR else TV_DAY_ARROW_DISABLED_COLOR)
+        dayPrevArrow.setTextColor(if (hasPrev) DAY_ARROW_ENABLED_COLOR else DAY_ARROW_DISABLED_COLOR)
+        dayNextArrow.setTextColor(if (hasNext) DAY_ARROW_ENABLED_COLOR else DAY_ARROW_DISABLED_COLOR)
+        if (selectOnTap) {
+            dayPrevArrow.isClickable = hasPrev
+            dayNextArrow.isClickable = hasNext
+            if (!hasPrev) {
+                dayPrevArrow.scaleX = 1f
+                dayPrevArrow.scaleY = 1f
+            }
+            if (!hasNext) {
+                dayNextArrow.scaleX = 1f
+                dayNextArrow.scaleY = 1f
+            }
+        }
         if (animateDelta != 0) {
-            animateTvDayBar(animateDelta)
+            animateDayBar(animateDelta)
         }
     }
 
-    private fun animateTvDayBar(delta: Int) {
-        tvDayLabelView?.let { label ->
-            label.animate().cancel()
-            val shift = (if (delta > 0) 1 else -1) * context.dp(TV_DAY_LABEL_SHIFT_DP).toFloat()
-            label.translationX = shift
-            label.alpha = DAY_FLIP_START_ALPHA
-            label.animate()
-                .translationX(0f)
-                .alpha(1f)
-                .setDuration(DAY_FLIP_MS)
-                .setInterpolator(Motion.FLUID_OUT)
-                .start()
-        }
-        val arrow = if (delta < 0) tvDayPrevArrow else tvDayNextArrow
-        arrow?.let { view ->
-            view.animate().cancel()
-            view.scaleX = TV_DAY_ARROW_PULSE_SCALE
-            view.scaleY = TV_DAY_ARROW_PULSE_SCALE
-            view.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(DAY_FLIP_MS)
-                .setInterpolator(Motion.FLUID_SPRING)
-                .start()
-        }
+    private fun animateDayBar(delta: Int) {
+        dayLabelView.animate().cancel()
+        val shift = (if (delta > 0) 1 else -1) * context.dp(DAY_LABEL_SHIFT_DP).toFloat()
+        dayLabelView.translationX = shift
+        dayLabelView.alpha = DAY_FLIP_START_ALPHA
+        dayLabelView.animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(DAY_FLIP_MS)
+            .setInterpolator(Motion.FLUID_OUT)
+            .start()
+        val arrow = if (delta < 0) dayPrevArrow else dayNextArrow
+        arrow.animate().cancel()
+        arrow.scaleX = DAY_ARROW_PULSE_SCALE
+        arrow.scaleY = DAY_ARROW_PULSE_SCALE
+        arrow.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(DAY_FLIP_MS)
+            .setInterpolator(Motion.FLUID_SPRING)
+            .start()
     }
 
     private fun animateDayFlip(delta: Int) {
@@ -841,12 +952,12 @@ internal class CatchupPanel(
 
     /** 确定键/点击：直播行回到直播，节目行从片头开始回看；不可选行没有反应 */
     fun selectFocused() {
-        val row = entries.getOrNull(focusedIndex) as? Entry.ProgramRow ?: return
+        val row = entries.getOrNull(focusedIndex) ?: return
         if (!row.selectable) return
         activateRow(row)
     }
 
-    private fun activateRow(row: Entry.ProgramRow) {
+    private fun activateRow(row: ProgramRow) {
         if (!row.selectable) return
         if (row.isLiveRow) {
             onLiveSelected()
@@ -886,22 +997,7 @@ internal class CatchupPanel(
         headerLiveAction?.visibility = if (selectOnTap && inCatchup) View.VISIBLE else View.GONE
     }
 
-    private fun bindHeaderView(convertView: View?, entry: Entry.DayHeader): View {
-        val holder = (convertView?.tag as? HeaderHolder) ?: createHeaderView()
-        holder.labelView.text = entry.label
-        val topPad = context.dp(if (entry.isFirst) FIRST_DAY_TOP_PADDING_DP else DAY_TOP_PADDING_DP)
-        if (holder.labelView.paddingTop != topPad) {
-            holder.labelView.setPadding(
-                context.dp(ROW_H_PADDING_DP),
-                topPad,
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(DAY_BOTTOM_PADDING_DP),
-            )
-        }
-        return holder.labelView
-    }
-
-    private fun bindProgramRowView(convertView: View?, row: Entry.ProgramRow, position: Int): View {
+    private fun bindProgramRowView(convertView: View?, row: ProgramRow, position: Int): View {
         val holder = (convertView?.tag as? RowHolder) ?: createRowView()
         if (holder.appliedCompact != compact) {
             applyHolderDensity(holder)
@@ -927,7 +1023,7 @@ internal class CatchupPanel(
      *   与选台滚轮、设置页保持完全一致的两色语义；
      * - 手机：没有遥控光标，正在看的行红字加粗 + 音浪，其余白字 / 暗灰。
      */
-    private fun applyRowStyle(holder: RowHolder, row: Entry.ProgramRow, focused: Boolean) {
+    private fun applyRowStyle(holder: RowHolder, row: ProgramRow, focused: Boolean) {
         holder.focusBg?.alpha = if (focused) 255 else 0
 
         val bold = if (selectOnTap) row.active || row.isLiveRow else focused || row.isLiveRow
@@ -968,7 +1064,7 @@ internal class CatchupPanel(
         val childIndex = position - listView.firstVisiblePosition
         if (childIndex !in 0 until listView.childCount) return
         val holder = listView.getChildAt(childIndex).tag as? RowHolder ?: return
-        val row = entries[position] as? Entry.ProgramRow ?: return
+        val row = entries[position]
         holder.statusView.text = row.status
         holder.statusView.visibility = if (row.status.isEmpty()) View.GONE else View.VISIBLE
         holder.root.isClickable = row.selectable
@@ -986,7 +1082,7 @@ internal class CatchupPanel(
         val first = listView.firstVisiblePosition
         for (i in 0 until listView.childCount) {
             val holder = listView.getChildAt(i).tag as? RowHolder ?: continue
-            val row = entries.getOrNull(first + i) as? Entry.ProgramRow ?: continue
+            val row = entries.getOrNull(first + i) ?: continue
             holder.playingBars.setRunning(isVisible && row.active)
         }
     }
@@ -1005,7 +1101,7 @@ internal class CatchupPanel(
             return
         }
         if (scrollMode == SCROLL_TOP) {
-            listView.setSelectionFromTop(focusedIndex, context.dp(if (selectOnTap) 4 else TV_LIST_TOP_PADDING_DP))
+            listView.setSelectionFromTop(focusedIndex, context.dp(LIST_TOP_PADDING_DP))
             return
         }
         if (scrollMode == SCROLL_BOTTOM) {
@@ -1038,17 +1134,10 @@ internal class CatchupPanel(
         return context.dp(40)
     }
 
-    private fun createHeaderView(): HeaderHolder {
-        val tv = context.panelSectionHeader(ROW_H_PADDING_DP, DAY_TOP_PADDING_DP, DAY_BOTTOM_PADDING_DP).apply {
-            if (!selectOnTap) setTextSize(TypedValue.COMPLEX_UNIT_SP, TV_SECTION_TEXT_SP)
-            layoutParams = AbsListView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        }
-        val holder = HeaderHolder(tv)
-        tv.tag = holder
-        return holder
+    private fun dayBarTextSp(): Float = when {
+        !selectOnTap -> TV_DAY_BAR_TEXT_SP
+        compact -> COMPACT_DAY_BAR_TEXT_SP
+        else -> PHONE_DAY_BAR_TEXT_SP
     }
 
     private fun timeTextSp(): Float = when {
@@ -1169,28 +1258,36 @@ internal class CatchupPanel(
     }
 
     internal companion object {
-        private const val TYPE_HEADER = 0
-        private const val TYPE_ROW = 1
         private const val SCROLL_CENTER = 0
         private const val SCROLL_TOP = 1
         private const val SCROLL_BOTTOM = -1
         private const val EDGE_FADE_DP = 24
         private const val FOCUS_SCROLL_MS = 120
         private const val DAY_FLIP_SHIFT_DP = 14
-        private const val TV_DAY_LABEL_SHIFT_DP = 10
+        private const val DAY_LABEL_SHIFT_DP = 10
         private const val DAY_FLIP_START_ALPHA = 0.65f
         private const val DAY_FLIP_MS = 180L
-        private const val TV_DAY_ARROW_PULSE_SCALE = 1.22f
+        private const val DAY_SWIPE_SNAP_BACK_MS = 160L
+        private const val DAY_ARROW_PULSE_SCALE = 1.22f
+        private const val DAY_SWIPE_DOMINANCE = 1.15f
+        private const val DAY_SWIPE_COMMIT_FRACTION = 0.2f
+        private const val DAY_SWIPE_FLING_VELOCITY_DP = 320f
+        private const val DAY_SWIPE_DAMPING = 0.45f
+        private const val DAY_LABEL_DRAG_DAMPING = 0.2f
+        private const val DAY_SWIPE_EDGE_DAMPING = 0.14f
+        private const val DAY_SWIPE_EDGE_BOUNCE_DP = 12
         private const val WATCHING_TEXT = "回看中"
         private const val ON_AIR_TEXT = "正在播"
         private const val UNPLAYABLE_TEXT = "不可回看"
         private const val SECTION_TEXT_SP = 13f
         private const val TV_SECTION_TEXT_SP = 14f
         private const val TV_DAY_BAR_TEXT_SP = 15f
-        private const val TV_DAY_BAR_TEXT_COLOR = 0xFFEBEBEB.toInt()
-        private const val TV_DAY_ARROW_SP = 11.5f
-        private const val TV_DAY_ARROW_ENABLED_COLOR = 0xCCFFFFFF.toInt()
-        private const val TV_DAY_ARROW_DISABLED_COLOR = 0x2EFFFFFF
+        private const val PHONE_DAY_BAR_TEXT_SP = 14f
+        private const val COMPACT_DAY_BAR_TEXT_SP = 13f
+        private const val DAY_BAR_TEXT_COLOR = 0xFFEBEBEB.toInt()
+        private const val DAY_ARROW_SP = 11.5f
+        private const val DAY_ARROW_ENABLED_COLOR = 0xCCFFFFFF.toInt()
+        private const val DAY_ARROW_DISABLED_COLOR = 0x2EFFFFFF
         private const val TV_DAY_ARROW_GAP_DP = 12
         private const val TIME_TEXT_SP = 13f
         private const val TV_TIME_TEXT_SP = 14f
@@ -1203,9 +1300,12 @@ internal class CatchupPanel(
         private const val COMPACT_STATUS_TEXT_SP = 11f
         private const val HEADER_TOP_PADDING_DP = 4
         private const val TV_HEADER_BOTTOM_PADDING_DP = 4
+        private const val PHONE_HEADER_BOTTOM_PADDING_DP = 4
         private const val TV_DAY_BAR_TOP_PADDING_DP = 4
         private const val TV_DAY_BAR_BOTTOM_PADDING_DP = 10
-        private const val TV_LIST_TOP_PADDING_DP = 4
+        private const val PHONE_DAY_BAR_BOTTOM_PADDING_DP = 2
+        private const val PHONE_DAY_ARROW_V_PAD_DP = 8
+        private const val LIST_TOP_PADDING_DP = 4
         private const val HEADER_ACTION_H_PAD_DP = 6
         private const val HEADER_ACTION_V_PAD_DP = 8
         private const val ROW_H_PADDING_DP = 10
@@ -1215,14 +1315,23 @@ internal class CatchupPanel(
         private const val TV_TIME_COL_WIDTH_DP = 48
         private const val COMPACT_TIME_COL_WIDTH_DP = 40
         private const val PLAYING_BARS_SIZE_DP = 12
-        private const val FIRST_DAY_TOP_PADDING_DP = 6
-        private const val DAY_TOP_PADDING_DP = 14
-        private const val DAY_BOTTOM_PADDING_DP = 4
         private const val CONTENT_BOTTOM_PADDING_DP = 14
         private const val TIME_FOCUSED = 0xFFD9D9D9.toInt()
         private const val TEXT_MAIN = 0xD9FFFFFF.toInt()
         private const val TEXT_FOCUSED = Color.WHITE
         private val WEEK_DAY_NAMES = arrayOf("日", "一", "二", "三", "四", "五", "六")
+
+        /** 手机端横滑切天提交判定：拖过宽度 20% 或同向甩动速度达标即切换 */
+        internal fun shouldCommitDaySwipe(
+            dxPx: Float,
+            velocityXPx: Float,
+            widthPx: Int,
+            flingThresholdPx: Float,
+        ): Boolean {
+            if (dxPx == 0f || widthPx <= 0) return false
+            if (abs(dxPx) >= widthPx * DAY_SWIPE_COMMIT_FRACTION) return true
+            return dxPx * velocityXPx > 0f && abs(velocityXPx) >= flingThresholdPx
+        }
 
         private fun calendarDayKey(calendar: Calendar): Long =
             calendar.get(Calendar.YEAR) * 1000L + calendar.get(Calendar.DAY_OF_YEAR)
