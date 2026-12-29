@@ -1,7 +1,14 @@
 package com.zentv.app.update
 
+import android.content.pm.PackageInstaller
+import com.sun.net.httpserver.HttpServer
+import com.zentv.app.data.Http
+import java.io.File
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -154,5 +161,220 @@ class UpdateReleaseTest {
         // 失败只走 10 分钟单调退避，不憋 6 小时
         assertTrue(UpdateManager.shouldSkipDueCheck(0L, 1_000_000L, 50_000L, 50_000L + tenMinutes - 1L))
         assertFalse(UpdateManager.shouldSkipDueCheck(0L, 1_000_000L, 50_000L, 50_000L + tenMinutes))
+    }
+
+    @Test
+    fun semVerOrdersStableAbovePrereleaseAndIgnoresBuildMetadata() {
+        assertTrue(SemVer.isNewer("0.6.4", "0.6.4-beta"))
+        assertFalse(SemVer.isNewer("0.6.4-beta", "0.6.4"))
+        assertTrue(SemVer.compare("0.6.4-tampered", "0.6.4") < 0)
+        assertTrue(SemVer.compare("0.6.4-", "0.6.4") < 0)
+        assertEquals(0, SemVer.compare("0.6.4+2026-12-29", "0.6.4"))
+        assertEquals(0, SemVer.compare("  V0.6.4  ", "v0.6.4"))
+        assertTrue(SemVer.compare("0.6.4-alpha", "0.6.4-beta") < 0)
+        assertTrue(SemVer.compare("0.6.4-beta.2", "0.6.4-beta.10") < 0)
+        assertTrue(SemVer.compare("0.6.4-1", "0.6.4-alpha") < 0)
+        assertTrue(SemVer.compare("0.6.4-beta", "0.6.4-beta.1") < 0)
+        assertEquals(0, SemVer.compare("0.6.4-beta", "0.6.4-beta"))
+        assertNotNull(UpdateReleaseParser.parse(releaseJson, "0.6.4-beta", InstalledVariant.ARM64))
+    }
+
+    @Test
+    fun apkVerifierMatchesSingleMultiAndRotatedSigners() {
+        assertTrue(ApkVerifier.signersMatch(setOf("A"), setOf("A")))
+        assertFalse(ApkVerifier.signersMatch(setOf("B"), setOf("A")))
+        assertFalse(ApkVerifier.signersMatch(emptySet<String>(), setOf("A")))
+        assertFalse(ApkVerifier.signersMatch(setOf("A"), emptySet()))
+
+        // 多签必须证书集合完全相等，仅部分交集或单/多签混用都必须拒收
+        assertTrue(ApkVerifier.signersMatch(setOf("A", "B"), setOf("A", "B")))
+        assertFalse(ApkVerifier.signersMatch(setOf("A", "C"), setOf("A", "B")))
+        assertFalse(ApkVerifier.signersMatch(setOf("A"), setOf("A", "B")))
+        assertFalse(ApkVerifier.signersMatch(setOf("A", "B"), setOf("A")))
+
+        // 单签证书轮换（以及 API 28 archive 退回旧证书对上已装轮换历史）
+        assertTrue(
+            ApkVerifier.signersMatch(
+                archiveSigners = setOf("B"),
+                installedSigners = setOf("A"),
+                archiveHistory = setOf("A", "B"),
+                installedHistory = setOf("A"),
+            ),
+        )
+        assertTrue(
+            ApkVerifier.signersMatch(
+                archiveSigners = setOf("A"),
+                installedSigners = setOf("B"),
+                archiveHistory = setOf("A"),
+                installedHistory = setOf("A", "B"),
+            ),
+        )
+        assertFalse(
+            ApkVerifier.signersMatch(
+                archiveSigners = setOf("C"),
+                installedSigners = setOf("B"),
+                archiveHistory = setOf("C"),
+                installedHistory = setOf("A", "B"),
+            ),
+        )
+    }
+
+    @Test
+    fun apkVerifierSha256ProducesLowercaseHex() {
+        val emptyFile = File.createTempFile("zentv-sha-empty", ".tmp")
+        val abcFile = File.createTempFile("zentv-sha-abc", ".tmp")
+        try {
+            abcFile.writeText("abc")
+            assertEquals(
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                ApkVerifier.sha256(emptyFile),
+            )
+            assertEquals(
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                ApkVerifier.sha256(abcFile),
+            )
+        } finally {
+            emptyFile.delete()
+            abcFile.delete()
+        }
+    }
+
+    @Test
+    fun checkNowClearsStalePendingStateWhenCacheEvicted() {
+        val missingApk = File(System.getProperty("java.io.tmpdir"), "zentv-missing-${System.nanoTime()}.apk")
+        try {
+            setUpdateField("state", UpdateManager.State.ReadyToInstall("0.7.4"))
+            setUpdateField("pendingApk", missingApk)
+            setUpdateField("activeSessionId", 42)
+            atomicFlag("downloading").set(false)
+            atomicFlag("installing").set(false)
+
+            // 缓存包被回收后按确定进入 checkNow：必须解除 ReadyToInstall 死锁并清空陈旧引用
+            UpdateManager.activate()
+            assertEquals(UpdateManager.State.Idle, UpdateManager.current)
+            assertNull(getUpdateField("pendingApk"))
+            assertFalse(UpdateManager.isActiveSession(42))
+
+            // PermissionRequired 下同样允许手动 checkNow 解除挂起态
+            setUpdateField("state", UpdateManager.State.PermissionRequired)
+            setUpdateField("pendingApk", missingApk)
+            setUpdateField("activeSessionId", 43)
+            UpdateManager.checkNow()
+            assertEquals(UpdateManager.State.Idle, UpdateManager.current)
+            assertNull(getUpdateField("pendingApk"))
+            assertFalse(UpdateManager.isActiveSession(43))
+
+            // 真正正在下载或提交安装会话期间，checkNow 绝不破坏状态
+            setUpdateField("state", UpdateManager.State.ReadyToInstall("0.7.4"))
+            setUpdateField("activeSessionId", 44)
+            atomicFlag("installing").set(true)
+            UpdateManager.checkNow()
+            assertEquals(UpdateManager.State.ReadyToInstall("0.7.4"), UpdateManager.current)
+            assertTrue(UpdateManager.isActiveSession(44))
+        } finally {
+            resetUpdateManager()
+        }
+    }
+
+    @Test
+    fun takePendingApkOrClearDropsEvictedFileAndKeepsExistingFile() {
+        val realApk = File.createTempFile("zentv-pending", ".apk")
+        val missingApk = File(System.getProperty("java.io.tmpdir"), "zentv-evicted-${System.nanoTime()}.apk")
+        try {
+            setUpdateField("pendingApk", realApk)
+            assertEquals(realApk, UpdateManager.takePendingApkOrClear())
+
+            setUpdateField("pendingApk", missingApk)
+            assertNull(UpdateManager.takePendingApkOrClear())
+            assertNull(getUpdateField("pendingApk"))
+        } finally {
+            realApk.delete()
+            resetUpdateManager()
+        }
+    }
+
+    @Test
+    fun installResultIgnoresStaleAndDuplicateSessionIds() {
+        try {
+            setUpdateField("state", UpdateManager.State.ReadyToInstall("0.7.4"))
+            setUpdateField("activeSessionId", 100)
+
+            // 旧会话或非法 id 的迟到广播不能冲掉当前安装状态
+            UpdateManager.onInstallResult(99, PackageInstaller.STATUS_FAILURE_ABORTED, "old")
+            UpdateManager.onInstallResult(UpdateManager.INVALID_SESSION_ID, PackageInstaller.STATUS_FAILURE, null)
+            assertEquals(UpdateManager.State.ReadyToInstall("0.7.4"), UpdateManager.current)
+            assertTrue(UpdateManager.isActiveSession(100))
+
+            // 匹配当前会话 id 才更新状态并清掉 activeSessionId
+            UpdateManager.onInstallResult(100, PackageInstaller.STATUS_FAILURE_ABORTED, null)
+            assertEquals(UpdateManager.State.Failed("已取消更新"), UpdateManager.current)
+            assertFalse(UpdateManager.isActiveSession(100))
+
+            // 同一会话重复广播不再覆盖后续状态
+            setUpdateField("state", UpdateManager.State.Idle)
+            UpdateManager.onInstallResult(100, PackageInstaller.STATUS_FAILURE, null)
+            assertEquals(UpdateManager.State.Idle, UpdateManager.current)
+        } finally {
+            resetUpdateManager()
+        }
+    }
+
+    @Test
+    fun sumsDownloadEnforcesHttpsOnPlaintextAndRedirects() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val dest = File.createTempFile("zentv-sums", ".tmp")
+        try {
+            val port = server.address.port
+            server.createContext("/sums") { ex ->
+                val bytes = "deadbeef  ZenTV.apk\n".toByteArray()
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            server.createContext("/redirect") { ex ->
+                ex.responseHeaders.add("Location", "http://127.0.0.1:$port/sums")
+                ex.sendResponseHeaders(302, -1)
+                ex.close()
+            }
+            server.start()
+
+            val redirectErr = runCatching {
+                Http.download(
+                    url = "http://127.0.0.1:$port/redirect",
+                    dest = dest,
+                    requireHttps = true,
+                )
+            }.exceptionOrNull()
+            assertTrue(redirectErr is Http.HttpException)
+        } finally {
+            server.stop(0)
+            dest.delete()
+        }
+    }
+
+    private fun setUpdateField(name: String, value: Any?) {
+        val field = UpdateManager::class.java.getDeclaredField(name)
+        field.isAccessible = true
+        field.set(UpdateManager, value)
+    }
+
+    private fun getUpdateField(name: String): Any? {
+        val field = UpdateManager::class.java.getDeclaredField(name)
+        field.isAccessible = true
+        return field.get(UpdateManager)
+    }
+
+    private fun atomicFlag(name: String): AtomicBoolean =
+        getUpdateField(name) as AtomicBoolean
+
+    private fun resetUpdateManager() {
+        setUpdateField("state", UpdateManager.State.Idle)
+        setUpdateField("release", null)
+        setUpdateField("pendingApk", null)
+        setUpdateField("appContext", null)
+        setUpdateField("listener", null)
+        setUpdateField("activeSessionId", UpdateManager.INVALID_SESSION_ID)
+        atomicFlag("checking").set(false)
+        atomicFlag("downloading").set(false)
+        atomicFlag("installing").set(false)
     }
 }

@@ -36,10 +36,14 @@ internal object ApkVerifier {
         ) {
             throw VerificationException("安装包版本对不上")
         }
-        val archiveSigners = signerDigests(archive)
-        val installedSigners = signerDigests(installed)
-        if (archiveSigners.isEmpty() || installedSigners.isEmpty() ||
-            archiveSigners.intersect(installedSigners).isEmpty()
+        val archiveSigners = signersOf(archive)
+        val installedSigners = signersOf(installed)
+        if (!signersMatch(
+                archiveSigners = archiveSigners,
+                installedSigners = installedSigners,
+                archiveHistory = signerHistoryOf(archive, archiveSigners),
+                installedHistory = signerHistoryOf(installed, installedSigners),
+            )
         ) {
             throw VerificationException("安装包签名和当前应用不一致")
         }
@@ -55,9 +59,24 @@ internal object ApkVerifier {
                 digest.update(buffer, 0, read)
             }
         }
-        return digest.digest().joinToString("") { byte ->
-            "%02x".format(byte)
+        return digest.digest().toHexString()
+    }
+
+    internal fun <T> signersMatch(
+        archiveSigners: Set<T>,
+        installedSigners: Set<T>,
+        archiveHistory: Set<T> = archiveSigners,
+        installedHistory: Set<T> = installedSigners,
+    ): Boolean {
+        if (archiveSigners.isEmpty() || installedSigners.isEmpty()) return false
+        if (archiveSigners.size > 1 || installedSigners.size > 1) {
+            return archiveSigners == installedSigners
         }
+        val archiveSigner = archiveSigners.single()
+        val installedSigner = installedSigners.single()
+        return archiveSigner == installedSigner ||
+            archiveSigner in installedHistory ||
+            installedSigner in archiveHistory
     }
 
     @Suppress("DEPRECATION")
@@ -68,11 +87,14 @@ internal object ApkVerifier {
     private fun installedInfo(pm: PackageManager, packageName: String): PackageInfo? =
         runCatching { pm.getPackageInfo(packageName, signatureFlags()) }.getOrNull()
 
+    @Suppress("DEPRECATION")
     private fun signatureFlags(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
+            // Android 9 (API 28) AOSP b/119555066：getPackageArchiveInfo 漏判
+            // GET_SIGNING_CERTIFICATES，必须同时带 GET_SIGNATURES 才收集证书；
+            // Android 10+ 顺带保留仅 v1 签名包的 legacySignatures 兜底。
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         } else {
-            @Suppress("DEPRECATION")
             PackageManager.GET_SIGNATURES
         }
 
@@ -84,23 +106,25 @@ internal object ApkVerifier {
             info.versionCode.toLong()
         }
 
-    private fun signerDigests(info: PackageInfo): Set<String> {
+    private fun signersOf(info: PackageInfo): Set<Signature> {
         val certs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners ?: legacySignatures(info)
+            info.signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
+                ?: legacySignatures(info)
         } else {
             legacySignatures(info)
-        } ?: return emptySet()
-        return certs.mapTo(HashSet()) { signature ->
-            sha256(signature.toByteArray())
         }
+        return certs?.toSet().orEmpty()
     }
 
-    /** 老系统（以及只有 v1 签名、拿不到 [PackageInfo.signingInfo] 的包）走这里 */
+    private fun signerHistoryOf(info: PackageInfo, fallback: Set<Signature>): Set<Signature> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return fallback
+        val signing = info.signingInfo ?: return fallback
+        if (signing.hasMultipleSigners()) return fallback
+        val history = signing.signingCertificateHistory
+        return if (history.isNullOrEmpty()) fallback else history.toSet()
+    }
+
+    /** 老系统（以及 API 28 `getPackageArchiveInfo` / 仅 v1 签名包）走这里 */
     @Suppress("DEPRECATION")
     private fun legacySignatures(info: PackageInfo): Array<Signature>? = info.signatures
-
-    private fun sha256(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(bytes)
-            .joinToString("") { byte -> "%02x".format(byte) }
 }

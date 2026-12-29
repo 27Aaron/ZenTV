@@ -30,6 +30,8 @@ internal object UpdateManager {
     private const val KEY_LAST_CHECK_MS = "update_last_check_ms"
     internal const val RESUME_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
     internal const val FAILED_CHECK_BACKOFF_MS = 10 * 60 * 1000L
+    internal const val INVALID_SESSION_ID = -1
+    private const val MAX_SUMS_BYTES = 64L * 1024
     private const val UPDATE_DIR = "update"
 
     /** 更新相关的界面状态 */
@@ -83,6 +85,10 @@ internal object UpdateManager {
     /** 上次检查失败的单调时钟读数：失败不写 6 小时持久化节流，仅在内存里短暂退避 */
     @Volatile
     private var lastCheckFailedAtMs: Long = -1L
+
+    /** 当前等待系统安装器回调的会话 id，用于拦截旧会话迟到广播 */
+    @Volatile
+    private var activeSessionId: Int = INVALID_SESSION_ID
 
     // ---------- 页面接入 ----------
 
@@ -144,6 +150,13 @@ internal object UpdateManager {
 
     /** 用户在设置页按了「检查更新」 */
     fun checkNow() {
+        if (downloading.get() || installing.get()) return
+        if (state is State.ReadyToInstall || state == State.PermissionRequired) {
+            // 挂起态下系统可能已清理缓存包或吞掉确认页，手动检查时先解除陈旧挂起态
+            takePendingApkOrClear()
+            activeSessionId = INVALID_SESSION_ID
+            state = State.Idle
+        }
         check()
     }
 
@@ -209,7 +222,7 @@ internal object UpdateManager {
             is State.Available -> downloadAndInstall()
             State.PermissionRequired -> retryInstall()
             is State.ReadyToInstall, is State.Failed -> {
-                if (pendingApk?.isFile == true && release != null) retryInstall() else checkNow()
+                if (takePendingApkOrClear() != null && release != null) retryInstall() else checkNow()
             }
             is State.Downloading, State.Checking -> Unit
             State.Idle, State.UpToDate -> checkNow()
@@ -218,7 +231,7 @@ internal object UpdateManager {
 
     fun downloadAndInstall() {
         val context = appContext ?: return
-        if (state is State.PermissionRequired) {
+        if (state is State.PermissionRequired && takePendingApkOrClear() != null) {
             retryInstallIfPossible()
             return
         }
@@ -280,23 +293,37 @@ internal object UpdateManager {
         }, "update-download").start()
     }
 
-    /** 从系统设置授权页回来时调用：权限给上了就接着装 */
+    /** 从系统设置授权页回来时调用：权限给上了就接着装；缓存包被清理则自动重下 */
     fun retryInstallIfPossible() {
         val context = appContext ?: return
-        val apk = pendingApk ?: return
         if (state != State.PermissionRequired) return
         if (!canInstall(context)) return
-        install(context, apk)
+        retryOrRedownload(context)
     }
 
     private fun retryInstall() {
         val context = appContext ?: return
-        val apk = pendingApk ?: return
         if (!canInstall(context)) {
             postState(State.PermissionRequired)
             return
         }
+        retryOrRedownload(context)
+    }
+
+    private fun retryOrRedownload(context: Context) {
+        val apk = takePendingApkOrClear()
+        if (apk == null) {
+            if (release != null) downloadAndInstall() else checkNow()
+            return
+        }
         install(context, apk)
+    }
+
+    internal fun takePendingApkOrClear(): File? {
+        val apk = pendingApk
+        if (apk != null && apk.isFile) return apk
+        pendingApk = null
+        return null
     }
 
     private fun install(context: Context, apk: File) {
@@ -307,22 +334,27 @@ internal object UpdateManager {
         if (!installing.compareAndSet(false, true)) return
         Thread({
             val installer = context.packageManager.packageInstaller
-            var sessionId = -1
+            var sessionId = INVALID_SESSION_ID
             var committed = false
             try {
+                activeSessionId = INVALID_SESSION_ID
+                abandonMySessions(installer)
+                val apkSize = apk.length()
                 val params = PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL,
                 ).apply {
                     setAppPackageName(context.packageName)
+                    if (apkSize > 0L) setSize(apkSize)
                 }
                 sessionId = installer.createSession(params)
                 installer.openSession(sessionId).use { session ->
-                    session.openWrite("base.apk", 0, apk.length()).use { out ->
+                    session.openWrite("base.apk", 0, apkSize).use { out ->
                         apk.inputStream().use { input -> input.copyTo(out) }
                         session.fsync(out)
                     }
                     val result = Intent(context, UpdateInstallReceiver::class.java)
                         .setAction(UpdateInstallReceiver.ACTION_RESULT)
+                        .putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                         // PackageInstaller 要靠这个 PendingIntent 回传状态，Android 12 起
                         // 必须显式声明可变，否则 commit() 直接报「should come from a mutable PendingIntent」
@@ -332,12 +364,22 @@ internal object UpdateManager {
                             0
                         }
                     val pending = PendingIntent.getBroadcast(context, sessionId, result, flags)
+                    activeSessionId = sessionId
                     session.commit(pending.intentSender)
                     committed = true
                 }
-                postState(State.ReadyToInstall(release?.version.orEmpty()))
+                val committedSessionId = sessionId
+                val targetVersion = release?.version.orEmpty()
+                main.post {
+                    if (activeSessionId == committedSessionId) {
+                        setState(State.ReadyToInstall(targetVersion))
+                    }
+                }
             } catch (t: Throwable) {
-                if (sessionId >= 0 && !committed) {
+                if (activeSessionId == sessionId) {
+                    activeSessionId = INVALID_SESSION_ID
+                }
+                if (sessionId != INVALID_SESSION_ID && !committed) {
                     runCatching { installer.abandonSession(sessionId) }
                 }
                 Log.w(TAG, "install failed: ${t.message}")
@@ -348,9 +390,24 @@ internal object UpdateManager {
         }, "update-install").start()
     }
 
+    private fun abandonMySessions(installer: PackageInstaller) {
+        val sessions = runCatching { installer.mySessions }.getOrNull() ?: return
+        for (session in sessions) {
+            runCatching { installer.abandonSession(session.sessionId) }
+        }
+    }
+
+    internal fun isActiveSession(sessionId: Int): Boolean =
+        sessionId != INVALID_SESSION_ID && sessionId == activeSessionId
+
     /** 安装器回调（[UpdateInstallReceiver] 与本对象在同一个进程里） */
-    fun onInstallResult(status: Int, message: String?) {
-        Log.d(TAG, "install result: $status ${message.orEmpty()}")
+    fun onInstallResult(sessionId: Int, status: Int, message: String?) {
+        if (!isActiveSession(sessionId)) {
+            Log.d(TAG, "ignore stale install result: session=$sessionId status=$status")
+            return
+        }
+        activeSessionId = INVALID_SESSION_ID
+        Log.d(TAG, "install result: session=$sessionId status=$status ${message.orEmpty()}")
         when (status) {
             PackageInstaller.STATUS_SUCCESS -> {
                 pendingApk?.delete()
@@ -399,16 +456,29 @@ internal object UpdateManager {
 
     private fun verifyDigest(context: Context, apk: File, target: UpdateRelease) {
         val sums = target.sums ?: return
-        if (!BuildConfig.DEBUG && !sums.url.startsWith("https://")) {
+        val requireHttps = !BuildConfig.DEBUG
+        if (requireHttps && !sums.url.startsWith("https://", ignoreCase = true)) {
             Log.w(TAG, "sums skipped: non-HTTPS url")
             return
         }
+        val sumsFile = File(apk.parentFile ?: File(context.cacheDir, UPDATE_DIR), "SHA256SUMS.txt.tmp")
         val body = try {
-            Http.get(sums.url, headers = mapOf("User-Agent" to userAgent(context)))
+            // 复用 Http.download 校验 302 跳转后的最终协议，正式包拒绝降级到明文 HTTP
+            Http.download(
+                url = sums.url,
+                dest = sumsFile,
+                headers = mapOf("User-Agent" to userAgent(context)),
+                timeoutMs = Http.TIMEOUT_MS,
+                maxBytes = MAX_SUMS_BYTES,
+                requireHttps = requireHttps,
+            )
+            sumsFile.readText()
         } catch (t: Throwable) {
             // 校验清单拿不到不拦着安装：签名核验还在，清单只防传输损坏
             Log.w(TAG, "sums unavailable: ${t.message}")
             return
+        } finally {
+            sumsFile.delete()
         }
         val expected = UpdateReleaseParser.digestFor(body, target.apk.name) ?: return
         if (ApkVerifier.sha256(apk) != expected) {
