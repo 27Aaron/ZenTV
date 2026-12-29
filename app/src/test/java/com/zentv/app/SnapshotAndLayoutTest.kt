@@ -4,13 +4,19 @@ import com.qq.taf.jce.CctvJceTestCodec
 import com.qq.taf.jce.JceInputStream
 import com.tencent.videolite.android.datamodel.cctvjce.TVProgramInfo
 import com.zentv.app.data.AspectMode
+import com.zentv.app.data.SnapshotDiskCache
 import com.zentv.app.data.SnapshotLoader
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.PriorityQueue
+import java.util.concurrent.atomic.AtomicLong
 
 /** 节目快照加载器、JCE 快照字段与右侧缩小视频布局的单元测试。 */
 class SnapshotAndLayoutTest {
@@ -96,6 +102,131 @@ class SnapshotAndLayoutTest {
         assertTrue(SnapshotLoader.isInFailureBackoff(url, 51_000L))
         SnapshotLoader.clearFailure(url)
         assertFalse(SnapshotLoader.isInFailureBackoff(url, 51_000L))
+    }
+
+    @Test
+    fun inFlightTrackerUpgradesQueuedPrefetchAndPreventsDuplicateClaim() {
+        val tracker = SnapshotLoader.InFlightTracker<String>()
+        val url = "http://livescreecshot.ysp.cctv.cn/ving/2_p300_170"
+
+        // 后台预取入队：无等待者也应允许 claim
+        val prefetchGen = tracker.enqueue(
+            url = url,
+            waiter = null,
+            priority = SnapshotLoader.PRIORITY_PREFETCH,
+            keepAliveWithoutWaiters = true,
+        )
+        assertNotNull(prefetchGen)
+
+        // 尚未开始下载时滚入可见区：应附挂等待者并允许投递高优插队任务
+        val upgradeGen = tracker.enqueue(
+            url = url,
+            waiter = "visible-slot",
+            priority = SnapshotLoader.PRIORITY_VISIBLE_COLD,
+            keepAliveWithoutWaiters = false,
+        )
+        assertEquals(prefetchGen, upgradeGen)
+
+        // 已经升到最高优后，第二个可见槽位只需追加等待者，不再重复投递
+        assertNull(
+            tracker.enqueue(
+                url = url,
+                waiter = "visible-slot-2",
+                priority = SnapshotLoader.PRIORITY_VISIBLE_COLD,
+                keepAliveWithoutWaiters = false,
+            ),
+        )
+
+        // 高优任务先 claim 成功；低优老任务随后轮到时必须空退，不能重复发请求
+        assertTrue(tracker.claim(url, prefetchGen!!) { false })
+        assertFalse(tracker.claim(url, prefetchGen) { true })
+
+        // 已在下载中再来更高或同优请求，也只追加等待者不重投
+        assertNull(
+            tracker.enqueue(
+                url = url,
+                waiter = "visible-slot-3",
+                priority = SnapshotLoader.PRIORITY_VISIBLE_COLD,
+                keepAliveWithoutWaiters = false,
+            ),
+        )
+        assertEquals(listOf("visible-slot", "visible-slot-2", "visible-slot-3"), tracker.complete(url, prefetchGen))
+    }
+
+    @Test
+    fun priorityTaskOrdersVisibleLifoAheadOfPrefetchFifo() {
+        val ran = ArrayList<String>()
+        val queue = PriorityQueue<SnapshotLoader.PriorityTask>()
+        queue.add(SnapshotLoader.PriorityTask(SnapshotLoader.PRIORITY_PREFETCH, 1L) { ran.add("prefetch-1") })
+        queue.add(SnapshotLoader.PriorityTask(SnapshotLoader.PRIORITY_PREFETCH, 2L) { ran.add("prefetch-2") })
+        queue.add(SnapshotLoader.PriorityTask(SnapshotLoader.PRIORITY_VISIBLE_REFRESH, 3L) { ran.add("refresh-old") })
+        queue.add(SnapshotLoader.PriorityTask(SnapshotLoader.PRIORITY_VISIBLE_REFRESH, 4L) { ran.add("refresh-new") })
+        queue.add(SnapshotLoader.PriorityTask(SnapshotLoader.PRIORITY_VISIBLE_COLD, 5L) { ran.add("cold-old") })
+        queue.add(SnapshotLoader.PriorityTask(SnapshotLoader.PRIORITY_VISIBLE_COLD, 6L) { ran.add("cold-new") })
+
+        while (queue.isNotEmpty()) {
+            queue.poll()!!.run()
+        }
+        assertEquals(
+            listOf("cold-new", "cold-old", "refresh-new", "refresh-old", "prefetch-1", "prefetch-2"),
+            ran,
+        )
+    }
+
+    @Test
+    fun snapshotDiskCacheReadsAgePrunesOldestAndCleansStaleTmpFiles() {
+        val dir = Files.createTempDirectory("zentv-snap-disk-test").toFile()
+        try {
+            val clock = AtomicLong(1_700_000_000_000L)
+            val cache = SnapshotDiskCache(
+                dir = dir,
+                maxBytes = 250L,
+                maxFiles = 3,
+                clockEpochMs = { clock.get() },
+            )
+            val u1 = "https://img.example/ch1.jpg"
+            val u2 = "https://img.example/ch2.jpg"
+            val u3 = "https://img.example/ch3.jpg"
+            val u4 = "https://img.example/ch4.jpg"
+
+            val b1 = ByteArray(90) { 1 }
+            val b2 = ByteArray(90) { 2 }
+            val b3 = ByteArray(90) { 3 }
+            val b4 = ByteArray(90) { 4 }
+
+            cache.write(u1, b1)
+            clock.addAndGet(10_000L)
+            val e1 = cache.read(u1)
+            assertNotNull(e1)
+            assertArrayEquals(b1, e1!!.bytes)
+            assertEquals(10_000L, e1.ageMs)
+
+            // 时钟倒拨：不返回负值，按过期处理以触发后台刷新
+            clock.set(1_699_999_990_000L)
+            assertEquals(Long.MAX_VALUE, cache.read(u1)!!.ageMs)
+
+            // 恢复时钟并连续写入超出 250B / 3 份上限，清理后应保留最新的条目
+            clock.set(1_700_000_020_000L)
+            cache.write(u2, b2)
+            clock.set(1_700_000_040_000L)
+            cache.write(u3, b3)
+            clock.set(1_700_000_060_000L)
+            cache.write(u4, b4)
+
+            // 放一个陈旧的 .tmp 残留文件，prune 应顺手清掉
+            val staleTmp = File(dir, "orphan.tmp").apply {
+                writeBytes(byteArrayOf(9, 9))
+                setLastModified(1_700_000_000_000L - 600_000L)
+            }
+            cache.pruneIfNeeded()
+            assertFalse(staleTmp.exists())
+            assertNull(cache.read(u1))
+            assertNull(cache.read(u2))
+            assertNotNull(cache.read(u3))
+            assertNotNull(cache.read(u4))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

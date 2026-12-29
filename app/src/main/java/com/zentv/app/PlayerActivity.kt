@@ -260,6 +260,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         CKey.prepare(applicationContext)
         CKey.prewarmAsync()
         YspClient.prewarmServerTimeAsync()
+        SnapshotLoader.init(applicationContext)
 
         channels = Channels.all(this)
         channelPids = channels.map { it.pid }
