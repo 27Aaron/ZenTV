@@ -1,5 +1,6 @@
 package com.zentv.app
 
+import android.view.View
 import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.Program
 import org.junit.Assert.assertEquals
@@ -379,18 +380,35 @@ class ProgramOverlayTest {
         assertEquals(150.5f, cols.triCenterX, 1e-4f)
         assertEquals(134.4f, cols.textRightX, 1e-4f)
 
-        // 仅网速常显且时钟浮层档：浮层淡出到 0 时，网速右移距离 = 时钟宽 + 间距 + 速度 pad - 时钟 pad
+        // 仅网速常显且时钟浮层档：浮层淡出到 0 时，网速右移距离 = 时钟宽 + 分隔线宽与两侧边距 + 速度 pad - 时钟 pad
+        val margins = ProgramOverlay.computeHeaderDividerMargins(
+            totalGapPx = 36,
+            dividerWidthPx = ProgramOverlay.HEADER_DIVIDER_WIDTH_PX,
+            speedOutlinePadPx = 3,
+            clockOutlinePadPx = 4,
+        )
         val slidePx = ProgramOverlay.computeSpeedSlideRightPx(
             clockWidthPx = 140,
-            speedClockMarginEndPx = 29,
+            dividerWidthPx = ProgramOverlay.HEADER_DIVIDER_WIDTH_PX,
+            dividerMarginStartPx = margins.startPx,
+            dividerMarginEndPx = margins.endPx,
             speedOutlinePadPx = 3,
             clockOutlinePadPx = 4,
             infoAlpha = 0f,
         )
+        // 总视觉间距 36px = (3 + startPx) + 1 + (endPx + 4)，右移 168px 后三角右缘与时钟墨迹右缘严格齐平
         assertEquals(168f, slidePx, 1e-4f)
         assertEquals(
             0f,
-            ProgramOverlay.computeSpeedSlideRightPx(140, 29, 3, 4, infoAlpha = 1f),
+            ProgramOverlay.computeSpeedSlideRightPx(
+                clockWidthPx = 140,
+                dividerWidthPx = ProgramOverlay.HEADER_DIVIDER_WIDTH_PX,
+                dividerMarginStartPx = margins.startPx,
+                dividerMarginEndPx = margins.endPx,
+                speedOutlinePadPx = 3,
+                clockOutlinePadPx = 4,
+                infoAlpha = 1f,
+            ),
             1e-4f,
         )
 
@@ -409,6 +427,114 @@ class ProgramOverlayTest {
             0.35f,
             ProgramOverlay.computeRightHeaderAlpha(persistent = false, docked = false, infoAlpha = 0.35f),
             1e-4f,
+        )
+    }
+
+    @Test
+    fun headerDividerVisibilityPersistenceGeometryAndColorsHold() {
+        // 严格规则：仅网速与时钟同时开启可见时显示分隔线，其余任一关闭或两者均关一律 GONE
+        assertEquals(
+            View.VISIBLE,
+            ProgramOverlay.computeHeaderDividerVisibility(speedVisible = true, clockVisible = true),
+        )
+        assertEquals(
+            View.GONE,
+            ProgramOverlay.computeHeaderDividerVisibility(speedVisible = false, clockVisible = true),
+        )
+        assertEquals(
+            View.GONE,
+            ProgramOverlay.computeHeaderDividerVisibility(speedVisible = true, clockVisible = false),
+        )
+        assertEquals(
+            View.GONE,
+            ProgramOverlay.computeHeaderDividerVisibility(speedVisible = false, clockVisible = false),
+        )
+
+        // 常显不透明度：仅两者均 ALWAYS 时在浮层隐藏后停留在 PERSISTENT_IDLE_ALPHA；仅一项 ALWAYS 时随浮层完全淡到 0
+        assertEquals(
+            ProgramOverlay.PERSISTENT_IDLE_ALPHA,
+            ProgramOverlay.computeHeaderDividerAlpha(
+                clockPersistent = true,
+                speedPersistent = true,
+                docked = false,
+                infoAlpha = 0f,
+            ),
+            1e-4f,
+        )
+        assertEquals(
+            1f,
+            ProgramOverlay.computeHeaderDividerAlpha(
+                clockPersistent = true,
+                speedPersistent = true,
+                docked = true,
+                infoAlpha = 0f,
+            ),
+            1e-4f,
+        )
+        assertEquals(
+            0f,
+            ProgramOverlay.computeHeaderDividerAlpha(
+                clockPersistent = true,
+                speedPersistent = false,
+                docked = false,
+                infoAlpha = 0f,
+            ),
+            1e-4f,
+        )
+        assertEquals(
+            0f,
+            ProgramOverlay.computeHeaderDividerAlpha(
+                clockPersistent = false,
+                speedPersistent = true,
+                docked = false,
+                infoAlpha = 0f,
+            ),
+            1e-4f,
+        )
+        assertEquals(
+            0.4f,
+            ProgramOverlay.computeHeaderDividerAlpha(
+                clockPersistent = false,
+                speedPersistent = true,
+                docked = false,
+                infoAlpha = 0.4f,
+            ),
+            1e-4f,
+        )
+
+        // 纵向几何：60% 时钟数字字高，且光学居中在 clockInkTop..clockInkBottom 中轴
+        val (top, bottom) = ProgramOverlay.computeHeaderDividerBounds(clockInkTop = 10f, clockInkBottom = 45f)
+        assertEquals(21f, bottom - top, 1e-4f)
+        assertEquals(27.5f, (top + bottom) * 0.5f, 1e-4f)
+
+        // 水平对称间距：补偿速度右描边与时钟左描边，视觉左右距误差 <= 1px 且总视觉宽严格等于目标值
+        for (totalGap in listOf(24, 32, 36, 37)) {
+            val m = ProgramOverlay.computeHeaderDividerMargins(
+                totalGapPx = totalGap,
+                dividerWidthPx = ProgramOverlay.HEADER_DIVIDER_WIDTH_PX,
+                speedOutlinePadPx = 3,
+                clockOutlinePadPx = 4,
+            )
+            val visualLeft = 3 + m.startPx
+            val visualRight = m.endPx + 4
+            assertEquals(totalGap, visualLeft + ProgramOverlay.HEADER_DIVIDER_WIDTH_PX + visualRight)
+            assertTrue("visual gap must be symmetric: $visualLeft vs $visualRight", kotlin.math.abs(visualLeft - visualRight) <= 1)
+        }
+
+        // 颜色插值：停靠态深/浅主题均取主字色 alpha 0x33，全屏态精确落到 0x47FFFFFF
+        val darkDocked = ProgramOverlay.computeHeaderDividerColor(ThemePalette.DARK, dockFraction = 0f)
+        assertEquals(0x33, (darkDocked ushr 24) and 0xFF)
+        assertEquals(ThemePalette.DARK.textPrimary and 0x00FFFFFF, darkDocked and 0x00FFFFFF)
+        val lightDocked = ProgramOverlay.computeHeaderDividerColor(ThemePalette.LIGHT, dockFraction = 0f)
+        assertEquals(0x33, (lightDocked ushr 24) and 0xFF)
+        assertEquals(ThemePalette.LIGHT.textPrimary and 0x00FFFFFF, lightDocked and 0x00FFFFFF)
+        assertEquals(
+            ProgramOverlay.FULLSCREEN_DIVIDER_COLOR,
+            ProgramOverlay.computeHeaderDividerColor(ThemePalette.DARK, dockFraction = 1f),
+        )
+        assertEquals(
+            ProgramOverlay.FULLSCREEN_DIVIDER_COLOR,
+            ProgramOverlay.computeHeaderDividerColor(ThemePalette.LIGHT, dockFraction = 1f),
         )
     }
 }

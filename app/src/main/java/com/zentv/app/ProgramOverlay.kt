@@ -154,8 +154,10 @@ class ProgramOverlay(private val context: Context) {
     }
     private val rightHeader: LinearLayout
     private val clockView: OutlinedClockTextView
+    private val headerDividerView: HeaderDividerView
     private val speedView: NetSpeedView
-    private val speedClockMarginEndPx: Int
+    private val dividerMarginStartPx: Int
+    private val dividerMarginEndPx: Int
     private val programRow: LinearLayout
     private val programTitleView: TextView
     private val programTimeView: TextView
@@ -455,7 +457,22 @@ class ProgramOverlay(private val context: Context) {
                 }
             }
         }
-        speedClockMarginEndPx = (speedGapPx - speedView.outlinePadPx - clockView.outlinePadPx).coerceAtLeast(0)
+        headerDividerView = HeaderDividerView(
+            context = context,
+            viewHeightPx = speedView.fixedHeightPx,
+            clockInkTopPx = speedView.clockInkTopPx,
+            clockInkBottomPx = speedView.clockInkBottomPx,
+        ).apply {
+            visibility = View.GONE
+        }
+        val dividerMargins = computeHeaderDividerMargins(
+            totalGapPx = speedGapPx,
+            dividerWidthPx = HEADER_DIVIDER_WIDTH_PX,
+            speedOutlinePadPx = speedView.outlinePadPx,
+            clockOutlinePadPx = clockView.outlinePadPx,
+        )
+        dividerMarginStartPx = dividerMargins.startPx
+        dividerMarginEndPx = dividerMargins.endPx
         // 锁定顶栏左区（无纵内边距且常驻可见）的统一最小行高，防止纯英文台名（如 CCTV1/CGTN）
         // 与中英/中文台名（如 CGTN 法语频道/北京卫视）或右侧时钟网速显隐切换时整行纵向跳动
         leftHeader.minimumHeight = maxOf(
@@ -475,8 +492,16 @@ class ProgramOverlay(private val context: Context) {
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(
+                headerDividerView,
+                LinearLayout.LayoutParams(
+                    HEADER_DIVIDER_WIDTH_PX,
+                    speedView.fixedHeightPx,
                 ).apply {
-                    marginEnd = speedClockMarginEndPx
+                    marginStart = dividerMarginStartPx
+                    marginEnd = dividerMarginEndPx
                 },
             )
             addView(
@@ -828,10 +853,14 @@ class ProgramOverlay(private val context: Context) {
         val showSpeed = speedEnabled
         clockView.visibility = if (showClock) View.VISIBLE else View.GONE
         speedView.visibility = if (showSpeed) View.VISIBLE else View.GONE
+        headerDividerView.visibility = computeHeaderDividerVisibility(
+            speedVisible = showSpeed,
+            clockVisible = showClock,
+        )
         (speedView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            val gap = if (showClock) speedClockMarginEndPx else -speedView.outlinePadPx
-            if (lp.marginEnd != gap) {
-                lp.marginEnd = gap
+            val marginEnd = if (showClock) 0 else -speedView.outlinePadPx
+            if (lp.marginEnd != marginEnd) {
+                lp.marginEnd = marginEnd
                 speedView.layoutParams = lp
             }
         }
@@ -845,6 +874,7 @@ class ProgramOverlay(private val context: Context) {
         leftHeader.translationY = 0f
         bottomBar.translationY = 0f
         clockView.translationY = 0f
+        headerDividerView.translationY = 0f
         speedView.translationY = 0f
         speedView.translationX = 0f
     }
@@ -1438,6 +1468,7 @@ class ProgramOverlay(private val context: Context) {
         } else if (!wasShown || root.alpha < 1f || topBar.translationY != 0f || bottomBar.translationY != 0f) {
             leftHeader.translationY = 0f
             clockView.translationY = 0f
+            headerDividerView.translationY = 0f
             speedView.translationY = 0f
             speedView.translationX = 0f
             // 仅从完全隐藏态进场时摆到起点；淡出半途切台直接从当前位移顺滑折返，避免瞬间外跳
@@ -1503,11 +1534,21 @@ class ProgramOverlay(private val context: Context) {
         infoAlpha = alpha
         leftHeader.alpha = alpha
         bottomBar.alpha = alpha
+        val dividerEnabled = clockEnabled && speedEnabled
+        val dividerPersistent = clockPersistent && speedPersistent
         if (clockEnabled) {
             clockView.alpha = computeRightHeaderAlpha(clockPersistent, docked, alpha)
         }
         if (speedEnabled) {
             speedView.alpha = computeRightHeaderAlpha(speedPersistent, docked, alpha)
+        }
+        if (dividerEnabled) {
+            headerDividerView.alpha = computeHeaderDividerAlpha(
+                clockPersistent = clockPersistent,
+                speedPersistent = speedPersistent,
+                docked = docked,
+                infoAlpha = alpha,
+            )
         }
         updateTouchInteractivity()
         if (hasPersistentHeader) {
@@ -1515,6 +1556,7 @@ class ProgramOverlay(private val context: Context) {
             leftHeader.translationY = -shift
             bottomBar.translationY = shift
             clockView.translationY = if (clockPersistent) 0f else -shift
+            headerDividerView.translationY = if (dividerEnabled && !dividerPersistent) -shift else 0f
             if (speedEnabled) {
                 speedView.translationY = if (speedPersistent) 0f else -shift
                 // 仅开网速常显且时间处于「显示」档时，浮层淡出过程把网速平滑滑到最右上角时钟位，不悬空留白；
@@ -1522,7 +1564,9 @@ class ProgramOverlay(private val context: Context) {
                 speedView.translationX = if (speedPersistent && clockMode == ClockMode.OVERLAY) {
                     computeSpeedSlideRightPx(
                         clockWidthPx = clockView.width,
-                        speedClockMarginEndPx = speedClockMarginEndPx,
+                        dividerWidthPx = HEADER_DIVIDER_WIDTH_PX,
+                        dividerMarginStartPx = dividerMarginStartPx,
+                        dividerMarginEndPx = dividerMarginEndPx,
                         speedOutlinePadPx = speedView.outlinePadPx,
                         clockOutlinePadPx = clockView.outlinePadPx,
                         infoAlpha = alpha,
@@ -1537,6 +1581,7 @@ class ProgramOverlay(private val context: Context) {
         } else {
             leftHeader.translationY = 0f
             clockView.translationY = 0f
+            headerDividerView.translationY = 0f
             speedView.translationY = 0f
             speedView.translationX = 0f
         }
@@ -1785,6 +1830,7 @@ class ProgramOverlay(private val context: Context) {
         val speedRxColor = Oklch.lerp(palette.textSecondary, FULLSCREEN_SPEED_RX, f)
         val speedTxColor = Oklch.lerp(palette.textMuted, FULLSCREEN_SPEED_TX, f)
         clockView.setColors(primaryColor, clockOutlineColor)
+        headerDividerView.setColor(computeHeaderDividerColor(palette, f))
         speedView.setColors(txFill = speedTxColor, rxFill = speedRxColor, outline = speedOutlineColor)
         if (shadowColor != lastOverlayShadowColor) {
             lastOverlayShadowColor = shadowColor
@@ -1954,11 +2000,16 @@ class ProgramOverlay(private val context: Context) {
         if (!speedEnabled) return
         if (!speedMeter.sampleRates()) {
             speedView.visibility = View.GONE
+            headerDividerView.visibility = View.GONE
             if (!clockEnabled) rightHeader.visibility = View.GONE
             return
         }
         if (rightHeader.visibility != View.VISIBLE) rightHeader.visibility = View.VISIBLE
         if (speedView.visibility != View.VISIBLE) speedView.visibility = View.VISIBLE
+        val expectedDividerVis = computeHeaderDividerVisibility(speedVisible = true, clockVisible = clockEnabled)
+        if (headerDividerView.visibility != expectedDividerVis) {
+            headerDividerView.visibility = expectedDividerVis
+        }
         val txText = NetSpeedMeter.formatRate(speedMeter.txBytesPerSec)
         val rxText = NetSpeedMeter.formatRate(speedMeter.rxBytesPerSec)
         if (renderedTxText != txText || renderedRxText != rxText) {
@@ -2356,6 +2407,8 @@ class ProgramOverlay(private val context: Context) {
         private val viewHeightPx: Int
         val fixedHeightPx: Int
             get() = viewHeightPx
+        val clockInkTopPx: Float
+        val clockInkBottomPx: Float
         private val txBaselineY: Float
         private val rxBaselineY: Float
         private val txTriCy: Float
@@ -2384,15 +2437,15 @@ class ProgramOverlay(private val context: Context) {
             clockPaint.getTextBounds("88", 0, 2, bounds)
             viewHeightPx = (clockFmi.descent - clockFmi.ascent).coerceAtLeast(1)
             val clockBaseline = -clockFmi.ascent.toFloat()
-            val clockInkTop = clockBaseline + bounds.top
-            val clockInkBottom = clockBaseline + bounds.bottom
+            clockInkTopPx = clockBaseline + bounds.top
+            clockInkBottomPx = clockBaseline + bounds.bottom
 
             textFillPaint.getTextBounds("88", 0, 2, bounds)
             val rowCapH = bounds.height().toFloat().coerceAtLeast(1f)
             val rowInkCenterOffset = (bounds.top + bounds.bottom) * 0.5f
             val baselines = computeSpeedVerticalLayout(
-                clockInkTop = clockInkTop,
-                clockInkBottom = clockInkBottom,
+                clockInkTop = clockInkTopPx,
+                clockInkBottom = clockInkBottomPx,
                 rowTopOffset = -bounds.top.toFloat(),
                 rowBottomOffset = bounds.bottom.toFloat(),
                 minGapPx = context.dpF(rowGapDp),
@@ -2503,6 +2556,51 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
+    /**
+     * 顶栏网速与时钟之间的极细 `1px` 竖向分隔线：
+     * 高度取时钟数字字高的 60%，纵向严格居中在时钟数字墨迹中轴上，仅在网速与时钟同时开启可见时展示，绘制期零分配。
+     */
+    private class HeaderDividerView(
+        context: Context,
+        private val viewHeightPx: Int,
+        clockInkTopPx: Float,
+        clockInkBottomPx: Float,
+    ) : View(context) {
+        private val paint = Paint().apply {
+            style = Paint.Style.FILL
+            color = FULLSCREEN_DIVIDER_COLOR
+        }
+        private val lineTopPx: Float
+        private val lineBottomPx: Float
+
+        init {
+            val bounds = computeHeaderDividerBounds(clockInkTopPx, clockInkBottomPx)
+            lineTopPx = bounds.first
+            lineBottomPx = bounds.second
+        }
+
+        fun setColor(color: Int) {
+            if (paint.color == color) return
+            paint.color = color
+            invalidate()
+        }
+
+        override fun hasOverlappingRendering(): Boolean = false
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(
+                resolveSize(HEADER_DIVIDER_WIDTH_PX, widthMeasureSpec),
+                resolveSize(viewHeightPx, heightMeasureSpec),
+            )
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            if (w <= 0f || lineBottomPx <= lineTopPx) return
+            canvas.drawRect(0f, lineTopPx, w, lineBottomPx, paint)
+        }
+    }
+
     companion object {
         const val DEFAULT_DURATION_MS = 4500L
         const val MANUAL_DURATION_MS = 5000L
@@ -2550,6 +2648,10 @@ class ProgramOverlay(private val context: Context) {
         private const val SPEED_OUTLINE_STROKE_DP = 0.55f
         private const val CLOCK_OUTLINE_COLOR = 0x90000000.toInt()
         private const val SPEED_OUTLINE_COLOR = 0x80000000.toInt()
+        internal const val HEADER_DIVIDER_WIDTH_PX = 1
+        private const val HEADER_DIVIDER_HEIGHT_RATIO = 0.60f
+        private const val DOCKED_DIVIDER_ALPHA = 0.20f
+        internal const val FULLSCREEN_DIVIDER_COLOR = 0x47FFFFFF
         internal const val PERSISTENT_IDLE_ALPHA = 0.85f
         private const val BADGE_TEXT_SP = 11.5f
         private const val PHONE_BADGE_TEXT_SP = 10.5f
@@ -2768,6 +2870,70 @@ class ProgramOverlay(private val context: Context) {
             val triCenterX: Float,
         )
 
+        internal class HeaderDividerMargins(
+            val startPx: Int,
+            val endPx: Int,
+        )
+
+        /** 顶栏 `1px` 竖向分隔线的纵向绘制范围：取时钟数字字高 60%，居中对齐时钟数字光学中轴并贴合整像素边。 */
+        internal fun computeHeaderDividerBounds(
+            clockInkTop: Float,
+            clockInkBottom: Float,
+        ): Pair<Float, Float> {
+            val capH = (clockInkBottom - clockInkTop).coerceAtLeast(1f)
+            val lineH = (capH * HEADER_DIVIDER_HEIGHT_RATIO).roundToInt().coerceAtLeast(1)
+            val midY = (clockInkTop + clockInkBottom) * 0.5f
+            val top = (midY - lineH * 0.5f).roundToInt().toFloat()
+            return top to (top + lineH)
+        }
+
+        /**
+         * 将网速右缘（`▲`/`▼`）与时钟左缘（`15:46`）间的总视觉间距 [totalGapPx] 以 `1px` 分隔线为轴对称拆成两侧，
+         * 分别扣掉网速右侧与时钟左侧描边内边距，保证视觉左距与视觉右距像素级对称且总视觉宽仍精确等于 [totalGapPx]。
+         */
+        internal fun computeHeaderDividerMargins(
+            totalGapPx: Int,
+            dividerWidthPx: Int,
+            speedOutlinePadPx: Int,
+            clockOutlinePadPx: Int,
+        ): HeaderDividerMargins {
+            val avail = (totalGapPx - dividerWidthPx).coerceAtLeast(0)
+            val leftVisual = (avail + 1) / 2
+            val rightVisual = avail - leftVisual
+            return HeaderDividerMargins(
+                startPx = leftVisual - speedOutlinePadPx,
+                endPx = rightVisual - clockOutlinePadPx,
+            )
+        }
+
+        /** 顶栏分隔线仅在网速与时钟同时开启且可见时显示，否则彻底隐藏不占位。 */
+        internal fun computeHeaderDividerVisibility(
+            speedVisible: Boolean,
+            clockVisible: Boolean,
+        ): Int = if (speedVisible && clockVisible) View.VISIBLE else View.GONE
+
+        /** 顶栏分隔线颜色：停靠态取主字色 20%（alpha `0x33`），全屏视频上取 28% 白（`0x47FFFFFF`），过渡平滑插值。 */
+        internal fun computeHeaderDividerColor(
+            palette: ThemePalette,
+            dockFraction: Float,
+        ): Int = Oklch.lerp(
+            Oklch.withAlpha(palette.textPrimary, DOCKED_DIVIDER_ALPHA),
+            FULLSCREEN_DIVIDER_COLOR,
+            dockFraction,
+        )
+
+        /** 顶栏分隔线在浮层显隐与停靠状态下的不透明度：仅当网速与时钟均为常显时留驻，其余随浮层同步淡出。 */
+        internal fun computeHeaderDividerAlpha(
+            clockPersistent: Boolean,
+            speedPersistent: Boolean,
+            docked: Boolean,
+            infoAlpha: Float,
+        ): Float = computeRightHeaderAlpha(
+            persistent = clockPersistent && speedPersistent,
+            docked = docked,
+            infoAlpha = infoAlpha,
+        )
+
         /**
          * 双行网速纵向基线定位：以右侧时钟数字中轴为中心对称排布，
          * 双行字高加最小行距超出时钟字高时对称扩张守住舒适行距。
@@ -2817,11 +2983,20 @@ class ProgramOverlay(private val context: Context) {
         /** 网速常显且时钟仅浮层显示时，浮层淡出期间网速向右滑补至最右缘的水平位移（px）。 */
         internal fun computeSpeedSlideRightPx(
             clockWidthPx: Int,
-            speedClockMarginEndPx: Int,
+            dividerWidthPx: Int,
+            dividerMarginStartPx: Int,
+            dividerMarginEndPx: Int,
             speedOutlinePadPx: Int,
             clockOutlinePadPx: Int,
             infoAlpha: Float,
-        ): Float = (clockWidthPx + speedClockMarginEndPx + speedOutlinePadPx - clockOutlinePadPx) * (1f - infoAlpha)
+        ): Float = (
+            clockWidthPx +
+                dividerWidthPx +
+                dividerMarginStartPx +
+                dividerMarginEndPx +
+                speedOutlinePadPx -
+                clockOutlinePadPx
+            ) * (1f - infoAlpha)
 
         /** 起止时间段，如 `20:30 - 22:00`。 */
         internal fun formatTimeRange(startAt: Long, durationSec: Long, tzOffsetMs: Int): String =
