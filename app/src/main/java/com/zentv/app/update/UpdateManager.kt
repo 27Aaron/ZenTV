@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.zentv.app.BuildConfig
 import com.zentv.app.data.Http
+import com.zentv.app.data.appPrefs
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -26,12 +27,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object UpdateManager {
 
     private const val TAG = "YspUpdate"
-    private const val PREFS = "ysp_prefs"
     private const val KEY_LAST_CHECK_MS = "update_last_check_ms"
     internal const val RESUME_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
     internal const val FAILED_CHECK_BACKOFF_MS = 10 * 60 * 1000L
     internal const val INVALID_SESSION_ID = -1
-    private const val MAX_SUMS_BYTES = 64L * 1024
+    private const val MAX_SUMS_BYTES = 64 * 1024
     private const val UPDATE_DIR = "update"
     private const val USER_AGENT = "ZenTV/${BuildConfig.VERSION_NAME}"
 
@@ -115,8 +115,7 @@ internal object UpdateManager {
     fun checkIfDue() {
         val context = appContext ?: return
         if (isBusyWithInstall()) return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val last = prefs.getLong(KEY_LAST_CHECK_MS, 0L)
+        val last = appPrefs(context).getLong(KEY_LAST_CHECK_MS, 0L)
         if (shouldSkipDueCheck(
                 lastSuccessWallMs = last,
                 nowWallMs = System.currentTimeMillis(),
@@ -176,6 +175,7 @@ internal object UpdateManager {
                         "Accept" to "application/vnd.github+json",
                         "User-Agent" to USER_AGENT,
                     ),
+                    requireHttps = !BuildConfig.DEBUG,
                 )
                 markChecked(context)
                 lastCheckFailedAtMs = -1L
@@ -264,7 +264,7 @@ internal object UpdateManager {
                         true
                     },
                 )
-                verifyDigest(context, part, target)
+                verifyDigest(part, target)
                 ApkVerifier.verify(context, part, target.version)
                 if (apk.exists()) apk.delete()
                 if (!part.renameTo(apk)) {
@@ -442,37 +442,32 @@ internal object UpdateManager {
     }
 
     private fun markChecked(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        appPrefs(context)
             .edit()
             .putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis())
             .apply()
     }
 
-    private fun verifyDigest(context: Context, apk: File, target: UpdateRelease) {
+    private fun verifyDigest(apk: File, target: UpdateRelease) {
         val sums = target.sums ?: return
         val requireHttps = !BuildConfig.DEBUG
         if (requireHttps && !sums.url.startsWith("https://", ignoreCase = true)) {
             Log.w(TAG, "sums skipped: non-HTTPS url")
             return
         }
-        val sumsFile = File(apk.parentFile ?: File(context.cacheDir, UPDATE_DIR), "SHA256SUMS.txt.tmp")
         val body = try {
-            // 复用 Http.download 校验 302 跳转后的最终协议，正式包拒绝降级到明文 HTTP
-            Http.download(
+            // 校验 302 跳转后的最终协议，正式包拒绝降级到明文 HTTP，且直接读入内存免磁盘临时文件
+            Http.get(
                 url = sums.url,
-                dest = sumsFile,
-                headers = mapOf("User-Agent" to USER_AGENT),
                 timeoutMs = Http.TIMEOUT_MS,
+                headers = mapOf("User-Agent" to USER_AGENT),
                 maxBytes = MAX_SUMS_BYTES,
                 requireHttps = requireHttps,
             )
-            sumsFile.readText()
         } catch (t: Throwable) {
             // 校验清单拿不到不拦着安装：签名核验还在，清单只防传输损坏
             Log.w(TAG, "sums unavailable: ${t.message}")
             return
-        } finally {
-            sumsFile.delete()
         }
         val expected = UpdateReleaseParser.digestFor(body, target.apk.name) ?: return
         if (ApkVerifier.sha256(apk) != expected) {

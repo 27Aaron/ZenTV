@@ -56,10 +56,12 @@ internal object Http {
         url: String,
         timeoutMs: Int = TIMEOUT_MS,
         headers: Map<String, String> = emptyMap(),
+        maxBytes: Int = MAX_RESPONSE_BYTES,
+        requireHttps: Boolean = false,
     ): String {
         val conn = open(url, timeoutMs, headers)
         return try {
-            readResponse(conn, MAX_RESPONSE_BYTES).toUtf8()
+            readResponse(conn, maxBytes, requireHttps).toUtf8()
         } finally {
             conn.disconnect()
         }
@@ -70,10 +72,11 @@ internal object Http {
         timeoutMs: Int = QUICK_TIMEOUT_MS,
         maxBytes: Int = MAX_RESPONSE_BYTES,
         headers: Map<String, String> = emptyMap(),
+        requireHttps: Boolean = false,
     ): ByteArray {
         val conn = open(url, timeoutMs, headers)
         return try {
-            readResponse(conn, maxBytes).takeBytes()
+            readResponse(conn, maxBytes, requireHttps).takeBytes()
         } finally {
             conn.disconnect()
         }
@@ -97,10 +100,7 @@ internal object Http {
     ): Long {
         val conn = open(url, timeoutMs, headers)
         try {
-            checkResponse(conn)
-            if (requireHttps && !conn.url.protocol.equals("https", ignoreCase = true)) {
-                throw HttpException("insecure redirect: ${conn.url}")
-            }
+            checkResponse(conn, requireHttps)
             val total = conn.contentLength.toLong().coerceAtLeast(0)
             if (total > maxBytes) throw IOException("download too large: $total")
             var done = 0L
@@ -149,8 +149,12 @@ internal object Http {
         }
     }
 
-    private fun readResponse(conn: HttpURLConnection, maxBytes: Int): ExactBaos {
-        checkResponse(conn)
+    private fun readResponse(
+        conn: HttpURLConnection,
+        maxBytes: Int,
+        requireHttps: Boolean = false,
+    ): ExactBaos {
+        checkResponse(conn, requireHttps)
         val contentLength = conn.contentLength
         if (contentLength > maxBytes) {
             throw IOException("response too large: $contentLength")
@@ -172,9 +176,14 @@ internal object Http {
             }
         }
 
-    private fun checkResponse(conn: HttpURLConnection) {
+    private fun checkResponse(conn: HttpURLConnection, requireHttps: Boolean = false) {
         val code = conn.responseCode
-        if (code in 200..299) return
+        if (code in 200..299) {
+            if (requireHttps && !conn.url.protocol.equals("https", ignoreCase = true)) {
+                throw HttpException("insecure redirect: ${conn.url}")
+            }
+            return
+        }
         val error = try {
             conn.errorStream?.use { readSnippet(it, MAX_ERROR_BYTES) }
         } catch (e: IOException) {

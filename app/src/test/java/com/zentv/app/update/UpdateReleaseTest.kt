@@ -369,6 +369,28 @@ class UpdateReleaseTest {
                 )
             }.exceptionOrNull()
             assertTrue(redirectErr is Http.HttpException)
+
+            val getRedirectErr = runCatching {
+                Http.get(
+                    url = "http://127.0.0.1:$port/redirect",
+                    requireHttps = true,
+                )
+            }.exceptionOrNull()
+            assertTrue(getRedirectErr is Http.HttpException)
+
+            val getPlainErr = runCatching {
+                Http.get(
+                    url = "http://127.0.0.1:$port/sums",
+                    requireHttps = true,
+                )
+            }.exceptionOrNull()
+            assertTrue(getPlainErr is Http.HttpException)
+
+            assertEquals("deadbeef  ZenTV.apk\n", Http.get("http://127.0.0.1:$port/sums", maxBytes = 64))
+            val overflowErr = runCatching {
+                Http.get("http://127.0.0.1:$port/sums", maxBytes = 8)
+            }.exceptionOrNull()
+            assertNotNull(overflowErr)
         } finally {
             server.stop(0)
             dest.delete()

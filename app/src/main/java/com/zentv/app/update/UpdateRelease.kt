@@ -1,5 +1,6 @@
 package com.zentv.app.update
 
+import com.zentv.app.data.optNonNullString
 import org.json.JSONObject
 
 /** GitHub Release 里挑好的一个安装包 */
@@ -32,7 +33,7 @@ internal object UpdateReleaseParser {
         val root = runCatching { JSONObject(json) }
             .getOrElse { throw ReleaseException("更新信息格式异常") }
         if (root.optBoolean("draft") || root.optBoolean("prerelease")) return null
-        val tag = root.optString("tag_name").trim()
+        val tag = root.optNonNullString("tag_name").trim()
         if (tag.isEmpty()) return null
         val version = tag.removePrefix("v")
         if (!SemVer.isNewer(version, installedVersion)) return null
@@ -41,7 +42,7 @@ internal object UpdateReleaseParser {
         val byName = HashMap<String, JSONObject>()
         var index = 0
         while (index < assets.length()) {
-            assets.optJSONObject(index)?.let { byName[it.optString("name")] = it }
+            assets.optJSONObject(index)?.let { byName[it.optNonNullString("name")] = it }
             index++
         }
 
@@ -85,8 +86,8 @@ internal object UpdateReleaseParser {
     }
 
     private fun assetOf(json: JSONObject): UpdateAsset {
-        val name = json.optString("name")
-        val url = json.optString("browser_download_url").trim()
+        val name = json.optNonNullString("name")
+        val url = json.optNonNullString("browser_download_url").trim()
         if (name.isEmpty() || !(url.startsWith("https://") || url.startsWith("http://"))) {
             throw ReleaseException("安装包地址无效")
         }
