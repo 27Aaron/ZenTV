@@ -13,9 +13,11 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.Layout
+import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.ReplacementSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
@@ -620,7 +622,7 @@ class ProgramOverlay(private val context: Context) {
             if (isTvDevice) LIVE_HINT_TV_SP else badgeTextSp,
             if (isTvDevice) FULLSCREEN_MUTED else OklchTheme.palette.badgeFullText,
         ).apply {
-            text = if (isTvDevice) LIVE_HINT_TV else LIVE_ACTION_TOUCH
+            text = if (isTvDevice) formatTvHintArrows(LIVE_HINT_TV) else LIVE_ACTION_TOUCH
             gravity = Gravity.CENTER
             isFocusable = false
             visibility = View.GONE
@@ -2191,12 +2193,40 @@ class ProgramOverlay(private val context: Context) {
     private fun applyTvLiveActionText(text: String, sizeSp: Float, color: Int) {
         if (renderedLiveActionText != text) {
             renderedLiveActionText = text
-            liveActionView.text = text
             liveActionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            liveActionView.text = formatTvHintArrows(text)
         }
         if (liveActionView.currentTextColor != color) {
             liveActionView.setTextColor(color)
         }
+    }
+
+    private fun formatTvHintArrows(raw: String): CharSequence {
+        val ss = SpannableString(raw)
+        for (i in raw.indices) {
+            val dir = arrowDirection(raw[i]) ?: continue
+            val prevIsArrow = i > 0 && arrowDirection(raw[i - 1]) != null
+            val nextIsArrow = i + 1 < raw.length && arrowDirection(raw[i + 1]) != null
+            ss.setSpan(
+                TriangleArrowSpan(
+                    direction = dir,
+                    padStartRatio = if (prevIsArrow) HINT_TRI_PAIR_HALF_GAP_RATIO else 0f,
+                    padEndRatio = if (nextIsArrow) HINT_TRI_PAIR_HALF_GAP_RATIO else 0f,
+                ),
+                i,
+                i + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        return ss
+    }
+
+    private fun arrowDirection(ch: Char): Int? = when (ch) {
+        '←' -> TriangleArrowSpan.DIR_LEFT
+        '→' -> TriangleArrowSpan.DIR_RIGHT
+        '↑' -> TriangleArrowSpan.DIR_UP
+        '↓' -> TriangleArrowSpan.DIR_DOWN
+        else -> null
     }
 
     private fun buildNextLabel(clock: String, title: String): CharSequence {
@@ -2204,6 +2234,117 @@ class ProgramOverlay(private val context: Context) {
         sb.setSpan(nextTagColorSpan, 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         sb.append(clock).append(' ').append(Typography.format(title))
         return sb
+    }
+
+    /**
+     * 电视端底栏遥控提示的实心等腰三角 Span：与顶栏 [NetSpeedView] 的 `▲`/`▼` 共享同一几何比例
+     * （高/底 = 0.70），按当前字号汉字墨迹高度等比缩放并居中对齐汉字光学中轴，自动继承字色与阴影，绘制期零分配。
+     */
+    private class TriangleArrowSpan(
+        private val direction: Int,
+        private val padStartRatio: Float = 0f,
+        private val padEndRatio: Float = 0f,
+    ) : ReplacementSpan() {
+        private val path = Path()
+        private val bounds = Rect()
+        private var cachedTextSize = -1f
+        private var inkCenterOffset = 0f
+        private var drawW = 0f
+        private var padStart = 0f
+        private var padEnd = 0f
+
+        private fun ensureGeometry(paint: Paint) {
+            val size = paint.textSize
+            if (size == cachedTextSize) return
+            cachedTextSize = size
+            paint.getTextBounds("国", 0, 1, bounds)
+            val inkH = bounds.height().toFloat().coerceAtLeast(size * 0.75f)
+            inkCenterOffset = (bounds.top + bounds.bottom) * 0.5f
+            val base = inkH * HINT_TRI_BASE_RATIO
+            val alt = base * HINT_TRI_ALTITUDE_RATIO
+            padStart = size * padStartRatio
+            padEnd = size * padEndRatio
+            path.reset()
+            when (direction) {
+                DIR_LEFT -> {
+                    val halfH = base * 0.5f
+                    drawW = alt
+                    path.moveTo(0f, 0f)
+                    path.lineTo(alt, -halfH)
+                    path.lineTo(alt, halfH)
+                }
+
+                DIR_RIGHT -> {
+                    val halfH = base * 0.5f
+                    drawW = alt
+                    path.moveTo(alt, 0f)
+                    path.lineTo(0f, -halfH)
+                    path.lineTo(0f, halfH)
+                }
+
+                DIR_UP -> {
+                    val halfW = base * 0.5f
+                    val halfH = alt * 0.5f
+                    drawW = base
+                    path.moveTo(halfW, -halfH)
+                    path.lineTo(0f, halfH)
+                    path.lineTo(base, halfH)
+                }
+
+                else -> {
+                    val halfW = base * 0.5f
+                    val halfH = alt * 0.5f
+                    drawW = base
+                    path.moveTo(halfW, halfH)
+                    path.lineTo(0f, -halfH)
+                    path.lineTo(base, -halfH)
+                }
+            }
+            path.close()
+        }
+
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?,
+        ): Int {
+            ensureGeometry(paint)
+            if (fm != null) paint.getFontMetricsInt(fm)
+            return ceil(padStart + drawW + padEnd).toInt()
+        }
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint,
+        ) {
+            ensureGeometry(paint)
+            val savedStyle = paint.style
+            val savedAa = paint.isAntiAlias
+            paint.style = Paint.Style.FILL
+            paint.isAntiAlias = true
+            val save = canvas.save()
+            canvas.translate(x + padStart, y + inkCenterOffset)
+            canvas.drawPath(path, paint)
+            canvas.restoreToCount(save)
+            paint.style = savedStyle
+            paint.isAntiAlias = savedAa
+        }
+
+        companion object {
+            const val DIR_LEFT = 0
+            const val DIR_RIGHT = 1
+            const val DIR_UP = 2
+            const val DIR_DOWN = 3
+        }
     }
 
     /** 轻量多目标 TouchDelegate：让手机顶栏三个相邻短按钮共享同一父容器的扩展点击区，仅在坐标变化时刷新避免打断按压 */
@@ -2666,6 +2807,9 @@ class ProgramOverlay(private val context: Context) {
         private const val SPEED_ARROW_GAP_DP = 3.2f
         private const val SPEED_TRI_WIDTH_RATIO = 0.80f
         private const val SPEED_TRI_HEIGHT_RATIO = 0.56f
+        private const val HINT_TRI_BASE_RATIO = 0.64f
+        private const val HINT_TRI_ALTITUDE_RATIO = SPEED_TRI_HEIGHT_RATIO / SPEED_TRI_WIDTH_RATIO
+        private const val HINT_TRI_PAIR_HALF_GAP_RATIO = 0.12f
         private const val CLOCK_OUTLINE_STROKE_DP = 0.9f
         private const val SPEED_OUTLINE_STROKE_DP = 0.55f
         private const val CLOCK_OUTLINE_COLOR = 0x90000000.toInt()
