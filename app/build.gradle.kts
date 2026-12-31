@@ -45,8 +45,8 @@ android {
         applicationId = "com.zentv.app"
         minSdk = 21
         targetSdk = 37
-        versionCode = 22
-        versionName = "0.9.0"
+        versionCode = 23
+        versionName = "0.9.1"
 
         buildConfigField(
             "String",

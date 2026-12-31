@@ -2,6 +2,11 @@
 
 ## [未发布]
 
+## [0.9.1] - 2026-12-31
+
+### 新增
+- **设置标签更新小红点提醒**：后台静默检测到新版本（或待授权/待确认安装）时，在选台侧边栏顶部「设置」标签右上角亮起静态朱红小红点，不打扰全屏观影；检查失败或下载中不误亮，并自适应深浅主题与窄屏密度。
+
 ## [0.9.0] - 2026-12-31
 
 ### 新增
@@ -291,7 +296,8 @@
 - Android TV 与手机统一横屏（`sensorLandscape`），配套 ZenTV 全套自适应图标、Android 13 主题单色图标、旧版桌面图标、Android 12+ 纯黑启动屏及 160×90dp 电视横幅。
 - 支持通过本地未跟踪的 `keystore.properties` 或 `ZENTV_KEYSTORE_*` 环境变量进行 Gradle Release 正式签名。
 
-[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.9.0...HEAD
+[未发布]: https://github.com/27Aaron/ZenTV/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.9.1
 [0.9.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.9.0
 [0.8.1]: https://github.com/27Aaron/ZenTV/releases/tag/v0.8.1
 [0.8.0]: https://github.com/27Aaron/ZenTV/releases/tag/v0.8.0
