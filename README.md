@@ -26,15 +26,15 @@
 
 | 左侧选台栏与实时预览 | 右侧 7 天节目单 |
 | :---: | :---: |
-| ![电视端左侧选台栏与实时预览](docs/screenshots/tv-drawer.webp) | ![电视端右侧 7 天节目单](docs/screenshots/tv-guide.webp) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/tv-drawer-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/tv-drawer-light.webp" /><img alt="电视端左侧选台栏与实时预览" src="docs/screenshots/tv-drawer-dark.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/tv-guide-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/tv-guide-light.webp" /><img alt="电视端右侧 7 天节目单" src="docs/screenshots/tv-guide-dark.webp" /></picture> |
 | **回看与平滑进度定位** | **播放与设备设置** |
-| ![电视端回看与进度定位](docs/screenshots/tv-catchup.webp) | ![电视端设置页](docs/screenshots/tv-settings.webp) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/tv-catchup-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/tv-catchup-light.webp" /><img alt="电视端回看与进度定位" src="docs/screenshots/tv-catchup-dark.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/tv-settings-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/tv-settings-light.webp" /><img alt="电视端设置页" src="docs/screenshots/tv-settings-dark.webp" /></picture> |
 
 ### Android 手机（横屏）
 
 | 全屏播放与进度控制栏 | 选台列表与频道收藏 |
 | :---: | :---: |
-| ![手机端全屏播放与控制栏](docs/screenshots/phone-player.webp) | ![手机端选台与收藏](docs/screenshots/phone-drawer.webp) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-player-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/phone-player-light.webp" /><img alt="手机端全屏播放与控制栏" src="docs/screenshots/phone-player-dark.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-drawer-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/phone-drawer-light.webp" /><img alt="手机端选台与收藏" src="docs/screenshots/phone-drawer-dark.webp" /></picture> |
 
 ## 核心特性
 
