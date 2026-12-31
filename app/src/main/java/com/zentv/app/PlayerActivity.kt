@@ -581,6 +581,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = false
             gravity = Gravity.CENTER
+            lockCjkSingleLineMinHeight()
             text = loadingTitle(initialName)
         }
 
@@ -589,6 +590,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_FULL_SP)
             includeFontPadding = false
             gravity = Gravity.CENTER
+            lockCjkSingleLineMinHeight()
             text = LOADING_SUBTITLE
         }
 

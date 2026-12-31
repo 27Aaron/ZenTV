@@ -91,10 +91,12 @@ class ProgramOverlay(private val context: Context) {
     private val channelNameView: TextView = context.singleLineText(
         CHANNEL_TEXT_SP,
         Color.WHITE,
-        bold = true,
         ellipsizeEnd = true,
     ).apply {
         setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        lockCjkSingleLineMinHeight()
+        // 中文字体 ascent 顶留白大于底留白，按实测字面中心上提微调，与右侧几何居中的画质胶囊严格同轴
+        translationY = -cjkInkCenterOffsetPx()
     }
     private val qualityBadgeView: TextView = context.singleLineText(BADGE_TEXT_SP, BADGE_TEXT_COLOR).apply {
         gravity = Gravity.CENTER
@@ -115,6 +117,7 @@ class ProgramOverlay(private val context: Context) {
     private val statusBadgeView: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
+        isBaselineAligned = false
         setPadding(context.dp(Spacing.BADGE_H_PAD), 0, context.dp(Spacing.BADGE_H_PAD), 0)
         background = statusBadgeBackground
         visibility = View.GONE
@@ -303,9 +306,15 @@ class ProgramOverlay(private val context: Context) {
         // ---- 顶部柔和羽化遮罩：左上「[☰] 频道名 + 画质标签 + 状态标签」，右上「时钟」 ----
         val menuIcon = if (isTvDevice) null else MenuIconView(context)
         menuIconView = menuIcon
+        val channelTriggerMinHeight = maxOf(
+            channelNameView.minimumHeight,
+            if (menuIcon != null) context.dp(MENU_ICON_H_DP) else 0,
+        )
         channelTrigger = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            minimumHeight = channelTriggerMinHeight
             isFocusable = false
             clipChildren = false
             if (menuIcon != null) {
@@ -375,6 +384,7 @@ class ProgramOverlay(private val context: Context) {
         }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             clipChildren = false
             val badgeHeight = context.dp(BADGE_HEIGHT_DP)
             addView(
@@ -426,10 +436,19 @@ class ProgramOverlay(private val context: Context) {
             }
         }
         speedClockMarginEndPx = (speedGapPx - speedView.outlinePadPx - clockView.outlinePadPx).coerceAtLeast(0)
+        // 锁定顶栏左区（无纵内边距且常驻可见）的统一最小行高，防止纯英文台名（如 CCTV1/CGTN）
+        // 与中英/中文台名（如 CGTN 法语频道/北京卫视）或右侧时钟网速显隐切换时整行纵向跳动
+        leftHeader.minimumHeight = maxOf(
+            channelTriggerMinHeight,
+            context.dp(BADGE_HEIGHT_DP),
+            speedView.fixedHeightPx,
+            clockView.cjkSingleLineHeight(),
+        )
 
         rightHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             clipChildren = false
             addView(
                 speedView,
@@ -454,6 +473,7 @@ class ProgramOverlay(private val context: Context) {
         topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             clipChildren = false
             background = topScrim
             addView(
@@ -500,8 +520,9 @@ class ProgramOverlay(private val context: Context) {
         }
 
         // ---- 底部柔和羽化遮罩：当前节目 + 起止时间、进度条、下一档 ----
-        programTitleView = context.singleLineText(PROGRAM_TEXT_SP, Color.WHITE, bold = true, ellipsizeEnd = true).apply {
+        programTitleView = context.singleLineText(PROGRAM_TEXT_SP, Color.WHITE, ellipsizeEnd = true).apply {
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            lockCjkSingleLineMinHeight()
         }
 
         programTimeView = context.singleLineText(TIME_TEXT_SP, TIME_TEXT_COLOR).apply {
@@ -514,9 +535,9 @@ class ProgramOverlay(private val context: Context) {
         programRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            // 显式关闭基线对齐并锁定单行 CJK 最小高度，防止纯英文/数字节目名与中文节目名切换时行高和纵向对齐跳动
+            // 显式关闭基线对齐并按设备真实 CJK 行高锁定最小高度，防止纯英文/数字与中文节目名切换时行高和纵向对齐跳动
             isBaselineAligned = false
-            minimumHeight = (programTitleView.textSize * PROGRAM_ROW_MIN_HEIGHT_RATIO).roundToInt()
+            minimumHeight = maxOf(programTitleView.minimumHeight, programTimeView.cjkSingleLineHeight())
             addView(
                 programTitleView,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
@@ -542,6 +563,7 @@ class ProgramOverlay(private val context: Context) {
         seekLabelView = context.singleLineText(NEXT_TEXT_SP, TIME_TEXT_COLOR, ellipsizeEnd = true).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            lockCjkSingleLineMinHeight()
             visibility = View.GONE
         }
 
@@ -568,6 +590,7 @@ class ProgramOverlay(private val context: Context) {
         nextProgramView = context.singleLineText(NEXT_TEXT_SP, NEXT_TITLE_COLOR, ellipsizeEnd = true).apply {
             minLines = 1
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            lockCjkSingleLineMinHeight()
         }
 
         val subLeftSlot = FrameLayout(context).apply {
@@ -589,7 +612,8 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        val subRowHeight = context.dp(SUB_ROW_MIN_HEIGHT_DP)
+        val liveActionMinHeight = maxOf(context.dp(SUB_ROW_MIN_HEIGHT_DP), liveActionView.cjkSingleLineHeight())
+        val subRowHeight = maxOf(liveActionMinHeight, nextProgramView.minimumHeight)
         subBarSlot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -604,7 +628,7 @@ class ProgramOverlay(private val context: Context) {
                 liveActionView,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    if (isTvDevice) ViewGroup.LayoutParams.WRAP_CONTENT else subRowHeight,
+                    if (isTvDevice) ViewGroup.LayoutParams.WRAP_CONTENT else liveActionMinHeight,
                 ).apply {
                     marginStart = context.dp(Spacing.HEADER_REGIONS_GAP)
                 },
@@ -1379,12 +1403,13 @@ class ProgramOverlay(private val context: Context) {
                     .start()
             }
             animateInfoAlpha(1f)
-        } else if (!wasShown || root.alpha < 1f) {
+        } else if (!wasShown || root.alpha < 1f || topBar.translationY != 0f || bottomBar.translationY != 0f) {
             leftHeader.translationY = 0f
             clockView.translationY = 0f
             speedView.translationY = 0f
             speedView.translationX = 0f
-            if (!wasShown) {
+            // 仅从完全隐藏态进场时摆到起点；淡出半途切台直接从当前位移顺滑折返，避免瞬间外跳
+            if (!wasShown && root.alpha <= 0.01f) {
                 topBar.translationY = -barSlidePx
                 bottomBar.translationY = barSlidePx
             }
@@ -1397,7 +1422,9 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun animateBars(enter: Boolean) {
-        val durationMs = if (enter) Motion.OVERLAY_FADE_IN_MS else Motion.OVERLAY_FADE_OUT_MS
+        val baseMs = if (enter) Motion.OVERLAY_FADE_IN_MS else Motion.OVERLAY_FADE_OUT_MS
+        val remaining = if (enter) 1f - root.alpha else root.alpha
+        val durationMs = if (remaining >= 0.99f) baseMs else Motion.scaledDuration(baseMs, remaining.coerceIn(0f, 1f))
         val interpolator = if (enter) Motion.FLUID_OUT else Motion.FLUID_IN_OUT
         root.animate().cancel()
         topBar.animate().cancel()
@@ -1479,6 +1506,7 @@ class ProgramOverlay(private val context: Context) {
                 speedView.translationX = 0f
             }
         } else {
+            leftHeader.translationY = 0f
             clockView.translationY = 0f
             speedView.translationY = 0f
             speedView.translationX = 0f
@@ -2103,7 +2131,7 @@ class ProgramOverlay(private val context: Context) {
      * 仿安卓状态栏紧凑双行网速视图（上行在上、下行在下）：
      * - 画布直绘并将双行字面高度精确对齐右侧时钟 [CLOCK_TEXT_SP] 的数字字高，彻底消除 TextView 行框留白；
      * - 文本与矢量 `↑`/`↓` 箭头均采用与时钟同色纯白 + 广电字幕风极细黑边双遍绘制，亮暗画面下质感完全统一；
-     * - 预留 `888 KB/s` / `9.9 MB/s` 常规宽度，数值每秒变化时不触发重排、箭头稳如磐石不晃动。
+     * - 预留 `888 KB/s` / `88.8 MB/s` 常规宽度，4K/8K 突发拉片也不触发重排、箭头稳如磐石不晃动。
      */
     private class NetSpeedView(
         context: Context,
@@ -2148,6 +2176,8 @@ class ProgramOverlay(private val context: Context) {
             color = CLOCK_COLOR
         }
         private val viewHeightPx: Int
+        val fixedHeightPx: Int
+            get() = viewHeightPx
         private val rowCapH: Float
         private val txBaselineY: Float
         private val rxBaselineY: Float
@@ -2197,7 +2227,7 @@ class ProgramOverlay(private val context: Context) {
             arrowBlockWidth = outlinePadPx + arrowHalfW * 2f + arrowGapPx
             reservedValueWidth = maxOf(
                 textFillPaint.measureText("888 KB/s"),
-                textFillPaint.measureText("9.9 MB/s"),
+                textFillPaint.measureText("88.8 MB/s"),
             )
             desiredWidthPx = computeWidth()
         }
@@ -2290,10 +2320,9 @@ class ProgramOverlay(private val context: Context) {
         internal const val SUB_BAR_TOP_MARGIN_DP =
             Spacing.PROGRESS_TO_NEXT_GAP - PROGRESS_TOUCH_INSET_DP
 
-        private const val CHANNEL_TEXT_SP = 21f
-        private const val PROGRAM_ROW_MIN_HEIGHT_RATIO = 1.45f
-        private const val STATUS_PULSE_MS = 1200L
         private const val CLOCK_TEXT_SP = 19f
+        private const val CHANNEL_TEXT_SP = CLOCK_TEXT_SP
+        private const val STATUS_PULSE_MS = 1200L
         private const val TV_SPEED_TEXT_SP = 9.2f
         private const val PHONE_SPEED_TEXT_SP = 8.8f
         private const val SPEED_MIN_ROW_GAP_DP = 2.4f

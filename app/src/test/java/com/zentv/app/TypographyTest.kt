@@ -50,4 +50,23 @@ class TypographyTest {
         assertFalse(Typography.isLatinRunContinuation(season, season.indexOf(' ')))
         assertFalse(Typography.isLatinRunContinuation(season, season.indexOf('赛')))
     }
+
+    @Test
+    fun classifiesCjkAndLatinAndKeepsJvmFallbackSafe() {
+        assertTrue(Typography.hasCjk("江苏卫视"))
+        assertFalse(Typography.hasLatinOrDigit("江苏卫视"))
+
+        assertFalse(Typography.hasCjk("CGTN"))
+        assertTrue(Typography.hasLatinOrDigit("CGTN"))
+        assertFalse(Typography.hasCjk("CCTV5+"))
+        assertTrue(Typography.hasLatinOrDigit("CCTV5+"))
+        assertFalse(Typography.hasCjk("4K"))
+        assertTrue(Typography.hasLatinOrDigit("4K"))
+
+        assertTrue(Typography.hasCjk("CGTN 外语纪录频道"))
+        assertTrue(Typography.hasLatinOrDigit("CGTN 外语纪录频道"))
+
+        assertEquals("CGTN", Typography.format("CGTN").toString())
+        assertEquals("CGTN 法语频道", Typography.format("CGTN法语频道").toString())
+    }
 }

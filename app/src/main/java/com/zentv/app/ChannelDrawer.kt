@@ -158,6 +158,7 @@ class ChannelDrawer(
     private val tabRow: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
     }
     private val groupTabs = ArrayList<GroupTab>()
     private val tabIndicator: View = cursorBar(context).apply {
@@ -1206,6 +1207,11 @@ class ChannelDrawer(
                 }
             }
             row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 17.5f)
+            val nameMin = row.nameView.lockCjkSingleLineMinHeight()
+            (row.nameView.parent as? View)?.let { titleRow ->
+                val titleMin = maxOf(nameMin, context.dp(PlayingBarsView.BARS_SIZE_DP))
+                if (titleRow.minimumHeight != titleMin) titleRow.minimumHeight = titleMin
+            }
             row.nameView.setMaxWidthIfChanged(
                 titleMaxWidth(
                     isPlaying = row.playingBars.visibility == View.VISIBLE,
@@ -1213,7 +1219,9 @@ class ChannelDrawer(
                 ),
             )
             row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12.5f else 13f)
+            row.programView.lockCjkSingleLineMinHeight()
             row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
+            row.timeView.lockCjkSingleLineMinHeight()
         }
     }
 
@@ -1626,6 +1634,7 @@ class ChannelDrawer(
         }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             clipChildren = false
             isClickable = true
             isFocusable = false
@@ -1671,13 +1680,17 @@ class ChannelDrawer(
             )
         }
 
-        val nameView = context.singleLineText(17.5f, Color.WHITE, bold = true, ellipsizeEnd = true)
+        val nameView = context.singleLineText(17.5f, Color.WHITE, bold = true, ellipsizeEnd = true).apply {
+            lockCjkSingleLineMinHeight()
+        }
         val playingBars = PlayingBarsView(context, BRAND_RED).apply {
             visibility = View.GONE
         }
         val titleRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            minimumHeight = maxOf(nameView.minimumHeight, context.dp(PlayingBarsView.BARS_SIZE_DP))
             addView(
                 nameView,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1694,9 +1707,12 @@ class ChannelDrawer(
             )
         }
 
-        val programView = context.singleLineText(13f, GRAY_SUB, ellipsizeEnd = true)
+        val programView = context.singleLineText(13f, GRAY_SUB, ellipsizeEnd = true).apply {
+            lockCjkSingleLineMinHeight()
+        }
         val timeView = context.singleLineText(12f, GRAY_MUTED).apply {
             fontFeatureSettings = "tnum"
+            lockCjkSingleLineMinHeight()
         }
 
         val textColumn = LinearLayout(context).apply {
@@ -1838,6 +1854,7 @@ class ChannelDrawer(
         val sp = if (isCompactPanel() || groupTabs.size >= 5) COMPACT_TAB_TEXT_SP else TAB_TEXT_SP
         for (tab in groupTabs) {
             tab.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            tab.label.lockCjkSingleLineMinHeight(reserveBold = true)
         }
     }
 
@@ -1845,6 +1862,7 @@ class ChannelDrawer(
         val label = context.singleLineText(TAB_TEXT_SP, Color.WHITE).apply {
             text = title
             gravity = Gravity.CENTER
+            lockCjkSingleLineMinHeight(reserveBold = true)
         }
         val weight = if (title.length >= 3) WIDE_TAB_WEIGHT else 1f
         val container = LinearLayout(context).apply {

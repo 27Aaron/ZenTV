@@ -130,12 +130,6 @@ internal class CatchupPanel(
             text = "回到直播"
             visibility = View.GONE
             isFocusable = false
-            setPadding(
-                context.dp(Spacing.GUIDE_HEADER_ACTION_H_PAD),
-                context.dp(Spacing.GUIDE_HEADER_ACTION_V_PAD),
-                context.dp(Spacing.GUIDE_HEADER_ACTION_H_PAD),
-                context.dp(Spacing.GUIDE_HEADER_ACTION_V_PAD),
-            )
             isClickable = true
             attachTouchPressScale(0.92f)
             setOnClickListener { onLiveSelected() }
@@ -153,6 +147,7 @@ internal class CatchupPanel(
     ).apply {
         typeface = mediumTypeface
         letterSpacing = 0.02f
+        lockCjkSingleLineMinHeight()
     }
 
     private val dayPrevArrow = createDayArrow("◀", delta = -1)
@@ -163,6 +158,7 @@ internal class CatchupPanel(
     private val dayBar = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
         visibility = View.GONE
         if (selectOnTap) {
             // 手机端左右箭头自带 8dp 水平热区内边距，右侧 padding 归零使「▶」视觉右缘精准对齐下方行内边距
@@ -217,6 +213,7 @@ internal class CatchupPanel(
     private val headerView = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
         if (selectOnTap) {
             // 「回到直播」按钮自带 8dp 水平内边距（与行水平内边距一致），右缘补 0 即可精准对齐下方列表右缘
             setPadding(
@@ -244,6 +241,11 @@ internal class CatchupPanel(
                 context.dp(Spacing.GUIDE_ROW_H_PAD),
                 context.dp(Spacing.GUIDE_HEADER_BOTTOM),
             )
+        }
+        val titleMin = headerTitleView.lockCjkSingleLineMinHeight()
+        val actionMin = headerLiveAction?.lockCjkSingleLineMinHeight() ?: 0
+        if (selectOnTap) {
+            minimumHeight = maxOf(titleMin, actionMin)
         }
         addView(headerTitleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         headerLiveAction?.let { action ->
@@ -549,6 +551,7 @@ internal class CatchupPanel(
         if (compact == isCompact) return
         compact = isCompact
         dayLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, dayBarTextSp())
+        dayLabelView.lockCjkSingleLineMinHeight()
         for (i in 0 until listView.childCount) {
             val holder = listView.getChildAt(i).tag as? RowHolder ?: continue
             applyHolderDensity(holder)
@@ -1197,12 +1200,17 @@ internal class CatchupPanel(
     private fun createRowView(): RowHolder {
         val timeView = context.singleLineText(timeTextSp(), GRAY_MUTED).apply {
             fontFeatureSettings = "tnum"
+            lockCjkSingleLineMinHeight()
         }
-        val titleView = context.singleLineText(titleTextSp(), TEXT_MAIN, ellipsizeEnd = true)
+        val titleView = context.singleLineText(titleTextSp(), TEXT_MAIN, ellipsizeEnd = true).apply {
+            lockCjkSingleLineMinHeight(reserveBold = true)
+        }
         val playingBars = PlayingBarsView(context, BRAND_RED).apply {
             visibility = View.GONE
         }
-        val statusView = context.singleLineText(statusTextSp(), BRAND_RED_SUB)
+        val statusView = context.singleLineText(statusTextSp(), BRAND_RED_SUB).apply {
+            lockCjkSingleLineMinHeight()
+        }
         val vPad = context.dp(if (compact) Spacing.GUIDE_ROW_V_PAD_COMPACT else Spacing.GUIDE_ROW_V_PAD)
         val timeWidth = timeColWidthPx()
         val focusBg = if (selectOnTap) null else tvFocusCardDrawable(context).apply { alpha = 0 }
@@ -1266,6 +1274,7 @@ internal class CatchupPanel(
         val vPad = context.dp(if (compact) Spacing.GUIDE_ROW_V_PAD_COMPACT else Spacing.GUIDE_ROW_V_PAD)
         holder.root.setPadding(context.dp(Spacing.GUIDE_ROW_H_PAD), vPad, context.dp(Spacing.GUIDE_ROW_H_PAD), vPad)
         holder.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, timeTextSp())
+        holder.timeView.lockCjkSingleLineMinHeight()
         val width = timeColWidthPx()
         (holder.timeView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             if (lp.width != width) {
@@ -1274,7 +1283,9 @@ internal class CatchupPanel(
             }
         }
         holder.titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleTextSp())
+        holder.titleView.lockCjkSingleLineMinHeight(reserveBold = true)
         holder.statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusTextSp())
+        holder.statusView.lockCjkSingleLineMinHeight()
     }
 
     internal companion object {

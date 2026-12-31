@@ -242,6 +242,9 @@ internal class SettingsPanel(
                     )
                     if (cell.action) {
                         cell.detail?.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
+                        syncUpdateCellMinHeight(cell)
+                    } else {
+                        cell.label.lockCjkSingleLineMinHeight(reserveBold = true)
                     }
                 }
             }
@@ -586,6 +589,7 @@ internal class SettingsPanel(
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
+                    isBaselineAligned = false
                     weightSum = columns.toFloat()
                     clipChildren = false
                     layoutParams = LinearLayout.LayoutParams(
@@ -606,6 +610,7 @@ internal class SettingsPanel(
                             detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionDetailSp())
                             detailView.visibility = if (updateDetail.isEmpty()) View.GONE else View.VISIBLE
                         }
+                        syncUpdateCellMinHeight(cell)
                     } else {
                         cell = obtainCell()
                         cell.label.text = mainLabelOf(entry)
@@ -616,6 +621,7 @@ internal class SettingsPanel(
                             rowVerticalPad,
                         )
                         cell.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainTextSp)
+                        cell.label.lockCjkSingleLineMinHeight(reserveBold = true)
                     }
                     val rowIndex = index
                     cell.root.setOnClickListener { selectRow(rowIndex) }
@@ -710,7 +716,7 @@ internal class SettingsPanel(
     }
 
     private fun mainLabelOf(entry: SettingsEntry): CharSequence = when (entry) {
-        is SettingsEntry.Quality -> entry.title
+        is SettingsEntry.Quality -> Typography.format(entry.title)
         is SettingsEntry.Decoder -> entry.label
         is SettingsEntry.Aspect -> entry.label
         is SettingsEntry.Clock -> entry.label
@@ -772,6 +778,7 @@ internal class SettingsPanel(
     private fun createCell(): OptionCell {
         val label = context.singleLineText(mainTextSp, OPTION_TEXT_COLOR, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.CENTER
+            lockCjkSingleLineMinHeight(reserveBold = true)
         }
         val cellRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -797,13 +804,17 @@ internal class SettingsPanel(
     private fun createUpdateCell(): OptionCell {
         val label = context.singleLineText(actionLabelSp(), OPTION_TEXT_COLOR, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            lockCjkSingleLineMinHeight(reserveBold = true)
         }
         val detail = context.singleLineText(actionDetailSp(), GRAY_MUTED, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            lockCjkSingleLineMinHeight()
         }
         val contentRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            minimumHeight = maxOf(label.minimumHeight, detail.minimumHeight)
             addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(
                 detail,
@@ -862,6 +873,15 @@ internal class SettingsPanel(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         return OptionCell(cellRoot, label, detail, action = true)
+    }
+
+    private fun syncUpdateCellMinHeight(cell: OptionCell) {
+        val labelMin = cell.label.lockCjkSingleLineMinHeight(reserveBold = true)
+        val detailMin = cell.detail?.lockCjkSingleLineMinHeight() ?: 0
+        val targetMin = maxOf(labelMin, detailMin)
+        (cell.label.parent as? View)?.let { row ->
+            if (row.minimumHeight != targetMin) row.minimumHeight = targetMin
+        }
     }
 
     /** 设置页最底部的版本号：直接使用编译期 [BuildConfig.VERSION_NAME]，避免主线程 PackageManager IPC */

@@ -9,12 +9,16 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.Layout
+import android.text.StaticLayout
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
@@ -162,8 +166,75 @@ internal fun Context.singleLineText(
     setTextColor(color)
     if (bold) setTypeface(typeface, Typeface.BOLD)
     if (!includePad) includeFontPadding = false
+    gravity = Gravity.START or Gravity.CENTER_VERTICAL
     maxLines = 1
     if (ellipsizeEnd) ellipsize = TextUtils.TruncateAt.END
+}
+
+private fun TextView.buildSampleLayout(sample: CharSequence): StaticLayout =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        StaticLayout.Builder.obtain(sample, 0, sample.length, paint, Int.MAX_VALUE / 2)
+            .setIncludePad(includeFontPadding)
+            .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    setUseLineSpacingFromFallbacks(isFallbackLineSpacing)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    setMinimumFontMetrics(minimumFontMetrics)
+                    setUseBoundsForWidth(useBoundsForWidth)
+                }
+            }
+            .build()
+    } else {
+        @Suppress("DEPRECATION")
+        StaticLayout(
+            sample,
+            paint,
+            Int.MAX_VALUE / 2,
+            Layout.Alignment.ALIGN_NORMAL,
+            lineSpacingMultiplier,
+            lineSpacingExtra,
+            includeFontPadding,
+        )
+    }
+
+/**
+ * 测量当前画笔与内边距下单行中日韩混排真实行高（与系统 TextView StaticLayout 排版完全一致）；
+ * [reserveBold] 为真时兼顾粗体字重度量，避免焦点切换字重触发重排跳动。
+ */
+internal fun TextView.cjkSingleLineHeight(reserveBold: Boolean = false): Int {
+    val sample = Typography.format("国A")
+    var lineHeight = buildSampleLayout(sample).height
+    if (reserveBold && typeface?.isBold != true) {
+        val savedTypeface = paint.typeface
+        paint.typeface = Typeface.create(savedTypeface, Typeface.BOLD)
+        lineHeight = maxOf(lineHeight, buildSampleLayout(sample).height)
+        paint.typeface = savedTypeface
+    }
+    return lineHeight + compoundPaddingTop + compoundPaddingBottom
+}
+
+/**
+ * 计算当前画笔下单行汉字字面墨迹中心相对 TextView 几何中线（height / 2）的向下偏移像素：
+ * 中文字体 ascent 顶部留白大于 descent 底部留白，与几何居中的胶囊/图标并排时用负值补偿即可让字面中心与胶囊中轴严格齐平。
+ */
+internal fun TextView.cjkInkCenterOffsetPx(): Float {
+    val layout = buildSampleLayout("国")
+    val boxHeight = layout.height.toFloat()
+    if (boxHeight <= 0f) return 0f
+    val baseline = layout.getLineBaseline(0).toFloat()
+    val bounds = Rect()
+    paint.getTextBounds("国", 0, 1, bounds)
+    val inkCenter = baseline + (bounds.top + bounds.bottom) * 0.5f
+    return inkCenter - boxHeight * 0.5f
+}
+
+/** 锁定单行中日韩混排最小高度，消除纯英文/数字（Roboto 度量）与含中文文案（CJK 度量）切换时的行高跳动 */
+internal fun TextView.lockCjkSingleLineMinHeight(reserveBold: Boolean = false): Int {
+    val h = cjkSingleLineHeight(reserveBold = reserveBold)
+    if (minimumHeight != h) minimumHeight = h
+    return h
 }
 
 internal fun Context.panelSectionHeader(
