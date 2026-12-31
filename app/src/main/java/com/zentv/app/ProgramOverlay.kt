@@ -98,7 +98,7 @@ class ProgramOverlay(private val context: Context) {
     }
     private val qualityBadgeView: TextView = context.singleLineText(BADGE_TEXT_SP, BADGE_TEXT_COLOR).apply {
         gravity = Gravity.CENTER
-        setPadding(context.dp(BADGE_H_PADDING_DP), 0, context.dp(BADGE_H_PADDING_DP), 0)
+        setPadding(context.dp(Spacing.BADGE_H_PAD), 0, context.dp(Spacing.BADGE_H_PAD), 0)
         background = qualityBadgeBackground
         visibility = View.GONE
     }
@@ -115,14 +115,14 @@ class ProgramOverlay(private val context: Context) {
     private val statusBadgeView: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
-        setPadding(context.dp(BADGE_H_PADDING_DP), 0, context.dp(BADGE_H_PADDING_DP), 0)
+        setPadding(context.dp(Spacing.BADGE_H_PAD), 0, context.dp(Spacing.BADGE_H_PAD), 0)
         background = statusBadgeBackground
         visibility = View.GONE
         val dotSize = context.dp(STATUS_DOT_DP)
         addView(
             statusDotView,
             LinearLayout.LayoutParams(dotSize, dotSize).apply {
-                marginEnd = context.dp(5)
+                marginEnd = context.dp(Spacing.BADGE_DOT_GAP)
             },
         )
         addView(
@@ -201,8 +201,8 @@ class ProgramOverlay(private val context: Context) {
     private var barAtStart: Boolean = false
     private var barLastTargetSec: Long = 0L
     private val barTouchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
-    private val barThumbGrabSlop: Float = context.dp(BAR_THUMB_GRAB_SLOP_DP).toFloat()
-    private val barGrabDecayPx: Float = context.dp(BAR_GRAB_DECAY_DP).toFloat()
+    private val barThumbGrabSlop: Float = context.dp(Spacing.BAR_THUMB_GRAB_SLOP).toFloat()
+    private val barGrabDecayPx: Float = context.dp(Spacing.BAR_GRAB_DECAY).toFloat()
 
     /** 全面屏挖孔安全区，避免全屏或停靠态顶栏频道名/时钟与底栏节目信息被摄像头孔压住 */
     private var cutoutLeft: Int = 0
@@ -255,8 +255,10 @@ class ProgramOverlay(private val context: Context) {
     private var infoAnimator: ValueAnimator? = null
     private var statusPulse: ObjectAnimator? = null
 
-    private val barSlidePx: Float = context.dp(BAR_SLIDE_DP).toFloat()
-    private val speedGapPx: Int = context.dp(if (isTvDevice) TV_SPEED_CLOCK_GAP_DP else PHONE_SPEED_CLOCK_GAP_DP)
+    private val barSlidePx: Float = context.dp(Spacing.MOTION_PANEL_PARALLAX).toFloat()
+    private val speedGapPx: Int = context.dp(
+        if (isTvDevice) Spacing.RIGHT_HEADER_SPEED_GAP_TV else Spacing.RIGHT_HEADER_SPEED_GAP_PHONE,
+    )
     private val speedMeter = NetSpeedMeter()
     private val speedSupported: Boolean = speedMeter.isSupported()
 
@@ -318,7 +320,7 @@ class ProgramOverlay(private val context: Context) {
                         context.dp(MENU_ICON_W_DP),
                         context.dp(MENU_ICON_H_DP),
                     ).apply {
-                        marginEnd = context.dp(MENU_ICON_GAP_DP)
+                        marginEnd = context.dp(Spacing.CHANNEL_TRIGGER_ICON_GAP)
                     },
                 )
             }
@@ -352,17 +354,17 @@ class ProgramOverlay(private val context: Context) {
                 val avail = MeasureSpec.getSize(widthMeasureSpec)
                 if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && avail > 0) {
                     var reserved = if (menuIconView?.visibility == View.VISIBLE) {
-                        context.dp(MENU_ICON_W_DP + MENU_ICON_GAP_DP)
+                        context.dp(MENU_ICON_W_DP + Spacing.CHANNEL_TRIGGER_ICON_GAP)
                     } else {
                         0
                     }
                     if (qualityBadgeView.visibility == View.VISIBLE) {
                         measureChildWithMargins(qualityBadgeView, widthMeasureSpec, 0, heightMeasureSpec, 0)
-                        reserved += qualityBadgeView.measuredWidth + context.dp(10)
+                        reserved += qualityBadgeView.measuredWidth + context.dp(Spacing.CHANNEL_TO_BADGES_GAP)
                     }
                     if (statusBadgeView.visibility == View.VISIBLE) {
                         measureChildWithMargins(statusBadgeView, widthMeasureSpec, 0, heightMeasureSpec, 0)
-                        reserved += statusBadgeView.measuredWidth + context.dp(8)
+                        reserved += statusBadgeView.measuredWidth + context.dp(Spacing.BADGE_SIBLING_GAP)
                     }
                     val cap = computeTitleMaxWidth(avail, reserved, context.dp(MIN_TITLE_WIDTH_DP))
                     if (channelNameView.maxWidth != cap) channelNameView.maxWidth = cap
@@ -387,7 +389,7 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     badgeHeight,
                 ).apply {
-                    marginStart = context.dp(10)
+                    marginStart = context.dp(Spacing.CHANNEL_TO_BADGES_GAP)
                 },
             )
             addView(
@@ -396,7 +398,7 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     badgeHeight,
                 ).apply {
-                    marginStart = context.dp(8)
+                    marginStart = context.dp(Spacing.BADGE_SIBLING_GAP)
                 },
             )
         }
@@ -462,18 +464,17 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    marginStart = context.dp(16)
+                    marginStart = context.dp(Spacing.HEADER_REGIONS_GAP)
                 },
             )
         }
 
-        // 手机端全屏顶栏「☰ 频道名 / 画质 / 节目单」视觉高 22~25dp，挂多目标 TouchDelegate 扩到 ~44dp 触控区
+        // 手机端全屏顶栏「☰ 频道名 / 画质 / 节目单」视觉高 22~25dp，挂多目标 TouchDelegate 扩到 ~48dp 触控区
         if (!isTvDevice) {
             val topDelegate = MultiTouchDelegate(topBar, arrayOf(channelTrigger, qualityBadgeView, statusBadgeView))
             topBar.touchDelegate = topDelegate
-            val topExpandH = context.dp(4)
-            val topExpandTop = context.dp(10)
-            val topExpandBottom = context.dp(12)
+            val topExpandH = context.dp(Spacing.TOP_TOUCH_EXPAND_H)
+            val topExpandV = context.dp(Spacing.TOP_TOUCH_EXPAND_V)
             topBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 fun sync(slot: Int, target: View) {
                     if (target.visibility != View.VISIBLE || target.width <= 0 || target.height <= 0) {
@@ -485,9 +486,9 @@ class ProgramOverlay(private val context: Context) {
                     topDelegate.updateSlot(
                         slot,
                         l - topExpandH,
-                        t - topExpandTop,
+                        t - topExpandV,
                         l + target.width + topExpandH,
-                        t + target.height + topExpandBottom,
+                        t + target.height + topExpandV,
                     )
                 }
                 sync(0, channelTrigger)
@@ -503,6 +504,8 @@ class ProgramOverlay(private val context: Context) {
 
         programTimeView = context.singleLineText(TIME_TEXT_SP, TIME_TEXT_COLOR).apply {
             fontFeatureSettings = "tnum"
+            // 纯数字时间段无下伸部，微调 +1dp 视觉下沉与左侧中文节目名光学居中齐平
+            translationY = context.resources.displayMetrics.density
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
         }
 
@@ -522,7 +525,7 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    marginStart = context.dp(16)
+                    marginStart = context.dp(Spacing.HEADER_REGIONS_GAP)
                 },
             )
         }
@@ -552,7 +555,7 @@ class ProgramOverlay(private val context: Context) {
                 setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             } else {
                 // 手机端采用与顶部画质/回看标签统一的深底圆角描边样式，任何亮暗画面都清晰可点
-                setPadding(context.dp(BADGE_H_PADDING_DP), 0, context.dp(BADGE_H_PADDING_DP), 0)
+                setPadding(context.dp(Spacing.BADGE_H_PAD), 0, context.dp(Spacing.BADGE_H_PAD), 0)
                 background = liveActionBackground
                 isClickable = true
                 attachTouchPressScale(0.94f)
@@ -601,7 +604,7 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     if (isTvDevice) ViewGroup.LayoutParams.WRAP_CONTENT else subRowHeight,
                 ).apply {
-                    marginStart = context.dp(16)
+                    marginStart = context.dp(Spacing.HEADER_REGIONS_GAP)
                 },
             )
         }
@@ -618,13 +621,13 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
-            // 进度条视图本身保持 32dp 真实触控高度（4dp 细条居中绘制），用负边距精确还原 10dp/9dp 视觉间距；
+            // 进度条视图保持 36dp 真实触控高度（4dp 细条居中绘制，上下各 16dp），用负边距精确还原 8dp / 12dp 格式塔间距；
             // 避免用 TouchDelegate 扩大滑条热区——AOSP TouchDelegate 会把热区内的 event.x 改写为中点坐标导致无法拖动
             addView(
                 progressBar,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    context.dp(PROGRESS_TOUCH_HEIGHT_DP),
+                    context.dp(Spacing.PROGRESS_TOUCH_HEIGHT),
                 ).apply {
                     topMargin = context.dp(PROGRESS_TOP_MARGIN_DP)
                 },
@@ -663,12 +666,11 @@ class ProgramOverlay(private val context: Context) {
                 lastLiveR = r
                 lastLiveB = b
                 if (visible) {
-                    val hPad = context.dp(12)
-                    // 仅向下/左右扩出热区，上方只扩 2dp 避让进度条 32dp 触控区，防止误触拖进度条
-                    val vPadTop = context.dp(2)
-                    val vPadBottom = context.dp(18)
+                    val hPad = context.dp(Spacing.LIVE_TOUCH_EXPAND_H)
+                    // 仅向下/左右扩出热区，上方保持 0dp 避让进度条 36dp 触控区，防止误触拖进度条
+                    val vPadBottom = context.dp(Spacing.LIVE_TOUCH_EXPAND_BOTTOM)
                     bottomBar.touchDelegate = TouchDelegate(
-                        Rect(l - hPad, t - vPadTop, r + hPad, b + vPadBottom),
+                        Rect(l - hPad, t, r + hPad, b + vPadBottom),
                         liveActionView,
                     )
                 } else {
@@ -1599,20 +1601,20 @@ class ProgramOverlay(private val context: Context) {
     private fun applyLayoutDensity(fraction: Float) {
         val f = fraction.coerceIn(0f, 1f)
         dockFraction = f
-        val fullHDp = if (isTvDevice) TV_FULL_H_PADDING_DP else FULL_H_PADDING_DP
-        val fullTopDp = if (isTvDevice) TV_TOP_PADDING_DP else TOP_PADDING_DP
-        val fullBottomDp = if (isTvDevice) TV_BOTTOM_PADDING_DP else BOTTOM_PADDING_DP
-        val compactOuterDp = if (isTvDevice) TV_COMPACT_OUTER_PADDING_DP else COMPACT_OUTER_PADDING_DP
-        val compactTopDp = if (isTvDevice) TV_COMPACT_TOP_PADDING_DP else COMPACT_TOP_PADDING_DP
-        val compactBottomDp = if (isTvDevice) TV_COMPACT_BOTTOM_PADDING_DP else COMPACT_BOTTOM_PADDING_DP
-        val compactLeftDp = if (dockedEdge == DockEdge.RIGHT) compactOuterDp else COMPACT_INNER_PADDING_DP
-        val compactRightDp = if (dockedEdge == DockEdge.RIGHT) COMPACT_INNER_PADDING_DP else compactOuterDp
+        val fullHDp = if (isTvDevice) Spacing.OVERLAY_FULL_H_TV else Spacing.OVERLAY_FULL_H_PHONE
+        val fullVDp = if (isTvDevice) Spacing.OVERLAY_FULL_V_TV else Spacing.OVERLAY_FULL_V_PHONE
+        val compactInnerDp = if (isTvDevice) Spacing.STAGE_DOCKED_INNER_TV else Spacing.STAGE_DOCKED_INNER_PHONE
+        val compactOuterDp = if (isTvDevice) Spacing.STAGE_DOCKED_OUTER_TV else Spacing.STAGE_DOCKED_OUTER_PHONE
+        val compactTopDp = if (isTvDevice) Spacing.OVERLAY_DOCKED_TOP_TV else Spacing.OVERLAY_DOCKED_TOP_PHONE
+        val compactBottomDp = Spacing.OVERLAY_DOCKED_BOTTOM
+        val compactLeftDp = if (dockedEdge == DockEdge.RIGHT) compactOuterDp else compactInnerDp
+        val compactRightDp = if (dockedEdge == DockEdge.RIGHT) compactInnerDp else compactOuterDp
         val leftPad = lerpDp(compactLeftDp, fullHDp, f)
         val rightPad = lerpDp(compactRightDp, fullHDp, f)
-        val topPad = lerpDp(compactTopDp, fullTopDp, f)
-        val topTail = lerpDp(COMPACT_TOP_TAIL_DP, FULL_TOP_TAIL_DP, f)
-        val bottomHead = lerpDp(COMPACT_BOTTOM_HEAD_DP, FULL_BOTTOM_HEAD_DP, f)
-        val bottomPad = lerpDp(compactBottomDp, fullBottomDp, f)
+        val topPad = lerpDp(compactTopDp, fullVDp, f)
+        val topTail = lerpDp(Spacing.OVERLAY_DOCKED_SCRIM_EDGE, Spacing.OVERLAY_SCRIM_TOP_TAIL, f)
+        val bottomHead = lerpDp(Spacing.OVERLAY_DOCKED_SCRIM_EDGE, Spacing.OVERLAY_SCRIM_BOTTOM_HEAD, f)
+        val bottomPad = lerpDp(compactBottomDp, fullVDp, f)
         // 始终保留遮罩对象只调 alpha，避免停靠/归位首尾帧反复切换 background 造成闪动
         dockScrimAlpha = (f * 255f).roundToInt()
         applyInfoAlpha(infoAlpha)
@@ -1863,15 +1865,7 @@ class ProgramOverlay(private val context: Context) {
                 renderedProgramTitle = current.title
                 programTitleView.text = Typography.format(current.title)
             }
-            // seek 模式里右侧时间位让给操作提示，别被 15 秒的定时刷新盖回去；
-            // 纯数字时间段无下伸部，微调 +1dp 视觉下沉与左侧中文节目名光学居中齐平
-            val showingSeekHint = seekActive && isTvDevice
-            val timeText = if (showingSeekHint) {
-                SEEK_HINT_TV
-            } else {
-                formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
-            }
-            programTimeView.translationY = if (showingSeekHint) 0f else context.resources.displayMetrics.density
+            val timeText = formatTimeRange(current.startAt, current.durationSec, tzOffsetMs)
             if (renderedProgramTime != timeText) {
                 renderedProgramTime = timeText
                 programTimeView.text = timeText
@@ -1927,14 +1921,21 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
+     * - 进度模式：电视端原位切换为回看进度操作提示（保持上方节目起止时间静止不动），手机端隐藏以免与拖动标签争宽；
      * - 回看态：手机端右侧节目单展开时隐藏底部重复入口，其余保留「回到直播」；电视端常显回看操作提示；
      * - 直播态：电视全屏非停靠时复用右侧位显示静谧暗灰遥控微提示（零新增 View），随浮层淡出。
      */
     private fun updateLiveActionVisibility() {
         if (seekActive) {
-            liveActionView.visibility = View.GONE
-            liveActionView.alpha = 1f
-            if (!isTvDevice) bottomBar.touchDelegate = null
+            if (isTvDevice) {
+                applyTvLiveActionText(SEEK_HINT_TV, LIVE_HINT_TV_SP, NEXT_TAG_COLOR)
+                liveActionView.visibility = View.VISIBLE
+                liveActionView.alpha = 1f
+            } else {
+                liveActionView.visibility = View.GONE
+                liveActionView.alpha = 1f
+                bottomBar.touchDelegate = null
+            }
             return
         }
         if (catchup == null) {
@@ -2116,7 +2117,11 @@ class ProgramOverlay(private val context: Context) {
             arrowHalfH = rowCapH * 0.43f
             arrowWing = arrowHalfH * 0.68f
             arrowCenterX = arrowWing + strokeW * 0.5f
-            val arrowGapPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, SPEED_ARROW_GAP_DP, dm)
+            val arrowGapPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                Spacing.SPEED_ARROW_GAP.toFloat(),
+                dm,
+            )
             arrowBlockWidth = arrowCenterX * 2f + arrowGapPx
             reservedValueWidth = maxOf(
                 textPaint.measureText("888 KB/s"),
@@ -2187,12 +2192,10 @@ class ProgramOverlay(private val context: Context) {
         private const val GUIDE_BADGE_TEXT = "节目单"
         private const val BADGE_HEIGHT_DP = 22
         private const val BADGE_RADIUS_DP = 6
-        private const val BADGE_H_PADDING_DP = 8
         private const val STATUS_DOT_DP = 5
         private const val SUB_ROW_MIN_HEIGHT_DP = 22
         private const val MENU_ICON_W_DP = 19
         private const val MENU_ICON_H_DP = 15
-        private const val MENU_ICON_GAP_DP = 10
 
         private const val TICK_INTERVAL_MS = 15_000L
         private const val MINUTE_MS = 60_000L
@@ -2203,41 +2206,21 @@ class ProgramOverlay(private val context: Context) {
 
         private const val MIN_DOCKED_WIDTH_DP = 240
         private const val MIN_TITLE_WIDTH_DP = 40
-        private const val FULL_H_PADDING_DP = 32
-        private const val TV_FULL_H_PADDING_DP = 40
-        private const val COMPACT_INNER_PADDING_DP = 18
-        private const val COMPACT_OUTER_PADDING_DP = 22
-        private const val TV_COMPACT_OUTER_PADDING_DP = 24
-        private const val TOP_PADDING_DP = 20
-        private const val TV_TOP_PADDING_DP = 28
-        private const val COMPACT_TOP_PADDING_DP = 18
-        private const val TV_COMPACT_TOP_PADDING_DP = 20
-        private const val FULL_TOP_TAIL_DP = 56
-        private const val COMPACT_TOP_TAIL_DP = 6
-        private const val FULL_BOTTOM_HEAD_DP = 72
-        private const val COMPACT_BOTTOM_HEAD_DP = 6
-        private const val BOTTOM_PADDING_DP = 22
-        private const val TV_BOTTOM_PADDING_DP = 28
-        private const val COMPACT_BOTTOM_PADDING_DP = 18
-        private const val TV_COMPACT_BOTTOM_PADDING_DP = 16
-        private const val PROGRESS_TOUCH_HEIGHT_DP = 32
-        /** 32dp 触控视图内 4dp 细条居中（上下各 14dp），负边距还原 10dp/9dp 视觉间距 */
-        private const val PROGRESS_TOP_MARGIN_DP = -4
-        private const val SUB_BAR_TOP_MARGIN_DP = -5
-        private const val BAR_THUMB_GRAB_SLOP_DP = 20
-        private const val BAR_GRAB_DECAY_DP = 48
+        /** 36dp 触控视图内 4dp 细条居中（上下各 16dp），用负边距还原 8dp / 12dp 格式塔间距 */
+        internal const val PROGRESS_TOUCH_INSET_DP =
+            (Spacing.PROGRESS_TOUCH_HEIGHT - Spacing.PROGRESS_BAR_HEIGHT) / 2
+        internal const val PROGRESS_TOP_MARGIN_DP =
+            Spacing.PROGRAM_TO_PROGRESS_GAP - PROGRESS_TOUCH_INSET_DP
+        internal const val SUB_BAR_TOP_MARGIN_DP =
+            Spacing.PROGRESS_TO_NEXT_GAP - PROGRESS_TOUCH_INSET_DP
 
         private const val CHANNEL_TEXT_SP = 21f
-        private const val BAR_SLIDE_DP = 12
         private const val PROGRAM_ROW_MIN_HEIGHT_RATIO = 1.45f
         private const val STATUS_PULSE_MS = 1200L
         private const val CLOCK_TEXT_SP = 19f
         private const val TV_SPEED_TEXT_SP = 9.2f
         private const val PHONE_SPEED_TEXT_SP = 8.8f
         private const val SPEED_MIN_ROW_GAP_DP = 1.8f
-        private const val SPEED_ARROW_GAP_DP = 3.5f
-        private const val TV_SPEED_CLOCK_GAP_DP = 12
-        private const val PHONE_SPEED_CLOCK_GAP_DP = 10
         private const val BADGE_TEXT_SP = 11.5f
         private const val PROGRAM_TEXT_SP = 18f
         private const val TIME_TEXT_SP = 15f

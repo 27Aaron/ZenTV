@@ -253,13 +253,16 @@ internal class PreviewBoundsController(
         val inset = panelInset()
         val onRight = inset < 0
         val panelW = abs(inset)
-        val innerPad = context.dp(SHRUNK_VIDEO_INNER_PAD_DP)
-        val outerPad = context.dp(if (isTvDevice) TV_SHRUNK_VIDEO_OUTER_PAD_DP else SHRUNK_VIDEO_OUTER_PAD_DP)
-        val topReserve = context.dp(if (isTvDevice) TV_SHRUNK_VIDEO_TOP_RESERVE_DP else SHRUNK_VIDEO_TOP_RESERVE_DP) +
-            cutoutTop
-        val bottomReserve = context.dp(
-            if (isTvDevice) TV_SHRUNK_VIDEO_BOTTOM_RESERVE_DP else SHRUNK_VIDEO_BOTTOM_RESERVE_DP,
-        ) + cutoutBottom
+        val innerPad = context.dp(
+            if (isTvDevice) Spacing.STAGE_DOCKED_INNER_TV else Spacing.STAGE_DOCKED_INNER_PHONE,
+        )
+        val outerPad = context.dp(
+            if (isTvDevice) Spacing.STAGE_DOCKED_OUTER_TV else Spacing.STAGE_DOCKED_OUTER_PHONE,
+        )
+        val topReserve = context.dp(
+            if (isTvDevice) Spacing.STAGE_VIDEO_TOP_RESERVE_TV else Spacing.STAGE_VIDEO_TOP_RESERVE_PHONE,
+        ) + cutoutTop
+        val bottomReserve = context.dp(Spacing.STAGE_VIDEO_BOTTOM_RESERVE) + cutoutBottom
         return PlayerActivity.computeShrunkVideoRect(
             totalWidth = totalW,
             totalHeight = totalH,
@@ -355,13 +358,6 @@ internal class PreviewBoundsController(
         const val SHRUNK_COVER_COLOR = 0xFF121212.toInt()
         const val PREVIEW_BORDER_COLOR = 0x22FFFFFF
         const val SHRUNK_VIDEO_RADIUS_DP = 10
-        const val SHRUNK_VIDEO_INNER_PAD_DP = 18
-        const val SHRUNK_VIDEO_OUTER_PAD_DP = 22
-        const val TV_SHRUNK_VIDEO_OUTER_PAD_DP = 24
-        const val SHRUNK_VIDEO_TOP_RESERVE_DP = 52
-        const val TV_SHRUNK_VIDEO_TOP_RESERVE_DP = 54
-        const val SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 94
-        const val TV_SHRUNK_VIDEO_BOTTOM_RESERVE_DP = 96
         const val COVER_SHRUNK_SCALE = 0.80f
     }
 }

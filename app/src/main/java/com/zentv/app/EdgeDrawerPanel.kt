@@ -43,7 +43,7 @@ internal class EdgeDrawerPanel(
     private val isTvDevice: Boolean = context.isTv()
     private val closedSign: Float = if (edge == Edge.START) -1f else 1f
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
-    private val contentParallaxPx: Float = context.dp(CONTENT_PARALLAX_DP).toFloat()
+    private val contentParallaxPx: Float = context.dp(Spacing.MOTION_PANEL_PARALLAX).toFloat()
     private var containerWidthPx: Int = context.resources.displayMetrics.widthPixels
     private var lastScreenWidth: Int = -1
     private var cutoutTop = 0
@@ -115,11 +115,11 @@ internal class EdgeDrawerPanel(
     }
 
     private fun applyPanelPadding() {
-        val outerDp = if (isTvDevice) TV_PANEL_OUTER_PADDING_DP else PANEL_OUTER_PADDING_DP
-        val topDp = if (isTvDevice) TV_PANEL_TOP_PADDING_DP else PANEL_TOP_PADDING_DP
-        val bottomDp = if (isTvDevice) TV_PANEL_BOTTOM_PADDING_DP else PANEL_BOTTOM_PADDING_DP
+        val outerDp = if (isTvDevice) Spacing.PANEL_OUTER_TV else Spacing.PANEL_OUTER_PHONE
+        val topDp = if (isTvDevice) Spacing.PANEL_TOP_TV else Spacing.PANEL_TOP_PHONE
+        val bottomDp = if (isTvDevice) Spacing.PANEL_BOTTOM_TV else Spacing.PANEL_BOTTOM_PHONE
         val outer = context.dp(outerDp) + outerCutoutPx
-        val inner = context.dp(PANEL_INNER_PADDING_DP)
+        val inner = context.dp(Spacing.PANEL_INNER)
         contentView.setPadding(
             if (edge == Edge.START) outer else inner,
             context.dp(topDp) + cutoutTop,
@@ -503,21 +503,13 @@ internal class EdgeDrawerPanel(
         private const val TV_PANEL_WIDTH_RATIO = 0.355f
         private const val MIN_PANEL_WIDTH_DP = 216
         private const val COMPACT_PANEL_THRESHOLD_DP = 310
-        private const val PANEL_OUTER_PADDING_DP = 14
-        private const val TV_PANEL_OUTER_PADDING_DP = 14
-        private const val PANEL_INNER_PADDING_DP = 12
-        private const val PANEL_TOP_PADDING_DP = 14
-        private const val TV_PANEL_TOP_PADDING_DP = 20
-        private const val PANEL_BOTTOM_PADDING_DP = 8
-        private const val TV_PANEL_BOTTOM_PADDING_DP = 16
         /** 横滑收起：纵向位移是横向的 1.5 倍以上就归内部滚轮/列表，不拦 */
         private const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */
         private const val CLOSE_DRAG_FRACTION = 0.25f
         /** 甩手收起速度阈值（dp/s），按屏幕密度换算 */
         private const val CLOSE_FLING_VELOCITY_DP = 280f
-        /** 面板展开时内部内容的微视差位移与拖尾时长 */
-        private const val CONTENT_PARALLAX_DP = 12
+        /** 面板展开时内部内容的微视差拖尾时长 */
         private const val PARALLAX_TAIL_MS = 50L
         /** 侧栏内侧 1px 纵向羽化分隔线：满白渐变 + 画笔 alpha 调亮，脉冲期零 Shader 重建 */
         private const val EDGE_DIVIDER_BASE_ALPHA = 0x26

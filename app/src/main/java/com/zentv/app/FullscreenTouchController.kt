@@ -53,7 +53,7 @@ internal class FullscreenTouchController(
         val viewConfig = ViewConfiguration.get(activity)
         val slop = viewConfig.scaledTouchSlop.toFloat()
         val doubleTapSlop = viewConfig.scaledDoubleTapSlop.toFloat()
-        val verticalEdgeGuard = activity.dp(EDGE_GESTURE_GUARD_DP).toFloat()
+        val verticalEdgeGuard = activity.dp(Spacing.SCREEN_EDGE_GESTURE_GUARD).toFloat()
         val pullFlingVelocityPx = PULL_OPEN_VELOCITY_DP * activity.resources.displayMetrics.density
         var downX = 0f
         var downY = 0f
@@ -324,8 +324,6 @@ internal class FullscreenTouchController(
         const val TOUCH_LEVEL = 1
         const val TOUCH_IGNORED = 2
         const val TOUCH_PANEL = 3
-        /** 全屏边缘安全带：避免横滑/竖滑误触发系统通知栏、返回桌面和侧滑返回 */
-        const val EDGE_GESTURE_GUARD_DP = 32
         /** 双击切换画面比例的时间窗口 */
         const val DOUBLE_TAP_WINDOW_MS = 220L
         /** 全屏横滑拉出侧边栏/节目单：超过四分之一宽度或向右/左甩得够快（与 EdgeDrawerPanel 统一 280dp/s）就展开 */

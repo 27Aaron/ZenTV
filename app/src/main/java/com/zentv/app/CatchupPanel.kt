@@ -131,10 +131,10 @@ internal class CatchupPanel(
             visibility = View.GONE
             isFocusable = false
             setPadding(
-                context.dp(HEADER_ACTION_H_PAD_DP),
-                context.dp(HEADER_ACTION_V_PAD_DP),
-                context.dp(HEADER_ACTION_H_PAD_DP),
-                context.dp(HEADER_ACTION_V_PAD_DP),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_H_PAD),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_V_PAD),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_H_PAD),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_V_PAD),
             )
             isClickable = true
             attachTouchPressScale(0.92f)
@@ -165,32 +165,32 @@ internal class CatchupPanel(
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
         if (selectOnTap) {
-            // 手机端左右箭头自带 10dp 水平热区内边距，右侧 padding 归零使「▶」视觉右缘精准对齐下方行内边距
+            // 手机端左右箭头自带 8dp 水平热区内边距，右侧 padding 归零使「▶」视觉右缘精准对齐下方行内边距
             setPadding(
-                context.dp(ROW_H_PADDING_DP),
+                context.dp(Spacing.GUIDE_ROW_H_PAD),
                 0,
                 0,
-                context.dp(PHONE_DAY_BAR_BOTTOM_PADDING_DP),
+                context.dp(Spacing.GUIDE_DAY_BAR_BOTTOM_PHONE),
             )
         } else {
             setPadding(
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(TV_DAY_BAR_TOP_PADDING_DP),
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(TV_DAY_BAR_BOTTOM_PADDING_DP),
+                context.dp(Spacing.GUIDE_ROW_H_PAD),
+                context.dp(Spacing.GUIDE_DAY_BAR_TOP_TV),
+                context.dp(Spacing.GUIDE_ROW_H_PAD),
+                context.dp(Spacing.GUIDE_DAY_BAR_BOTTOM_TV),
             )
         }
         addView(dayLabelView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(
             dayPrevArrow,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (!selectOnTap) marginStart = context.dp(10)
+                if (!selectOnTap) marginStart = context.dp(Spacing.GUIDE_DAY_LABEL_TO_ARROWS_TV)
             },
         )
         addView(
             dayNextArrow,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (!selectOnTap) marginStart = context.dp(TV_DAY_ARROW_GAP_DP)
+                if (!selectOnTap) marginStart = context.dp(Spacing.GUIDE_DAY_ARROW_GAP_TV)
             },
         )
     }
@@ -201,10 +201,10 @@ internal class CatchupPanel(
             isFocusable = false
             if (selectOnTap) {
                 setPadding(
-                    context.dp(ROW_H_PADDING_DP),
-                    context.dp(PHONE_DAY_ARROW_V_PAD_DP),
-                    context.dp(ROW_H_PADDING_DP),
-                    context.dp(PHONE_DAY_ARROW_V_PAD_DP),
+                    context.dp(Spacing.GUIDE_ROW_H_PAD),
+                    context.dp(Spacing.GUIDE_DAY_ARROW_V_PAD_PHONE),
+                    context.dp(Spacing.GUIDE_ROW_H_PAD),
+                    context.dp(Spacing.GUIDE_DAY_ARROW_V_PAD_PHONE),
                 )
                 attachTouchPressScale(0.86f)
                 isClickable = false
@@ -218,30 +218,31 @@ internal class CatchupPanel(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         if (selectOnTap) {
+            // 「回到直播」按钮自带 8dp 水平内边距（与行水平内边距一致），右缘补 0 即可精准对齐下方列表右缘
             setPadding(
-                context.dp(ROW_H_PADDING_DP),
+                context.dp(Spacing.GUIDE_ROW_H_PAD),
                 0,
-                context.dp((ROW_H_PADDING_DP - HEADER_ACTION_H_PAD_DP).coerceAtLeast(0)),
+                0,
                 0,
             )
             headerTitleView.setPadding(
                 0,
-                context.dp(HEADER_ACTION_V_PAD_DP),
-                context.dp(HEADER_ACTION_H_PAD_DP),
-                context.dp(PHONE_HEADER_BOTTOM_PADDING_DP),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_V_PAD),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_H_PAD),
+                context.dp(Spacing.GUIDE_HEADER_BOTTOM),
             )
             headerLiveAction?.setPadding(
-                context.dp(HEADER_ACTION_H_PAD_DP),
-                context.dp(HEADER_ACTION_V_PAD_DP),
-                context.dp(HEADER_ACTION_H_PAD_DP),
-                context.dp(PHONE_HEADER_BOTTOM_PADDING_DP),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_H_PAD),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_V_PAD),
+                context.dp(Spacing.GUIDE_HEADER_ACTION_H_PAD),
+                context.dp(Spacing.GUIDE_HEADER_BOTTOM),
             )
         } else {
             setPadding(
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(HEADER_TOP_PADDING_DP),
-                context.dp(ROW_H_PADDING_DP),
-                context.dp(TV_HEADER_BOTTOM_PADDING_DP),
+                context.dp(Spacing.GUIDE_ROW_H_PAD),
+                context.dp(Spacing.GUIDE_HEADER_TOP_TV),
+                context.dp(Spacing.GUIDE_ROW_H_PAD),
+                context.dp(Spacing.GUIDE_HEADER_BOTTOM),
             )
         }
         addView(headerTitleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -253,7 +254,11 @@ internal class CatchupPanel(
         }
     }
 
-    private val tipView = context.panelTipText(ROW_H_PADDING_DP, 14, 8).apply {
+    private val tipView = context.panelTipText(
+        Spacing.GUIDE_ROW_H_PAD,
+        Spacing.GUIDE_TIP_TOP_PAD,
+        Spacing.GUIDE_TIP_BOTTOM_PAD,
+    ).apply {
         visibility = View.GONE
     }
 
@@ -296,9 +301,9 @@ internal class CatchupPanel(
         clipToPadding = false
         setPadding(
             0,
-            context.dp(LIST_TOP_PADDING_DP),
+            context.dp(Spacing.GUIDE_LIST_TOP_PAD),
             0,
-            context.dp(CONTENT_BOTTOM_PADDING_DP),
+            context.dp(Spacing.GUIDE_LIST_BOTTOM_PAD),
         )
         adapter = listAdapter
         // 首次展开面板时 listView 可能尚未完成首轮测量，待布局结束后再 post 定位，避免布局期同步 setSelectionFromTop 被吞
@@ -311,7 +316,7 @@ internal class CatchupPanel(
         }
     }
 
-    private val edgeFade = BlackEdgeFadeHelper(context.dp(EDGE_FADE_DP))
+    private val edgeFade = BlackEdgeFadeHelper(context.dp(Spacing.GUIDE_EDGE_FADE))
 
     private val bodyHost = object : FrameLayout(context) {
         override fun dispatchDraw(canvas: Canvas) {
@@ -472,7 +477,7 @@ internal class CatchupPanel(
                 listView.alpha = (1f - abs(dx) / (width.toFloat().coerceAtLeast(1f) * 2.2f)).coerceIn(DAY_FLIP_START_ALPHA, 1f)
                 dayLabelView.translationX = (dx * DAY_LABEL_DRAG_DAMPING).coerceIn(-maxShift * 0.4f, maxShift * 0.4f)
             } else {
-                val maxBounce = context.dp(DAY_SWIPE_EDGE_BOUNCE_DP).toFloat()
+                val maxBounce = context.dp(Spacing.MOTION_PANEL_PARALLAX).toFloat()
                 listView.translationX = (dx * DAY_SWIPE_EDGE_DAMPING).coerceIn(-maxBounce, maxBounce)
                 listView.alpha = 1f
                 dayLabelView.translationX = listView.translationX * 0.5f
@@ -916,7 +921,7 @@ internal class CatchupPanel(
 
     private fun animateDayBar(delta: Int) {
         dayLabelView.animate().cancel()
-        val shift = (if (delta > 0) 1 else -1) * context.dp(DAY_LABEL_SHIFT_DP).toFloat()
+        val shift = (if (delta > 0) 1 else -1) * context.dp(Spacing.MOTION_FLOAT_SHIFT).toFloat()
         dayLabelView.translationX = shift
         dayLabelView.alpha = DAY_FLIP_START_ALPHA
         dayLabelView.animate()
@@ -939,7 +944,7 @@ internal class CatchupPanel(
 
     private fun animateDayFlip(delta: Int) {
         listView.animate().cancel()
-        val shift = (if (delta > 0) 1 else -1) * context.dp(DAY_FLIP_SHIFT_DP).toFloat()
+        val shift = (if (delta > 0) 1 else -1) * context.dp(Spacing.MOTION_PAGE_SHIFT).toFloat()
         listView.translationX = shift
         listView.alpha = DAY_FLIP_START_ALPHA
         listView.animate()
@@ -1062,6 +1067,15 @@ internal class CatchupPanel(
             holder.playingBars.setRunning(false)
             holder.playingBars.visibility = View.GONE
         }
+        val statusGapPx = context.dp(
+            if (row.active) Spacing.GUIDE_BARS_TO_STATUS_GAP else Spacing.GUIDE_TITLE_TO_STATUS_GAP,
+        )
+        (holder.statusView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            if (lp.marginStart != statusGapPx) {
+                lp.marginStart = statusGapPx
+                holder.statusView.layoutParams = lp
+            }
+        }
     }
 
     private fun refreshVisiblePosition(position: Int) {
@@ -1106,11 +1120,11 @@ internal class CatchupPanel(
             return
         }
         if (scrollMode == SCROLL_TOP) {
-            listView.setSelectionFromTop(focusedIndex, context.dp(LIST_TOP_PADDING_DP))
+            listView.setSelectionFromTop(focusedIndex, context.dp(Spacing.GUIDE_LIST_TOP_PAD))
             return
         }
         if (scrollMode == SCROLL_BOTTOM) {
-            val offset = (viewportH - estimateRowHeightPx() - context.dp(CONTENT_BOTTOM_PADDING_DP)).coerceAtLeast(0)
+            val offset = (viewportH - estimateRowHeightPx() - context.dp(Spacing.GUIDE_LIST_BOTTOM_PAD)).coerceAtLeast(0)
             listView.setSelectionFromTop(focusedIndex, offset)
             return
         }
@@ -1165,7 +1179,7 @@ internal class CatchupPanel(
             context.resources.displayMetrics,
         )
         val measured = ceil(maxOf(measurePaint.measureText("00:00"), measurePaint.measureText("现在"))).toInt()
-        return maxOf(context.dp(timeColWidthDp()), measured + context.dp(4))
+        return maxOf(context.dp(timeColWidthDp()), measured + context.dp(Spacing.GUIDE_TIME_SAFETY_PAD))
     }
 
     private fun titleTextSp(): Float = when {
@@ -1189,7 +1203,7 @@ internal class CatchupPanel(
             visibility = View.GONE
         }
         val statusView = context.singleLineText(statusTextSp(), BRAND_RED_SUB)
-        val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
+        val vPad = context.dp(if (compact) Spacing.GUIDE_ROW_V_PAD_COMPACT else Spacing.GUIDE_ROW_V_PAD)
         val timeWidth = timeColWidthPx()
         val focusBg = if (selectOnTap) null else tvFocusCardDrawable(context).apply { alpha = 0 }
         val rowRoot = LinearLayout(context).apply {
@@ -1202,14 +1216,14 @@ internal class CatchupPanel(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
-            setPadding(context.dp(ROW_H_PADDING_DP), vPad, context.dp(ROW_H_PADDING_DP), vPad)
+            setPadding(context.dp(Spacing.GUIDE_ROW_H_PAD), vPad, context.dp(Spacing.GUIDE_ROW_H_PAD), vPad)
             background = focusBg ?: context.getDrawable(R.drawable.channel_bg)
             attachTouchPressScale(0.97f)
             addView(timeView, LinearLayout.LayoutParams(timeWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(
                 titleView,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = context.dp(8)
+                    marginStart = context.dp(Spacing.GUIDE_TIME_TO_TITLE_GAP)
                 },
             )
             addView(
@@ -1218,7 +1232,7 @@ internal class CatchupPanel(
                     context.dp(PLAYING_BARS_SIZE_DP),
                     context.dp(PLAYING_BARS_SIZE_DP),
                 ).apply {
-                    marginStart = context.dp(6)
+                    marginStart = context.dp(Spacing.GUIDE_TITLE_TO_STATUS_GAP)
                     bottomMargin = context.dp(1)
                 },
             )
@@ -1227,7 +1241,7 @@ internal class CatchupPanel(
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { marginStart = context.dp(6) },
+                ).apply { marginStart = context.dp(Spacing.GUIDE_BARS_TO_STATUS_GAP) },
             )
         }
         val holder = RowHolder(
@@ -1249,8 +1263,8 @@ internal class CatchupPanel(
 
     private fun applyHolderDensity(holder: RowHolder) {
         holder.appliedCompact = compact
-        val vPad = context.dp(if (compact) COMPACT_ROW_VERTICAL_PADDING_DP else ROW_VERTICAL_PADDING_DP)
-        holder.root.setPadding(context.dp(ROW_H_PADDING_DP), vPad, context.dp(ROW_H_PADDING_DP), vPad)
+        val vPad = context.dp(if (compact) Spacing.GUIDE_ROW_V_PAD_COMPACT else Spacing.GUIDE_ROW_V_PAD)
+        holder.root.setPadding(context.dp(Spacing.GUIDE_ROW_H_PAD), vPad, context.dp(Spacing.GUIDE_ROW_H_PAD), vPad)
         holder.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, timeTextSp())
         val width = timeColWidthPx()
         (holder.timeView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
@@ -1267,10 +1281,7 @@ internal class CatchupPanel(
         private const val SCROLL_CENTER = 0
         private const val SCROLL_TOP = 1
         private const val SCROLL_BOTTOM = -1
-        private const val EDGE_FADE_DP = 24
         private const val FOCUS_SCROLL_MS = 120
-        private const val DAY_FLIP_SHIFT_DP = 14
-        private const val DAY_LABEL_SHIFT_DP = 10
         private const val DAY_FLIP_START_ALPHA = 0.65f
         private const val DAY_FLIP_MS = 180L
         private const val DAY_SWIPE_SNAP_BACK_MS = 160L
@@ -1281,7 +1292,6 @@ internal class CatchupPanel(
         private const val DAY_SWIPE_DAMPING = 0.45f
         private const val DAY_LABEL_DRAG_DAMPING = 0.2f
         private const val DAY_SWIPE_EDGE_DAMPING = 0.14f
-        private const val DAY_SWIPE_EDGE_BOUNCE_DP = 12
         private const val WATCHING_TEXT = "回看中"
         private const val ON_AIR_TEXT = "直播中"
         private const val UNPLAYABLE_TEXT = "不可回看"
@@ -1294,7 +1304,6 @@ internal class CatchupPanel(
         private const val DAY_ARROW_SP = 11.5f
         private const val DAY_ARROW_ENABLED_COLOR = 0xCCFFFFFF.toInt()
         private const val DAY_ARROW_DISABLED_COLOR = 0x2EFFFFFF
-        private const val TV_DAY_ARROW_GAP_DP = 12
         private const val TIME_TEXT_SP = 13f
         private const val TV_TIME_TEXT_SP = 14f
         private const val COMPACT_TIME_TEXT_SP = 12f
@@ -1304,24 +1313,10 @@ internal class CatchupPanel(
         private const val STATUS_TEXT_SP = 11.5f
         private const val TV_STATUS_TEXT_SP = 12.5f
         private const val COMPACT_STATUS_TEXT_SP = 11f
-        private const val HEADER_TOP_PADDING_DP = 4
-        private const val TV_HEADER_BOTTOM_PADDING_DP = 4
-        private const val PHONE_HEADER_BOTTOM_PADDING_DP = 4
-        private const val TV_DAY_BAR_TOP_PADDING_DP = 4
-        private const val TV_DAY_BAR_BOTTOM_PADDING_DP = 10
-        private const val PHONE_DAY_BAR_BOTTOM_PADDING_DP = 2
-        private const val PHONE_DAY_ARROW_V_PAD_DP = 8
-        private const val LIST_TOP_PADDING_DP = 4
-        private const val HEADER_ACTION_H_PAD_DP = 6
-        private const val HEADER_ACTION_V_PAD_DP = 8
-        private const val ROW_H_PADDING_DP = 10
-        private const val ROW_VERTICAL_PADDING_DP = 10
-        private const val COMPACT_ROW_VERTICAL_PADDING_DP = 9
         private const val TIME_COL_WIDTH_DP = 44
         private const val TV_TIME_COL_WIDTH_DP = 48
         private const val COMPACT_TIME_COL_WIDTH_DP = 40
         private const val PLAYING_BARS_SIZE_DP = 12
-        private const val CONTENT_BOTTOM_PADDING_DP = 14
         private const val TIME_FOCUSED = 0xFFD9D9D9.toInt()
         private const val TEXT_MAIN = 0xD9FFFFFF.toInt()
         private const val TEXT_FOCUSED = Color.WHITE

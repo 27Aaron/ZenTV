@@ -147,14 +147,14 @@ class ChannelDrawer(
         setTextColor(GRAY_MUTED)
         setLineSpacing(0f, 1.35f)
         gravity = Gravity.CENTER
-        setPadding(context.dp(16), 0, context.dp(16), 0)
+        setPadding(context.dp(Spacing.EMPTY_STATE_H_PAD), 0, context.dp(Spacing.EMPTY_STATE_H_PAD), 0)
         visibility = View.GONE
     }
     private val wheelTrack: FrameLayout = FrameLayout(context).apply {
         clipChildren = false
         clipToPadding = false
     }
-    private val edgeFade = BlackEdgeFadeHelper(context.dp(EDGE_FADE_DP))
+    private val edgeFade = BlackEdgeFadeHelper(context.dp(Spacing.WHEEL_EDGE_FADE))
     private val tabRow: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -270,7 +270,9 @@ class ChannelDrawer(
                     context.dp(SHORT_BAR_H_DP).coerceAtLeast(3),
                     Gravity.BOTTOM or Gravity.START,
                 ).apply {
-                    bottomMargin = context.dp(if (context.isTv()) 2 else 5)
+                    bottomMargin = context.dp(
+                        if (context.isTv()) Spacing.TAB_INDICATOR_BOTTOM_TV else Spacing.TAB_INDICATOR_BOTTOM_PHONE,
+                    )
                 },
             )
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -287,7 +289,7 @@ class ChannelDrawer(
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = context.dp(8) },
+            ).apply { bottomMargin = context.dp(Spacing.TAB_BAR_BOTTOM_GAP) },
         )
 
         repeat(WHEEL_SLOT_COUNT) {
@@ -315,7 +317,7 @@ class ChannelDrawer(
                     frame,
                     FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        (rowHeightPx() - context.dp(FOCUS_CARD_V_INSET_DP)).coerceAtLeast(1),
+                        (rowHeightPx() - context.dp(Spacing.FOCUS_CARD_V_INSET)).coerceAtLeast(1),
                         Gravity.CENTER_VERTICAL,
                     ),
                 )
@@ -1014,7 +1016,7 @@ class ChannelDrawer(
 
     /** 非环形小收藏列表按到首尾尽头时的轻阻尼回弹，与设置页边界反馈统一物理语言 */
     private fun bumpWheelEdge(delta: Int) {
-        val bumpPx = -delta * context.dp(WHEEL_EDGE_BUMP_DP).toFloat()
+        val bumpPx = -delta * context.dp(Spacing.MOTION_BOUNDARY_BUMP).toFloat()
         wheelTrack.animate().setUpdateListener(null).cancel()
         wheelTrack.animate()
             .translationY(bumpPx)
@@ -1121,17 +1123,17 @@ class ChannelDrawer(
     private fun rowHeightPx(): Int = context.dp(if (isCompactPanel()) ROW_COMPACT_H_DP else ROW_H_DP)
 
     private fun rowPaddingStartPx(): Int =
-        context.dp(if (selectOnTap) ROW_TOUCH_H_PADDING_DP else ROW_TV_H_PADDING_DP)
+        context.dp(if (selectOnTap) Spacing.CHANNEL_ROW_START_PAD_PHONE else Spacing.CHANNEL_ROW_H_PAD_TV)
 
     /** 手机端右侧收藏星槽自带 10dp 视觉留白，行末不再叠加右内边距，让左右留白更均衡并多留标题空间 */
     private fun rowPaddingEndPx(): Int =
-        if (selectOnTap) 0 else context.dp(ROW_TV_H_PADDING_DP)
+        if (selectOnTap) 0 else context.dp(Spacing.CHANNEL_ROW_H_PAD_TV)
 
     private fun starSlotWidthPx(): Int =
         context.dp(if (selectOnTap) PHONE_STAR_SLOT_W_DP else TV_STAR_SLOT_W_DP)
 
     private fun starSlotReservedWidthPx(): Int =
-        starSlotWidthPx() + if (selectOnTap) 0 else context.dp(TV_STAR_MARGIN_START_DP)
+        starSlotWidthPx() + if (selectOnTap) 0 else context.dp(Spacing.CHANNEL_STAR_GAP_TV)
 
     private fun titleMaxWidth(isPlaying: Boolean, hasStar: Boolean): Int {
         var width = titleTextWidthNoStar
@@ -1173,7 +1175,7 @@ class ChannelDrawer(
         val thumbH = context.dp(if (compact) THUMB_COMPACT_H_DP else THUMB_H_DP)
         val rowH = rowHeightPx()
         centerFocusFrame?.let { frame ->
-            val targetH = (rowH - context.dp(FOCUS_CARD_V_INSET_DP)).coerceAtLeast(1)
+            val targetH = (rowH - context.dp(Spacing.FOCUS_CARD_V_INSET)).coerceAtLeast(1)
             (frame.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 if (lp.height != targetH) {
                     lp.height = targetH
@@ -1187,7 +1189,7 @@ class ChannelDrawer(
                 rowPaddingStartPx() -
                 rowPaddingEndPx() -
                 thumbW -
-                context.dp(NAME_MARGIN_START_DP)
+                context.dp(Spacing.CHANNEL_THUMB_TO_TEXT_GAP)
             ).coerceAtLeast(context.dp(48))
         for (row in wheelSlots) {
             (row.root.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
@@ -1344,7 +1346,7 @@ class ChannelDrawer(
         wheelViewport.invalidate()
 
         if (transitionDirection != 0) {
-            enteringView.translationX = transitionDirection * context.dp(GROUP_SWITCH_SHIFT_DP).toFloat()
+            enteringView.translationX = transitionDirection * context.dp(Spacing.MOTION_PAGE_SHIFT).toFloat()
             enteringView.alpha = 0f
             enteringView.animate()
                 .translationX(0f)
@@ -1653,7 +1655,11 @@ class ChannelDrawer(
             )
             addView(
                 thumbBottomShade,
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(14), Gravity.BOTTOM),
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    context.dp(Spacing.CHANNEL_THUMB_SHADE_H),
+                    Gravity.BOTTOM,
+                ),
             )
             addView(
                 progressBar,
@@ -1699,13 +1705,13 @@ class ChannelDrawer(
             addView(
                 programView,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = context.dp(4)
+                    topMargin = context.dp(Spacing.CHANNEL_TEXT_STACK_GAP)
                 },
             )
             addView(
                 timeView,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = context.dp(3)
+                    topMargin = context.dp(Spacing.CHANNEL_TEXT_STACK_GAP)
                 },
             )
         }
@@ -1720,7 +1726,7 @@ class ChannelDrawer(
         rowRoot.addView(
             textColumn,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = context.dp(NAME_MARGIN_START_DP)
+                marginStart = context.dp(Spacing.CHANNEL_THUMB_TO_TEXT_GAP)
             },
         )
         rowRoot.addView(
@@ -1729,7 +1735,7 @@ class ChannelDrawer(
                 starSlotWidthPx(),
                 context.dp(if (selectOnTap) PHONE_STAR_SLOT_H_DP else TV_STAR_SLOT_H_DP),
             ).apply {
-                if (!selectOnTap) marginStart = context.dp(TV_STAR_MARGIN_START_DP)
+                if (!selectOnTap) marginStart = context.dp(Spacing.CHANNEL_STAR_GAP_TV)
             },
         )
 
@@ -1846,8 +1852,10 @@ class ChannelDrawer(
             gravity = Gravity.CENTER_HORIZONTAL
             isFocusable = false
             // 手机端与右侧节目单顶部留白齐平（8dp）并保留充裕触控高度；电视用遥控器保持紧凑高度
-            val topPadding = context.dp(if (context.isTv()) 4 else 8)
-            val bottomPadding = context.dp(if (context.isTv()) 10 else 13)
+            val topPadding = context.dp(if (context.isTv()) Spacing.TAB_TOP_PAD_TV else Spacing.TAB_TOP_PAD_PHONE)
+            val bottomPadding = context.dp(
+                if (context.isTv()) Spacing.TAB_BOTTOM_PAD_TV else Spacing.TAB_BOTTOM_PAD_PHONE,
+            )
             setPadding(0, topPadding, 0, bottomPadding)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight)
             addView(label)
@@ -2036,21 +2044,15 @@ class ChannelDrawer(
         private const val MIN_FLOATING_FOCUS_ROWS = 4
         /** 电视端景深层级：非聚焦行轻降透明度，随焦点与滚动连续插值，同时保持缩略图左缘严格齐平 */
         private const val TV_OUTER_ROW_ALPHA = 0.72f
-        private const val EDGE_FADE_DP = 28
         private const val THUMB_PLACEHOLDER_COLOR = 0xFF181818.toInt()
 
         private const val ROW_H_DP = 84
         private const val ROW_COMPACT_H_DP = 66
-        /** 电视焦点卡片内上下各留约 9.5dp、左右各留 10dp，与 7dp 缩略图圆角形成 12dp 同心圆角比例 */
-        private const val FOCUS_CARD_V_INSET_DP = 10
-        private const val ROW_TV_H_PADDING_DP = 10
-        private const val ROW_TOUCH_H_PADDING_DP = 4
         private const val THUMB_W_DP = 98
         private const val THUMB_H_DP = 55
         private const val THUMB_COMPACT_W_DP = 80
         private const val THUMB_COMPACT_H_DP = 45
         private const val THUMB_RADIUS_DP = 7
-        private const val NAME_MARGIN_START_DP = 12
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x38FFFFFF
         private const val MINI_FILL_COLOR = 0xD9FFFFFF.toInt()
@@ -2065,18 +2067,15 @@ class ChannelDrawer(
         private const val PHONE_STAR_SLOT_H_DP = 40
         private const val TV_STAR_SLOT_W_DP = 24
         private const val TV_STAR_SLOT_H_DP = 24
-        private const val TV_STAR_MARGIN_START_DP = 4
         private const val STAR_ICON_DP = 20f
         private const val STAR_HALO_MS = 280L
         private const val STAR_HALO_MAX_ALPHA = 0x73
-        private const val WHEEL_EDGE_BUMP_DP = 5
         private const val WHEEL_EDGE_OUT_MS = 65L
         private const val WHEEL_EDGE_BACK_MS = 150L
 
         private const val TAB_TEXT_SP = 17f
         private const val COMPACT_TAB_TEXT_SP = 14.5f
         private const val WIDE_TAB_WEIGHT = 1.25f
-        private const val GROUP_SWITCH_SHIFT_DP = 18
         private const val SHORT_BAR_W_DP = 14
         private const val SHORT_BAR_H_DP = 2
 

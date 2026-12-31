@@ -165,10 +165,10 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val density = resources.displayMetrics.density
-    private val baseBarHalfHeight = BAR_HEIGHT_DP * density / 2f
+    private val baseBarHalfHeight = Spacing.PROGRESS_BAR_HEIGHT * density / 2f
     private val idleThumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
     private val seekThumbRadius = SEEK_THUMB_RADIUS_DP * density
-    private val haloExpandPx = HALO_EXPAND_DP * density
+    private val haloExpandPx = Spacing.PROGRESS_HALO_EXPAND * density
     private val originTickHalfWidth = ORIGIN_TICK_WIDTH_DP * density / 2f
     private val thumbRingStroke = context.dp(THUMB_RING_DP).toFloat()
     private val thumbShadowStroke = context.dp(1).toFloat()
@@ -491,7 +491,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         val reference = liveProgress ?: if (activePreview) progress else null
         val curR = (idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis) *
             snapPulseScale.coerceAtLeast(MIN_SNAP_SCALE)
-        val minGapPx = curR + originTickHalfWidth + ORIGIN_TICK_GAP_DP * density
+        val minGapPx = curR + originTickHalfWidth + Spacing.PROGRESS_ORIGIN_TICK_GAP * density
 
         // 半透明浅红保留真实直播进度（或往期回看定位时的原播放点），超出圆球半径才绘制避免露头毛刺
         if (reference != null && w * (reference - activeFill) > curR) {
@@ -573,10 +573,8 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         const val TRACK_COLOR = 0x4DFFFFFF
         const val GHOST_FILL_COLOR = 0x59FF4D4F
         const val ORIGIN_TICK_COLOR = 0xCCFFFFFF.toInt()
-        const val BAR_HEIGHT_DP = 4f
         const val THUMB_RADIUS_DP = 5
         const val SEEK_THUMB_RADIUS_DP = 7.5f
-        const val HALO_EXPAND_DP = 4f
         const val HALO_MAX_ALPHA = 0x38
         const val THUMB_RING_DP = 2
         const val THUMB_RING_COLOR = 0xFFFFFFFF.toInt()
@@ -584,7 +582,6 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         const val BAR_THICKEN_RATIO = 0.45f
         const val ORIGIN_TICK_WIDTH_DP = 2f
         const val ORIGIN_TICK_HEIGHT_RATIO = 1.6f
-        const val ORIGIN_TICK_GAP_DP = 3f
         const val EPSILON = 0.0005f
         const val SEEK_ENTER_MS = 130L
         const val SEEK_STEP_MS = 95L

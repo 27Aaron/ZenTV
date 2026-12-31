@@ -56,24 +56,24 @@ internal class LevelIndicator(context: Context) : View(context) {
     private val pillStrokeW = dpF(0.8f).coerceAtLeast(1f)
     private val iconStrokeW = dpF(1.6f).coerceAtLeast(1.8f)
     private val mutedCrossW = dpF(1.7f).coerceAtLeast(2f)
-    private val sidePad = dpF(SIDE_PADDING_DP)
+    private val sidePad = dpF(Spacing.HUD_SIDE_PAD.toFloat())
     private val iconR = dpF(ICON_SIZE_DP) / 2f
-    private val barH = dpF(BAR_HEIGHT_DP).coerceAtLeast(2f)
+    private val barH = dpF(Spacing.PROGRESS_BAR_HEIGHT.toFloat()).coerceAtLeast(2f)
     private val barRadius = barH / 2f
-    private val barLeft = sidePad + iconR * 2f + dpF(ICON_BAR_GAP_DP)
+    private val barLeft = sidePad + iconR * 2f + dpF(Spacing.HUD_INNER_GAP.toFloat())
     private val valueSlotWidth = maxOf(
         dpF(VALUE_SLOT_WIDTH_DP),
         valuePaint.measureText("100%"),
         valuePaint.measureText("静音"),
     )
-    private val valueSlotGap = valueSlotWidth + dpF(BAR_VALUE_GAP_DP)
+    private val valueSlotGap = valueSlotWidth + dpF(Spacing.HUD_INNER_GAP.toFloat())
     private val desiredWidthPx = maxOf(
         dp(WIDTH_DP),
         ceil(barLeft + dpF(MIN_BAR_WIDTH_DP) + valueSlotGap + sidePad).toInt(),
     )
     private val desiredHeightPx = maxOf(
         dp(HEIGHT_DP),
-        ceil(valuePaint.fontMetrics.descent - valuePaint.fontMetrics.ascent + dpF(16f)).toInt(),
+        ceil(valuePaint.fontMetrics.descent - valuePaint.fontMetrics.ascent + dpF(Spacing.HUD_TEXT_V_BREATH.toFloat())).toInt(),
     )
 
     private val pill = RectF()
@@ -211,7 +211,7 @@ internal class LevelIndicator(context: Context) : View(context) {
                 alpha = 0f
                 scaleX = ENTRY_SCALE
                 scaleY = ENTRY_SCALE
-                translationY = -dpF(ENTRY_SHIFT_DP)
+                translationY = -dpF(Spacing.MOTION_FLOAT_SHIFT.toFloat())
                 visibility = View.VISIBLE
             }
             animate()
@@ -262,7 +262,7 @@ internal class LevelIndicator(context: Context) : View(context) {
             .alpha(0f)
             .scaleX(EXIT_SCALE)
             .scaleY(EXIT_SCALE)
-            .translationY(-dpF(EXIT_SHIFT_DP))
+            .translationY(-dpF(Spacing.MOTION_HUD_EXIT_SHIFT.toFloat()))
             .setDuration(Motion.HUD_FADE_OUT_MS)
             .setInterpolator(Motion.FLUID_IN_OUT)
             .withEndAction {
@@ -279,18 +279,12 @@ internal class LevelIndicator(context: Context) : View(context) {
     private companion object {
         const val WIDTH_DP = 196
         const val HEIGHT_DP = 36
-        const val SIDE_PADDING_DP = 14f
         const val ICON_SIZE_DP = 16f
-        const val ICON_BAR_GAP_DP = 10f
-        const val BAR_VALUE_GAP_DP = 8f
         const val VALUE_SLOT_WIDTH_DP = 28f
         const val MIN_BAR_WIDTH_DP = 84f
-        const val BAR_HEIGHT_DP = 4f
         const val HIDE_DELAY_MS = 900L
         const val ENTRY_SCALE = 0.94f
         const val EXIT_SCALE = 0.96f
-        const val ENTRY_SHIFT_DP = 10f
-        const val EXIT_SHIFT_DP = 6f
         const val PILL_COLOR = 0xD40A0A0A.toInt()
         const val STROKE_COLOR = 0x29FFFFFF
         const val TRACK_COLOR = 0x2EFFFFFF

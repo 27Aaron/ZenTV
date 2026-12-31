@@ -363,7 +363,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         updateChannelCardInset()
         (levelIndicator.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            val targetTop = dp(LEVEL_INDICATOR_TOP_DP) + top
+            val targetTop = dp(Spacing.HUD_TOP_MARGIN) + top
             if (lp.topMargin != targetTop) {
                 lp.topMargin = targetTop
                 levelIndicator.layoutParams = lp
@@ -595,7 +595,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         coverContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(24), dp(28), dp(24))
+            setPadding(dp(Spacing.COVER_H_PAD), dp(Spacing.COVER_V_PAD), dp(Spacing.COVER_H_PAD), dp(Spacing.COVER_V_PAD))
             addView(
                 statusAccent,
                 LinearLayout.LayoutParams(dp(24), dp(3).coerceAtLeast(3)),
@@ -605,14 +605,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = dp(14) },
+                ).apply { topMargin = dp(Spacing.COVER_ACCENT_TO_TITLE_GAP) },
             )
             addView(
                 statusSubtitle,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = dp(8) },
+                ).apply { topMargin = dp(Spacing.COVER_TITLE_TO_SUBTITLE_GAP) },
             )
         }
 
@@ -629,7 +629,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             )
         }
 
-        channelCard = createPillTextView(if (isTelevision) 18f else 16f, hPadDp = 22, vPadDp = 10)
+        channelCard = createPillTextView(
+            textSizeSp = if (isTelevision) 18f else 16f,
+            hPadDp = if (isTelevision) Spacing.PILL_H_PAD_TV else Spacing.PILL_H_PAD_PHONE,
+            vPadDp = if (isTelevision) Spacing.PILL_V_PAD_TV else Spacing.PILL_V_PAD_PHONE,
+        )
 
         pauseScrim = View(this).apply {
             setBackgroundColor(PAUSE_SCRIM_COLOR)
@@ -737,7 +741,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ).apply {
-                topMargin = dp(LEVEL_INDICATOR_TOP_DP) + cutoutTop
+                topMargin = dp(Spacing.HUD_TOP_MARGIN) + cutoutTop
             },
         )
         root.addView(
@@ -747,14 +751,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM,
             ).apply {
-                bottomMargin = dp(CHANNEL_CARD_BOTTOM_DP) + cutoutBottom
+                bottomMargin = dp(Spacing.CARD_BOTTOM_FULL) + cutoutBottom
             },
         )
         return root
     }
 
     private fun createToastPillDrawable(): GradientDrawable =
-        roundedFill(TOAST_PILL_COLOR, dp(TOAST_PILL_RADIUS_DP).toFloat()).apply {
+        roundedFill(TOAST_PILL_COLOR, dp(Spacing.PILL_RADIUS).toFloat()).apply {
             setStroke(1, TOAST_PILL_STROKE_COLOR)
         }
 
@@ -780,9 +784,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         touchGuideShown = true
         Channels.markTouchGuideShown(this)
         handler.removeCallbacks(hideTouchGuideRunnable)
-        val guide = touchGuide ?: createPillTextView(15f, hPadDp = 20, vPadDp = 9).also {
+        val guide = touchGuide ?: createPillTextView(
+            textSizeSp = 15f,
+            hPadDp = Spacing.PILL_H_PAD_PHONE,
+            vPadDp = Spacing.PILL_V_PAD_PHONE,
+        ).also {
             it.text = TOUCH_GUIDE_TEXT
-            val safeH = dp(TOUCH_GUIDE_H_MARGIN_DP)
+            val safeH = dp(Spacing.TOUCH_GUIDE_SAFE_H_MARGIN)
             val rootW = rootView.width.takeIf { w -> w > 0 } ?: resources.displayMetrics.widthPixels
             it.maxWidth = (rootW - cutoutLeft - cutoutRight - safeH * 2).coerceAtLeast(dp(200))
             rootView.addView(
@@ -1703,7 +1711,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelCard.text = Typography.format(text)
         if (channelCard.visibility != View.VISIBLE) {
             channelCard.alpha = 0f
-            channelCard.translationY = dp(CARD_FADE_RISE_DP).toFloat()
+            channelCard.translationY = dp(Spacing.MOTION_FLOAT_SHIFT).toFloat()
             channelCard.scaleX = CARD_ENTRY_SCALE
             channelCard.scaleY = CARD_ENTRY_SCALE
             channelCard.visibility = View.VISIBLE
@@ -1725,7 +1733,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
      * - 限制最大宽度并留出安全边距，防止长文案贴边或溢出到侧栏上。
      */
     private fun updateChannelCardInset() {
-        val safeH = dp(CHANNEL_CARD_H_MARGIN_DP)
+        val safeH = dp(Spacing.CARD_SAFE_H_MARGIN)
         val drawerW = if (drawerOpen) channelDrawer?.panelWidth ?: 0 else 0
         val guideW = if (guideOpen) guidePanel?.panelWidth ?: 0 else 0
         val leftBound = if (drawerW > 0) drawerW else cutoutLeft
@@ -1735,9 +1743,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val targetRight = rightBound / 2 + safeH
         val baseBottomDp = when {
             drawerW > 0 || guideW > 0 -> {
-                if (isTelevision) TV_CHANNEL_CARD_DOCKED_BOTTOM_DP else CHANNEL_CARD_DOCKED_BOTTOM_DP
+                if (isTelevision) Spacing.CARD_BOTTOM_DOCKED_TV else Spacing.CARD_BOTTOM_DOCKED_PHONE
             }
-            else -> CHANNEL_CARD_BOTTOM_DP
+            else -> Spacing.CARD_BOTTOM_FULL
         }
         val targetBottom = dp(baseBottomDp) + cutoutBottom
         val rootW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
@@ -1770,7 +1778,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         channelCard.animate()
             .alpha(0f)
-            .translationY(dp(CARD_FADE_RISE_DP).toFloat())
+            .translationY(dp(Spacing.MOTION_FLOAT_SHIFT).toFloat())
             .scaleX(CARD_ENTRY_SCALE)
             .scaleY(CARD_ENTRY_SCALE)
             .setDuration(Motion.CARD_FADE_OUT_MS)
@@ -2596,13 +2604,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
         private const val TOAST_PILL_COLOR = 0xE00E0E10.toInt()
         private const val TOAST_PILL_STROKE_COLOR = 0x29FFFFFF
-        private const val TOAST_PILL_RADIUS_DP = 22
-        private const val CHANNEL_CARD_BOTTOM_DP = 40
-        private const val CHANNEL_CARD_DOCKED_BOTTOM_DP = 104
-        private const val TV_CHANNEL_CARD_DOCKED_BOTTOM_DP = 108
-        private const val CHANNEL_CARD_H_MARGIN_DP = 16
-        private const val TOUCH_GUIDE_H_MARGIN_DP = 24
-        private const val CARD_FADE_RISE_DP = 8
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
         private const val SNAPSHOT_WARMUP_DELAY_MS = 400L
@@ -2617,8 +2618,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         /** Android 画中画比例限制为 1/2.39 .. 2.39，稍微收紧防浮点越界 */
         private const val PIP_MIN_ASPECT = 0.42f
         private const val PIP_MAX_ASPECT = 2.38f
-        /** 落在顶部节目名下方，即使长频道名也不重叠，同时远离画面中央主体 */
-        private const val LEVEL_INDICATOR_TOP_DP = 58
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_FADE_MS = 300L
         private const val TOUCH_GUIDE_TEXT = "轻点开关控制栏 · 右滑选台 · 左滑节目单 · 上下滑调亮度/音量"

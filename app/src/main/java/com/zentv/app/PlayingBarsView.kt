@@ -90,7 +90,7 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
 
     companion object {
         const val BARS_SIZE_DP = 13
-        const val BARS_MARGIN_START_DP = 8
+        const val BARS_MARGIN_START_DP = Spacing.PLAYING_BARS_GAP
         private const val BARS_CYCLE_MS = 1100L
         private val BAR_PEAKS = floatArrayOf(0.80f, 1.0f, 0.85f)
         private val PHASE_1 = doubleArrayOf(0.0, 1.9, 3.8)
