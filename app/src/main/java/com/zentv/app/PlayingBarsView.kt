@@ -35,6 +35,17 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
         syncAnimator()
     }
 
+    /** 一步同步可见性与波形动画启停：非激活项先停动画再隐藏，避免残留帧。 */
+    fun setActive(active: Boolean, running: Boolean) {
+        if (active) {
+            visibility = View.VISIBLE
+            setRunning(running)
+        } else {
+            setRunning(false)
+            visibility = View.GONE
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         syncAnimator()

@@ -13,6 +13,7 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Handler
@@ -30,9 +31,11 @@ import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.LinearLayout
 import android.widget.TextView
 
 /** 电视端单行焦点卡片圆角（设置页 / 节目单共用） */
@@ -43,6 +46,8 @@ internal const val CHANNEL_FOCUS_RADIUS_DP = 20
 
 /** 手机端列表行卡片上下内缩：与相邻行间保留 4dp 轻呼吸缝 */
 internal const val PHONE_ROW_CARD_V_INSET_DP = 2
+
+private const val EMPTY_STATE_ICON_DP = 36
 
 /** 可就地改色的局部文字 Span：切换主题或停靠插值时只改 [color] 并重绘，零 Spannable 重建开销。 */
 internal class DynamicColorSpan(var color: Int) : CharacterStyle(), UpdateAppearance {
@@ -351,53 +356,75 @@ internal fun Context.panelTipText(
     setPadding(dp(hPadDp), dp(topPadDp), dp(hPadDp), dp(bottomPadDp))
 }
 
+/** 取消视图属性动画并归零缩放（可选归零位移），避免复用或销毁后停留在按压/撞墙中间态。 */
+internal fun View.resetMotionTransform(resetTranslation: Boolean = false) {
+    animate().cancel()
+    scaleX = 1f
+    scaleY = 1f
+    if (resetTranslation) {
+        translationX = 0f
+        translationY = 0f
+    }
+}
+
+internal class PanelEmptyState(
+    val root: LinearLayout,
+    val icon: KubaiIconView,
+    val label: TextView,
+)
+
+/** 面板空状态/提示块（36dp Kubai 图标 + 居中提示文案），供空收藏页与节目单占位页共用。 */
+internal fun Context.createPanelEmptyState(
+    iconSpec: KubaiIconSpec,
+    iconColor: Int = OklchTheme.palette.textMuted,
+    topPadDp: Int = Spacing.S0,
+    bottomPadDp: Int = Spacing.S0,
+    text: CharSequence = "",
+): PanelEmptyState {
+    val icon = KubaiIconView(this, iconSpec, strokeUnits = 1.6f).apply {
+        setColor(iconColor)
+    }
+    val label = panelTipText(Spacing.S0, Spacing.S0, Spacing.S0).apply {
+        gravity = Gravity.CENTER
+        if (text.isNotEmpty()) this.text = text
+    }
+    val iconSize = dp(EMPTY_STATE_ICON_DP)
+    val root = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        clipChildren = false
+        setPadding(dp(Spacing.EMPTY_STATE_H_PAD), dp(topPadDp), dp(Spacing.EMPTY_STATE_H_PAD), dp(bottomPadDp))
+        addView(
+            icon,
+            LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                bottomMargin = dp(Spacing.EMPTY_STATE_ICON_GAP)
+            },
+        )
+        addView(
+            label,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        visibility = View.GONE
+    }
+    return PanelEmptyState(root, icon, label)
+}
+
 internal fun roundedFill(color: Int, radiusPx: Float): ContinuousRoundedDrawable =
     ContinuousRoundedDrawable().apply {
         setColor(color)
         cornerRadius = radiusPx
     }
 
-internal fun pressFeedbackDrawable(
-    context: Context,
-    palette: ThemePalette = OklchTheme.palette,
-    radiusDp: Int = Spacing.S8,
-    verticalInsetDp: Int = 0,
-): StateListDrawable = StateListDrawable().apply {
-    addState(
-        intArrayOf(android.R.attr.state_pressed),
-        roundedFill(palette.pressFill, context.dp(radiusDp).toFloat()).apply {
-            verticalInsetPx = context.dp(verticalInsetDp)
-        },
-    )
-    addState(
-        intArrayOf(),
-        ColorDrawable(Color.TRANSPARENT),
-    )
-}
-
-internal fun tvFocusCardDrawable(
-    context: Context,
-    palette: ThemePalette = OklchTheme.palette,
-    radiusDp: Int = TV_FOCUS_RADIUS_DP,
-): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
+internal fun ContinuousRoundedDrawable.applyTvFocusTheme(palette: ThemePalette) {
     setGradientColors(palette.tvFocusTop, palette.tvFocusBottom)
-    cornerRadius = context.dp(radiusDp).toFloat()
     setStrokeGradient(1, palette.tvFocusStrokeTop, palette.tvFocusStrokeBottom)
 }
 
-/** 手机端正在播放频道行的轻盈玻璃高亮卡：同款顶光连续圆角，克制不抢主画面 */
-internal fun phonePlayingCardDrawable(
-    context: Context,
-    palette: ThemePalette = OklchTheme.palette,
-    radiusDp: Int = TV_FOCUS_RADIUS_DP,
-    verticalInsetDp: Int = PHONE_ROW_CARD_V_INSET_DP,
-): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
+internal fun ContinuousRoundedDrawable.applyPhonePlayingTheme(palette: ThemePalette) {
     setGradientColors(
         Oklch.scaleAlpha(palette.tvFocusTop, 0.78f),
         Oklch.scaleAlpha(palette.tvFocusBottom, 0.78f),
     )
-    cornerRadius = context.dp(radiusDp).toFloat()
-    verticalInsetPx = context.dp(verticalInsetDp)
     setStrokeGradient(
         1,
         Oklch.scaleAlpha(palette.tvFocusStrokeTop, 0.80f),
@@ -405,13 +432,70 @@ internal fun phonePlayingCardDrawable(
     )
 }
 
+internal fun ContinuousRoundedDrawable.applyHudPillTheme(palette: ThemePalette) {
+    setGradientColors(palette.hudPillTop, palette.hudPillBottom)
+    setStroke(1, palette.hudPillStroke)
+}
+
+internal fun tvFocusCardDrawable(
+    context: Context,
+    palette: ThemePalette = OklchTheme.palette,
+    radiusDp: Int = TV_FOCUS_RADIUS_DP,
+): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
+    cornerRadius = context.dp(radiusDp).toFloat()
+    applyTvFocusTheme(palette)
+}
+
+/**
+ * 手机端列表行/选项格背景组合（按压态反馈 + 可选当前播放态玻璃高亮卡）：
+ * 切换主题或紧凑密度改圆角时全部就地修改，零 Drawable 重建分配。
+ */
+internal class PhoneRowBackgrounds(
+    context: Context,
+    palette: ThemePalette = OklchTheme.palette,
+    radiusDp: Int = TV_FOCUS_RADIUS_DP,
+    verticalInsetDp: Int = PHONE_ROW_CARD_V_INSET_DP,
+    includeActive: Boolean = true,
+) {
+    private val radiusPx = context.dp(radiusDp).toFloat()
+    private val insetPx = context.dp(verticalInsetDp)
+    private val pressFill: ContinuousRoundedDrawable = roundedFill(palette.pressFill, radiusPx).apply {
+        verticalInsetPx = insetPx
+    }
+    val press: StateListDrawable = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), pressFill)
+        addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+    }
+    val active: ContinuousRoundedDrawable? = if (includeActive) {
+        ContinuousRoundedDrawable().apply {
+            cornerRadius = radiusPx
+            verticalInsetPx = insetPx
+            applyPhonePlayingTheme(palette)
+        }
+    } else {
+        null
+    }
+
+    fun backgroundFor(isActive: Boolean): Drawable =
+        if (isActive && active != null) active else press
+
+    fun setCornerRadius(radiusPx: Float) {
+        pressFill.cornerRadius = radiusPx
+        active?.cornerRadius = radiusPx
+    }
+
+    fun applyTheme(palette: ThemePalette) {
+        pressFill.setColor(palette.pressFill)
+        active?.applyPhonePlayingTheme(palette)
+    }
+}
+
 internal fun hudPillDrawable(
     radiusPx: Float,
     palette: ThemePalette = OklchTheme.palette,
 ): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
-    setGradientColors(palette.hudPillTop, palette.hudPillBottom)
     cornerRadius = radiusPx
-    setStroke(1, palette.hudPillStroke)
+    applyHudPillTheme(palette)
 }
 
 /**

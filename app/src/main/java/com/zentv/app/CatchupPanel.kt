@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.Drawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.SpannedString
@@ -26,6 +25,7 @@ import android.widget.TextView
 import com.zentv.app.data.CatchupGuide
 import com.zentv.app.data.CatchupProgram
 import com.zentv.app.data.ProgramGuide
+import com.zentv.app.data.formatClock
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.abs
@@ -103,8 +103,7 @@ internal class CatchupPanel(
     private class RowHolder(
         val root: LinearLayout,
         val focusBg: ContinuousRoundedDrawable?,
-        var phonePressBg: Drawable?,
-        var phoneActiveBg: ContinuousRoundedDrawable?,
+        val phoneBg: PhoneRowBackgrounds?,
         val timeView: TextView,
         val titleView: TextView,
         val playingBars: PlayingBarsView,
@@ -287,41 +286,14 @@ internal class CatchupPanel(
         }
     }
 
-    private val tipIcon = KubaiIconView(context, KubaiIcons.CALENDAR_DAYS, strokeUnits = 1.6f).apply {
-        setColor(OklchTheme.palette.textMuted)
-    }
-
-    private val tipView = context.panelTipText(
-        Spacing.S0,
-        Spacing.S0,
-        Spacing.S0,
-    ).apply {
-        gravity = Gravity.CENTER
-    }
-
-    private val tipContainer = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        clipChildren = false
-        setPadding(
-            context.dp(Spacing.EMPTY_STATE_H_PAD),
-            context.dp(Spacing.GUIDE_TIP_TOP_PAD),
-            context.dp(Spacing.EMPTY_STATE_H_PAD),
-            context.dp(Spacing.GUIDE_TIP_BOTTOM_PAD),
-        )
-        val iconSize = context.dp(GUIDE_TIP_ICON_DP)
-        addView(
-            tipIcon,
-            LinearLayout.LayoutParams(iconSize, iconSize).apply {
-                bottomMargin = context.dp(Spacing.EMPTY_STATE_ICON_GAP)
-            },
-        )
-        addView(
-            tipView,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        visibility = View.GONE
-    }
+    private val tipState = context.createPanelEmptyState(
+        iconSpec = KubaiIcons.CALENDAR_DAYS,
+        topPadDp = Spacing.GUIDE_TIP_TOP_PAD,
+        bottomPadDp = Spacing.GUIDE_TIP_BOTTOM_PAD,
+    )
+    private val tipIcon: KubaiIconView get() = tipState.icon
+    private val tipView: TextView get() = tipState.label
+    private val tipContainer: LinearLayout get() = tipState.root
 
     private val entries = ArrayList<ProgramRow>()
     private val dayBuckets = ArrayList<DayBucket>()
@@ -631,11 +603,7 @@ internal class CatchupPanel(
         tipIcon.stopAnimation()
         for (i in 0 until listView.childCount) {
             val child = listView.getChildAt(i)
-            if (selectOnTap) {
-                child.animate().cancel()
-                child.scaleX = 1f
-                child.scaleY = 1f
-            }
+            if (selectOnTap) child.resetMotionTransform()
             (child.tag as? RowHolder)?.playingBars?.setRunning(false)
         }
         entries.clear()
@@ -735,10 +703,8 @@ internal class CatchupPanel(
         bindHeader(channelName, inCatchup = inCatchup)
         val now = ProgramGuide.nowSec()
         val timeZone = TimeZone.getDefault()
-        val watching = watchingStartAtSec?.let { start ->
-            guide.programs.lastOrNull { it.covers(start) }
-        }
-        val onAir = guide.programs.lastOrNull { it.covers(now) }
+        val watching = watchingStartAtSec?.let { guide.findCovering(it) }
+        val onAir = guide.findCovering(now)
         // 手机端「回到直播」常驻在头部右侧，随时一点即回；
         // 电视端在今天「正在播」紧邻下方放一个「回到直播」入口，按上下顺手就能切回直播
         val wantLiveRow = !selectOnTap && inCatchup
@@ -1073,11 +1039,7 @@ internal class CatchupPanel(
         if (holder.appliedCompact != compact) {
             applyHolderDensity(holder)
         }
-        if (selectOnTap) {
-            holder.root.animate().cancel()
-            holder.root.scaleX = 1f
-            holder.root.scaleY = 1f
-        }
+        if (selectOnTap) holder.root.resetMotionTransform()
         holder.boundRow = row
         holder.timeView.text = row.clockText
         holder.titleView.text = row.titleText
@@ -1091,29 +1053,8 @@ internal class CatchupPanel(
     private fun applyHolderTheme(holder: RowHolder, palette: ThemePalette) {
         holder.appliedIsLight = palette.isLight
         holder.playingBars.setColor(palette.brand)
-        val focusBg = holder.focusBg
-        if (focusBg != null) {
-            val prevAlpha = focusBg.alpha
-            focusBg.setGradientColors(palette.tvFocusTop, palette.tvFocusBottom)
-            focusBg.setStrokeGradient(1, palette.tvFocusStrokeTop, palette.tvFocusStrokeBottom)
-            focusBg.alpha = prevAlpha
-        } else {
-            val pressBg = pressFeedbackDrawable(
-                context,
-                palette,
-                radiusDp = TV_FOCUS_RADIUS_DP,
-                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
-            )
-            val activeBg = phonePlayingCardDrawable(
-                context,
-                palette,
-                radiusDp = TV_FOCUS_RADIUS_DP,
-                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
-            )
-            holder.phonePressBg = pressBg
-            holder.phoneActiveBg = activeBg
-            holder.root.background = if (holder.boundRow?.active == true) activeBg else pressBg
-        }
+        holder.focusBg?.applyTvFocusTheme(palette)
+        holder.phoneBg?.applyTheme(palette)
     }
 
     /**
@@ -1125,8 +1066,8 @@ internal class CatchupPanel(
     private fun applyRowStyle(holder: RowHolder, row: ProgramRow, focused: Boolean) {
         val palette = OklchTheme.palette
         holder.focusBg?.alpha = if (focused) 255 else 0
-        if (selectOnTap) {
-            val targetBg = if (row.active) holder.phoneActiveBg else holder.phonePressBg
+        holder.phoneBg?.let { bg ->
+            val targetBg = bg.backgroundFor(row.active)
             if (holder.root.background !== targetBg) holder.root.background = targetBg
         }
 
@@ -1155,13 +1096,7 @@ internal class CatchupPanel(
         holder.statusView.setTextColor(statusColor)
         if (row.isLiveRow) holder.titleView.invalidate()
 
-        if (row.active) {
-            holder.playingBars.visibility = View.VISIBLE
-            holder.playingBars.setRunning(isVisible)
-        } else {
-            holder.playingBars.setRunning(false)
-            holder.playingBars.visibility = View.GONE
-        }
+        holder.playingBars.setActive(row.active, isVisible)
         val statusGapPx = context.dp(
             if (row.active) Spacing.GUIDE_BARS_TO_STATUS_GAP else Spacing.GUIDE_TITLE_TO_STATUS_GAP,
         )
@@ -1303,18 +1238,8 @@ internal class CatchupPanel(
         val vPad = context.dp(if (compact) Spacing.GUIDE_ROW_V_PAD_COMPACT else Spacing.GUIDE_ROW_V_PAD)
         val timeWidth = timeColWidthPx()
         val focusBg = if (selectOnTap) null else tvFocusCardDrawable(context, palette).apply { alpha = 0 }
-        val phonePressBg = if (selectOnTap) {
-            pressFeedbackDrawable(
-                context,
-                palette,
-                radiusDp = TV_FOCUS_RADIUS_DP,
-                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
-            )
-        } else {
-            null
-        }
-        val phoneActiveBg = if (selectOnTap) {
-            phonePlayingCardDrawable(
+        val phoneBg = if (selectOnTap) {
+            PhoneRowBackgrounds(
                 context,
                 palette,
                 radiusDp = TV_FOCUS_RADIUS_DP,
@@ -1334,7 +1259,7 @@ internal class CatchupPanel(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
             setPadding(context.dp(Spacing.GUIDE_ROW_H_PAD), vPad, context.dp(Spacing.GUIDE_ROW_H_PAD), vPad)
-            background = focusBg ?: phonePressBg
+            background = focusBg ?: phoneBg?.press
             attachTouchPressScale(0.97f)
             addView(timeView, LinearLayout.LayoutParams(timeWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(
@@ -1364,8 +1289,7 @@ internal class CatchupPanel(
         val holder = RowHolder(
             root = rowRoot,
             focusBg = focusBg,
-            phonePressBg = phonePressBg,
-            phoneActiveBg = phoneActiveBg,
+            phoneBg = phoneBg,
             timeView = timeView,
             titleView = titleView,
             playingBars = playingBars,
@@ -1408,7 +1332,6 @@ internal class CatchupPanel(
         private const val DAY_FLIP_MS = 180L
         private const val DAY_SWIPE_SNAP_BACK_MS = 160L
         private const val DAY_ARROW_ICON_DP = 14
-        private const val GUIDE_TIP_ICON_DP = 36
         private const val DAY_SWIPE_DOMINANCE = 1.15f
         private const val DAY_SWIPE_COMMIT_FRACTION = 0.2f
         private const val DAY_SWIPE_FLING_VELOCITY_DP = 320f
@@ -1440,7 +1363,7 @@ internal class CatchupPanel(
 
         /** 按各节目自身时间戳读取时区偏移，避免跨夏令时（DST）7 天列表显示偏 1 小时 */
         internal fun formatProgramClock(startAtSec: Long, timeZone: TimeZone): String =
-            ChannelDrawer.formatClock(startAtSec, timeZone.getOffset(startAtSec * 1000L))
+            formatClock(startAtSec, timeZone.getOffset(startAtSec * 1000L))
 
         /** 手机端横滑切天提交判定：拖过宽度 20% 或同向甩动速度达标即切换 */
         internal fun shouldCommitDaySwipe(

@@ -11,7 +11,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -53,7 +52,6 @@ import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
 import com.zentv.app.data.ThemeMode
 import com.zentv.app.data.YspClient
-import com.zentv.app.player.AudioCapability
 import com.zentv.app.player.CardKind
 import com.zentv.app.player.IntentSanitizer
 import com.zentv.app.player.SeekSteps
@@ -341,8 +339,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 if (CatchupPolicy.canCatchup(it.pid)) {
                     beginCatchupState(requestedPlaybacktime)
                 } else {
-                    Log.d(TAG, "intent catchup ignored (${CatchupPolicy.status(it.pid)}): ${it.name}")
-                    showChannelCard(CatchupPolicy.blockedMessage(it.pid), CardKind.TRANSIENT, 4000)
+                    showCatchupBlocked(it, "intent catchup")
                 }
             }
             loadChannel(it, title = loadingTitle(initialName), subtitle = LOADING_SUBTITLE)
@@ -518,17 +515,13 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             val channel = channels.getOrNull(effectiveIdx) ?: return
             if (!CatchupPolicy.canCatchup(channel.pid)) {
                 // DRM / 暂停信号的频道：忽略 playbacktime，继续走下面的直播分支（带 pid 就切过去直播）
-                Log.d(TAG, "intent catchup ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
-                showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+                showCatchupBlocked(channel, "intent catchup")
             } else {
                 channelIndex = effectiveIdx
-                if (channelDrawer?.isOpen == true) channelDrawer?.close()
-                if (guidePanel?.isOpen == true) guidePanel?.close()
+                closeActivePanels()
                 cancelPendingDrawerSwitch()
                 cancelSeekMode()
                 handler.removeCallbacks(singleTapFullscreenRunnable)
-                drawerDragging = false
-                guideDragging = false
                 cancelDelayedRetry()
                 retryBackoff.reset()
                 beginCatchupState(playbacktime)
@@ -548,10 +541,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (defnChanged) switchToIndex(channelIndex)
             return
         }
-        if (channelDrawer?.isOpen == true) channelDrawer?.close()
-        if (guidePanel?.isOpen == true) guidePanel?.close()
-        drawerDragging = false
-        guideDragging = false
+        closeActivePanels()
         // 同一个台已经在起播途中且画质没变、也不在回看态：不用再发一次取流
         val alreadyLoading = !isPlaying && target == channelIndex && loadingChannelPid == pid
         if (target != channelIndex ||
@@ -583,10 +573,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
 
         statusAccent = View(this).apply {
-            background = GradientDrawable().apply {
-                setColor(OklchTheme.palette.onDarkMediaBrand)
-                cornerRadius = dp(2).toFloat()
-            }
+            background = roundedFill(OklchTheme.palette.onDarkMediaBrand, dp(2).toFloat())
         }
 
         statusTitle = TextView(this).apply {
@@ -653,8 +640,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTelevision) 18f else 16f)
             includeFontPadding = false
             gravity = Gravity.CENTER
-            setTextColor(OklchTheme.palette.hudText)
-            setShadowLayer(PILL_TEXT_SHADOW_RADIUS, 0f, PILL_TEXT_SHADOW_DY, OklchTheme.palette.hudTextShadow)
         }
         val cardIconPx = dp(if (isTelevision) TV_CARD_ICON_DP else PHONE_CARD_ICON_DP)
         channelCard = LinearLayout(this).apply {
@@ -668,7 +653,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                 dp(if (isTelevision) Spacing.PILL_H_PAD_TV else Spacing.PILL_H_PAD_PHONE),
                 dp(if (isTelevision) Spacing.PILL_V_PAD_TV else Spacing.PILL_V_PAD_PHONE),
             )
-            background = hudPillDrawable(dp(Spacing.PILL_RADIUS).toFloat(), OklchTheme.palette)
+            applyPillStyle(this, channelCardText, OklchTheme.palette)
             addView(
                 channelCardIcon,
                 LinearLayout.LayoutParams(cardIconPx, cardIconPx).apply {
@@ -802,10 +787,15 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         return root
     }
 
-    private fun applyPillStyle(view: TextView, palette: ThemePalette) {
-        view.setTextColor(palette.hudText)
-        view.setShadowLayer(PILL_TEXT_SHADOW_RADIUS, 0f, PILL_TEXT_SHADOW_DY, palette.hudTextShadow)
-        view.background = hudPillDrawable(dp(Spacing.PILL_RADIUS).toFloat(), palette)
+    private fun applyPillStyle(container: View, textView: TextView, palette: ThemePalette) {
+        textView.setTextColor(palette.hudText)
+        textView.setShadowLayer(PILL_TEXT_SHADOW_RADIUS, 0f, PILL_TEXT_SHADOW_DY, palette.hudTextShadow)
+        val existing = container.background as? ContinuousRoundedDrawable
+        if (existing != null) {
+            existing.applyHudPillTheme(palette)
+        } else {
+            container.background = hudPillDrawable(dp(Spacing.PILL_RADIUS).toFloat(), palette)
+        }
     }
 
     private fun createPillTextView(textSizeSp: Float, hPadDp: Int, vPadDp: Int): TextView =
@@ -814,7 +804,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             includeFontPadding = false
             gravity = Gravity.CENTER
             setPadding(dp(hPadDp), dp(vPadDp), dp(hPadDp), dp(vPadDp))
-            applyPillStyle(this, OklchTheme.palette)
+            applyPillStyle(this, this, OklchTheme.palette)
             visibility = View.GONE
         }
 
@@ -1090,13 +1080,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun handleBackNavigation() {
-        if (guideOpen) {
-            guidePanel?.close()
-            lastBackPressAt = -BACK_EXIT_WINDOW_MS
-            return
-        }
-        if (drawerOpen) {
-            channelDrawer?.close()
+        if (drawerOpen || guideOpen) {
+            closeActivePanels()
             lastBackPressAt = -BACK_EXIT_WINDOW_MS
             return
         }
@@ -1195,7 +1180,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         programOverlay.applyTheme(palette)
         levelIndicator.applyTheme(palette)
         applyChannelCardTheme(palette)
-        touchGuide?.let { applyPillStyle(it, palette) }
+        touchGuide?.let { applyPillStyle(it, it, palette) }
         channelDrawer?.applyTheme(palette)
         guidePanel?.applyTheme(palette)
     }
@@ -1502,6 +1487,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
+    private fun activeDockedPanel(): Pair<Int, ProgramOverlay.DockEdge>? = when {
+        drawerOpen -> (channelDrawer?.panelWidth ?: 0) to ProgramOverlay.DockEdge.LEFT
+        guideOpen -> (guidePanel?.panelWidth ?: 0) to ProgramOverlay.DockEdge.RIGHT
+        else -> null
+    }
+
+    private fun closeActivePanels(immediate: Boolean = false) {
+        drawerDragging = false
+        guideDragging = false
+        if (drawerOpen || immediate) channelDrawer?.close(immediate = immediate)
+        if (guideOpen || immediate) guidePanel?.close(immediate = immediate)
+    }
+
     private fun syncOverlayDockedBounds(panelWidthPx: Int, edge: ProgramOverlay.DockEdge) {
         val totalW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val rect = previewBounds.computeDockedRect(
@@ -1512,28 +1510,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun syncActiveDockedOverlayBounds() {
-        when {
-            drawerOpen -> syncOverlayDockedBounds(channelDrawer!!.panelWidth, ProgramOverlay.DockEdge.LEFT)
-            guideOpen -> syncOverlayDockedBounds(guidePanel?.panelWidth ?: 0, ProgramOverlay.DockEdge.RIGHT)
-        }
+        activeDockedPanel()?.let { (width, edge) -> syncOverlayDockedBounds(width, edge) }
     }
 
-    private fun dockOverlayToActivePanel(channel: Channel?): Boolean = when {
-        drawerOpen -> {
-            val width = channelDrawer!!.panelWidth
-            syncOverlayDockedBounds(width, ProgramOverlay.DockEdge.LEFT)
-            programOverlay.setDocked(true, width, channel)
-            true
-        }
-
-        guideOpen -> {
-            val width = guidePanel?.panelWidth ?: 0
-            syncOverlayDockedBounds(width, ProgramOverlay.DockEdge.RIGHT)
-            programOverlay.setDocked(true, width, channel, ProgramOverlay.DockEdge.RIGHT)
-            true
-        }
-
-        else -> false
+    private fun dockOverlayToActivePanel(channel: Channel?): Boolean {
+        val (width, edge) = activeDockedPanel() ?: return false
+        syncOverlayDockedBounds(width, edge)
+        programOverlay.setDocked(true, width, channel, edge)
+        return true
     }
 
     /** 根据左右面板是否展开，同步视频/状态遮罩的区域以及浮层停靠状态 */
@@ -1656,18 +1640,22 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     // ---------- 回看进度模式（遥控器左右键、手机拖进度条圆球） ----------
 
+    private fun showCatchupBlocked(channel: Channel, action: String) {
+        Log.d(TAG, "$action ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
+        showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+    }
+
     private fun enterSeekMode(direction: Int): Boolean {
         val channel = channels.getOrNull(channelIndex) ?: return false
         if (!CatchupPolicy.canSeek(channel.pid)) {
-            Log.d(TAG, "seek ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
-            showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+            showCatchupBlocked(channel, "seek")
             return true
         }
         if (!programOverlay.isSeekable) return false
         val prog = programOverlay.displayedProgram() ?: return false
         val now = YspClient.serverNowSec()
         seekStartSec = prog.startAt
-        seekEndSec = minOf(prog.startAt + prog.durationSec, now)
+        seekEndSec = ProgramOverlay.seekEndSec(prog, now)
         if (seekEndSec <= seekStartSec) return false
         val initial = if (catchupStreamStartAtSec != null) {
             val currentPos = (player.catchupStartAtSec ?: catchupStreamStartAtSec!!) + player.currentPositionSec
@@ -1699,7 +1687,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val prog = programOverlay.displayedProgram()
         if (prog != null) {
             seekStartSec = prog.startAt
-            seekEndSec = minOf(prog.startAt + prog.durationSec, now).coerceAtLeast(seekStartSec)
+            seekEndSec = ProgramOverlay.seekEndSec(prog, now)
         } else if (seekEndSec < seekStartSec) {
             seekEndSec = seekStartSec
         }
@@ -1747,8 +1735,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun seekCatchupTo(targetSec: Long) {
         val channel = channels.getOrNull(channelIndex) ?: return
         if (!CatchupPolicy.canSeek(channel.pid)) {
-            Log.d(TAG, "seek ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
-            showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+            showCatchupBlocked(channel, "seek")
             return
         }
         if (ProgramOverlay.isNearLiveEdge(targetSec, YspClient.serverNowSec())) {
@@ -1773,9 +1760,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun applyChannelCardTheme(palette: ThemePalette) {
-        channelCard.background = hudPillDrawable(dp(Spacing.PILL_RADIUS).toFloat(), palette)
-        channelCardText.setTextColor(palette.hudText)
-        channelCardText.setShadowLayer(PILL_TEXT_SHADOW_RADIUS, 0f, PILL_TEXT_SHADOW_DY, palette.hudTextShadow)
+        applyPillStyle(channelCard, channelCardText, palette)
         channelCardIcon.setColor(if (channelCardIconBrandTint) palette.brand else palette.hudText)
     }
 
@@ -1958,14 +1943,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         currentQualityName = definitions.firstOrNull { it.fn == currentFn }?.name.orEmpty()
         channelDrawer?.setDefinitions(definitions, currentFn)
         programOverlay.updateQuality(currentQualityName)
-
-        val fallbackFn = AudioCapability.pickPlayableFallback(definitions, currentFn) ?: return
-        val channel = channels.getOrNull(channelIndex)
-        if (channel != null && fallbackFn != player.defn) {
-            Log.w(TAG, "quality $currentFn can't be played on this device, fall back to $fallbackFn")
-            player.setDefn(fallbackFn)
-            loadChannel(channel)
-        }
     }
 
     override fun onVideoAspectChanged(aspectRatio: Float) {
@@ -2264,8 +2241,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 从一档节目的片头开始回看（节目单页选中、外部 intent 带回看起点） */
     private fun startCatchup(channel: Channel, program: CatchupProgram) {
         if (!CatchupPolicy.canCatchup(channel.pid)) {
-            Log.d(TAG, "catchup ignored (${CatchupPolicy.status(channel.pid)}): ${channel.name}")
-            showChannelCard(CatchupPolicy.blockedMessage(channel.pid), CardKind.TRANSIENT, 4000)
+            showCatchupBlocked(channel, "catchup")
             return
         }
         clearPendingInteractionCallbacks()
@@ -2366,7 +2342,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         if (catchupProgramDurationSec > 0) return
         val pid = player.channel?.pid ?: channels.getOrNull(channelIndex)?.pid ?: return
         val guide = CatchupGuides.guide(pid) ?: return
-        val program = guide.programs.lastOrNull { it.covers(startAt) } ?: return
+        val program = guide.findCovering(startAt) ?: return
         if (!guide.channelPlayable || !program.playable) return
         catchupTitle = program.title
         catchupProgramStartAtSec = program.startAt
@@ -2492,15 +2468,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         // RUNNING_LOW 这一档从 API 35 起废弃，但 Android 14 及以前还会发，老盒子靠它放掉快照
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            SnapshotLoader.trim()
-            CatchupGuides.trim()
-            player.trimCaches()
-            if (!drawerOpen) channelDrawer?.clearSnapshots()
+            trimMemoryCaches()
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
+        trimMemoryCaches()
+    }
+
+    private fun trimMemoryCaches() {
         SnapshotLoader.trim()
         CatchupGuides.trim()
         player.trimCaches()
@@ -2529,10 +2506,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             // 小窗只留纯净视频：取消延迟单击与进回看定时、清理拖动标记，并收起侧边栏、节目单、浮层和所有悬浮提示
             handler.removeCallbacks(singleTapFullscreenRunnable)
             cancelSeekMode()
-            drawerDragging = false
-            guideDragging = false
-            channelDrawer?.close(immediate = true)
-            guidePanel?.close(immediate = true)
+            closeActivePanels(immediate = true)
             programOverlay.hide(immediate = true)
             levelIndicator.hide(immediate = true)
             hideTouchGuide(immediate = true)
@@ -2615,11 +2589,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         setPauseScrimVisible(false, immediate = true)
         clearStickyCard()
         hideTouchGuide(immediate = true)
-        channelDrawer?.let {
-            it.close(immediate = true)
-            it.clearSnapshots()
-        }
-        guidePanel?.close(immediate = true)
+        closeActivePanels(immediate = true)
+        channelDrawer?.clearSnapshots()
         SnapshotLoader.trim()
         stopLoadingPulse()
         loadingChannelPid = null
@@ -2712,7 +2683,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val NEIGHBOR_PREFETCH_DELAY_MS = 1200L
         private const val WARMUP_GROUP_FIRST_SCREEN = 8
         private const val WARMUP_LOW_RAM_LIMIT = 20
-        private val WARMUP_CENTER_OFFSETS = intArrayOf(0, 1, -1, 2, -2, 3, -3, 4, -4)
         private const val ASPECT_HINT_DURATION_MS = 2200L
         private const val FAVORITE_HINT_DURATION_MS = 1500L
         private const val LIVE_BACK_HINT_DURATION_MS = 1800L
@@ -2766,8 +2736,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             if (currentGroupList.isNotEmpty()) {
                 val centerIdx = currentGroupList.indexOfFirst { it.pid == currentChannel.pid }.coerceAtLeast(0)
                 val size = currentGroupList.size
-                for (offset in WARMUP_CENTER_OFFSETS) {
-                    val idx = if (size >= 5) {
+                for (offset in ChannelDrawer.CENTER_OUT_OFFSETS) {
+                    val idx = if (size >= ChannelDrawer.MIN_CIRCULAR_ITEMS) {
                         ChannelDrawer.circularIndex(centerIdx, offset, size)
                     } else {
                         centerIdx + offset

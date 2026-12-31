@@ -874,8 +874,6 @@ internal open class KubaiIconView(
         val originX = paddingLeft + (availW - side) * 0.5f
         val originY = paddingTop + (availH - side) * 0.5f
 
-        val baseAlpha = Color.alpha(iconColor)
-        val rgbColor = iconColor and 0x00FFFFFF
         val hasShadow = Color.alpha(shadowColor) > 0 && shadowExtraStrokeUnits > 0f
         val animating = activeEffects.isNotEmpty()
 
@@ -895,8 +893,8 @@ internal open class KubaiIconView(
             } else {
                 poseScratch.reset()
             }
-            val effectiveAlpha = (baseAlpha * poseScratch.alpha).roundToInt().coerceIn(0, 255)
-            if (effectiveAlpha <= 0) continue
+            val layerColor = Oklch.scaleAlpha(iconColor, poseScratch.alpha)
+            if (Color.alpha(layerColor) <= 0) continue
 
             val drawPath = resolveDrawPath(layer, poseScratch.drawFraction) ?: continue
 
@@ -920,12 +918,10 @@ internal open class KubaiIconView(
             }
 
             if (hasShadow && layer.spec.kind != KubaiLayerKind.SOLID) {
-                val shadowAlpha = (Color.alpha(shadowColor) * poseScratch.alpha).roundToInt().coerceIn(0, 255)
-                shadowPaint.color = (shadowAlpha shl 24) or (shadowColor and 0x00FFFFFF)
+                shadowPaint.color = Oklch.scaleAlpha(shadowColor, poseScratch.alpha)
                 canvas.drawPath(drawPath, shadowPaint)
             }
 
-            val layerColor = (effectiveAlpha shl 24) or rgbColor
             when {
                 layer.spec.kind == KubaiLayerKind.SOLID -> {
                     fillPaint.color = layerColor

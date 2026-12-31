@@ -303,8 +303,8 @@ internal class EdgeDrawerPanel(
 
         private fun rebuildDividerShader(h: Int, palette: ThemePalette) {
             edgeDividerPaint.shader = if (h > 0) {
-                val transparent = palette.drawerDividerRgb and 0x00FFFFFF
-                val opaque = transparent or -0x1000000
+                val transparent = Oklch.withAlpha(palette.drawerDividerRgb, 0f)
+                val opaque = Oklch.withAlpha(palette.drawerDividerRgb, 1f)
                 LinearGradient(
                     0f,
                     0f,

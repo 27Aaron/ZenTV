@@ -2,11 +2,9 @@ package com.zentv.app
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -42,7 +40,8 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
     /** 字号固定，提前算好基线偏移，避免 onDraw 每帧分配 FontMetrics */
     private val valueBaselineOffset = (valuePaint.fontMetrics.ascent + valuePaint.fontMetrics.descent) / 2f
-    private val pillFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    /** 复用全应用玻璃胶囊绘制器（含 1px 细边与 0.5px 内缩描边），保持零子视图与零帧分配 */
+    private val pillBackground = hudPillDrawable(0f)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -50,8 +49,6 @@ internal class LevelIndicator(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
 
-    /** 统一与全应用玻璃胶囊/卡片一致的 1px 细边，避免 3x 屏幕上偏粗到 2.4px */
-    private val pillStrokeW = 1f
     private val iconStrokeW = context.dpF(1.5f).coerceAtLeast(1.8f)
     private val sidePad = context.dpF(Spacing.HUD_SIDE_PAD.toFloat())
     private val iconR = context.dpF(ICON_SIZE_DP) / 2f
@@ -73,15 +70,11 @@ internal class LevelIndicator(context: Context) : View(context) {
         ceil(valuePaint.fontMetrics.descent - valuePaint.fontMetrics.ascent + context.dpF(Spacing.HUD_TEXT_V_BREATH.toFloat())).toInt(),
     )
 
-    private val pill = RectF()
-    private val pillStrokeRect = RectF()
     private val barTrack = RectF()
     private val barFill = RectF()
     private val waveArc = RectF()
     /** 复用 Kubai 24×24 网格圆润喇叭机身路径，全应用保持同一圆角线条设计语言 */
     private val speakerPath: Path = KubaiPathParser.toAndroidPath(KubaiIcons.VOLUME_SPEAKER_PATH)
-    private var pillRadius = 0f
-    private var pillStrokeRadius = 0f
     private var cy = 0f
     private var valueRight = 0f
     private var barWidth = 0f
@@ -103,12 +96,8 @@ internal class LevelIndicator(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        pill.set(0f, 0f, w.toFloat(), h.toFloat())
-        val strokeInset = pillStrokeW * 0.5f
-        pillStrokeRect.set(strokeInset, strokeInset, w - strokeInset, h - strokeInset)
-        pillRadius = h / 2f
-        pillStrokeRadius = (pillRadius - strokeInset).coerceAtLeast(0f)
-        rebuildPillShader(h, OklchTheme.palette)
+        pillBackground.cornerRadius = h / 2f
+        pillBackground.setBounds(0, 0, w, h)
         cy = h / 2f
         valueRight = w - sidePad
         val barRight = valueRight - valueSlotGap
@@ -117,32 +106,13 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
 
     fun applyTheme(palette: ThemePalette) {
-        rebuildPillShader(height, palette)
+        pillBackground.applyHudPillTheme(palette)
         invalidate()
-    }
-
-    private fun rebuildPillShader(h: Int, palette: ThemePalette) {
-        pillFillPaint.shader = if (h > 0) {
-            LinearGradient(
-                0f,
-                pill.top,
-                0f,
-                pill.bottom,
-                palette.hudPillTop,
-                palette.hudPillBottom,
-                Shader.TileMode.CLAMP,
-            )
-        } else {
-            null
-        }
     }
 
     override fun onDraw(canvas: Canvas) {
         val palette = OklchTheme.palette
-        canvas.drawRoundRect(pill, pillRadius, pillRadius, pillFillPaint)
-        strokePaint.color = palette.hudPillStroke
-        strokePaint.strokeWidth = pillStrokeW
-        canvas.drawRoundRect(pillStrokeRect, pillStrokeRadius, pillStrokeRadius, strokePaint)
+        pillBackground.draw(canvas)
 
         drawIcon(canvas, sidePad + iconR, cy, iconR, palette)
 

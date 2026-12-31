@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -35,6 +34,7 @@ import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
 import com.zentv.app.data.ThemeMode
 import com.zentv.app.data.YspClient
+import com.zentv.app.data.formatClock as formatDataClock
 import com.zentv.app.player.AudioCapability.isPlayable
 import java.util.TimeZone
 import kotlin.math.abs
@@ -135,42 +135,18 @@ class ChannelDrawer(
         }
     }
     /** 「收藏」分组为空时的 Kubai 图标 + 引导文案（零弹窗完成功能发现） */
-    private val emptyFavoritesIcon: KubaiIconView = KubaiIconView(
-        context,
-        KubaiIcons.STAR,
-        strokeUnits = 1.6f,
-    ).apply {
-        setColor(OklchTheme.palette.starOutline)
-    }
-    private val emptyFavoritesLabel: TextView = TextView(context).apply {
+    private val emptyFavoritesState = context.createPanelEmptyState(
+        iconSpec = KubaiIcons.STAR,
+        iconColor = OklchTheme.palette.starOutline,
         text = if (selectOnTap) {
             "暂无收藏频道\n轻点频道右侧星标即可添加"
         } else {
             "暂无收藏频道\n选中频道长按确定键即可添加"
-        }
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, EMPTY_FAV_TEXT_SP)
-        setTextColor(OklchTheme.palette.textMuted)
-        setLineSpacing(0f, 1.35f)
-        gravity = Gravity.CENTER
-    }
-    private val emptyFavoritesView: LinearLayout = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        clipChildren = false
-        setPadding(context.dp(Spacing.EMPTY_STATE_H_PAD), 0, context.dp(Spacing.EMPTY_STATE_H_PAD), 0)
-        val iconSize = context.dp(EMPTY_STATE_ICON_DP)
-        addView(
-            emptyFavoritesIcon,
-            LinearLayout.LayoutParams(iconSize, iconSize).apply {
-                bottomMargin = context.dp(Spacing.EMPTY_STATE_ICON_GAP)
-            },
-        )
-        addView(
-            emptyFavoritesLabel,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        visibility = View.GONE
-    }
+        },
+    )
+    private val emptyFavoritesIcon: KubaiIconView get() = emptyFavoritesState.icon
+    private val emptyFavoritesLabel: TextView get() = emptyFavoritesState.label
+    private val emptyFavoritesView: LinearLayout get() = emptyFavoritesState.root
     private val wheelTrack: FrameLayout = FrameLayout(context).apply {
         clipChildren = false
         clipToPadding = false
@@ -752,6 +728,16 @@ class ChannelDrawer(
         stopPlayingAnimations()
         stopWheelFling()
         settingsPanel.setVisible(false)
+        resetGroupContentAnimations()
+        emptyFavoritesIcon.stopAnimation()
+        for (slot in wheelSlots) {
+            slot.starView.stopAnimation()
+        }
+        updateWheelSlotAlpha()
+        edgePanel.animateClose(immediate)
+    }
+
+    private fun resetGroupContentAnimations() {
         wheelTrack.animate().setUpdateListener(null).cancel()
         wheelTrack.translationX = 0f
         wheelTrack.translationY = 0f
@@ -763,12 +749,6 @@ class ChannelDrawer(
         emptyFavoritesView.animate().cancel()
         emptyFavoritesView.translationX = 0f
         emptyFavoritesView.alpha = 1f
-        emptyFavoritesIcon.stopAnimation()
-        for (slot in wheelSlots) {
-            slot.starView.stopAnimation()
-        }
-        updateWheelSlotAlpha()
-        edgePanel.animateClose(immediate)
     }
 
     fun destroy() {
@@ -818,26 +798,15 @@ class ChannelDrawer(
         edgePanel.applyTheme(palette)
         (tabIndicator.background as? ContinuousRoundedDrawable)?.setColor(palette.brand)
         updateGroupTabStyles(animateColor = false)
-        val cardRadiusDp = cardRadiusDp(isCompactPanel())
-        centerFocusFrame?.background = tvFocusCardDrawable(context, palette, radiusDp = cardRadiusDp)
+        val cardRadiusPx = context.dp(cardRadiusDp(isCompactPanel())).toFloat()
+        (centerFocusFrame?.background as? ContinuousRoundedDrawable)?.apply {
+            cornerRadius = cardRadiusPx
+            applyTvFocusTheme(palette)
+        }
         emptyFavoritesIcon.setColor(palette.starOutline)
         emptyFavoritesLabel.setTextColor(palette.textMuted)
         for ((slotIndex, slot) in wheelSlots.withIndex()) {
-            if (selectOnTap) {
-                slot.phonePressBg = pressFeedbackDrawable(
-                    context,
-                    palette,
-                    radiusDp = cardRadiusDp,
-                    verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
-                )
-                slot.phonePlayingBg = phonePlayingCardDrawable(
-                    context,
-                    palette,
-                    radiusDp = cardRadiusDp,
-                    verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
-                )
-                slot.root.background = slot.phonePressBg
-            }
+            slot.phoneBg?.applyTheme(palette)
             slot.thumbContainer.setFillColor(palette.thumbPlaceholder)
             slot.thumbContainer.setStroke(1f, palette.thumbBorder)
             slot.playingBars.setColor(palette.brand)
@@ -1227,7 +1196,6 @@ class ChannelDrawer(
                 thumbW -
                 context.dp(Spacing.CHANNEL_THUMB_TO_TEXT_GAP)
             ).coerceAtLeast(context.dp(Spacing.S48))
-        val palette = OklchTheme.palette
         for (row in wheelSlots) {
             row.thumbContainer.setCornerRadius(thumbRadius)
             (row.thumbContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
@@ -1237,18 +1205,7 @@ class ChannelDrawer(
                     row.thumbContainer.layoutParams = lp
                 }
             }
-            if (selectOnTap) {
-                row.phonePlayingBg?.cornerRadius = cardRadiusPx
-                val updatedPressBg = pressFeedbackDrawable(
-                    context,
-                    palette,
-                    radiusDp = cardRadiusDp,
-                    verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
-                )
-                val wasPress = row.root.background === row.phonePressBg
-                row.phonePressBg = updatedPressBg
-                if (wasPress) row.root.background = updatedPressBg
-            }
+            row.phoneBg?.setCornerRadius(cardRadiusPx)
             row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 15.5f else 17.5f)
             val nameMin = row.nameView.lockCjkSingleLineMinHeight()
             val titleMin = maxOf(nameMin, context.dp(PlayingBarsView.BARS_SIZE_DP))
@@ -1386,19 +1343,9 @@ class ChannelDrawer(
 
         stopPlayingAnimations()
         stopWheelFling()
-        wheelTrack.animate().setUpdateListener(null).cancel()
-        wheelTrack.translationX = 0f
-        wheelTrack.translationY = 0f
-        wheelTrack.alpha = 1f
+        resetGroupContentAnimations()
         focusSlotOffset = 0
-        centerFocusFrame?.animate()?.setUpdateListener(null)?.cancel()
         centerFocusFrame?.translationY = 0f
-        settingsPanel.view.animate().cancel()
-        settingsPanel.view.translationX = 0f
-        settingsPanel.view.alpha = 1f
-        emptyFavoritesView.animate().cancel()
-        emptyFavoritesView.translationX = 0f
-        emptyFavoritesView.alpha = 1f
 
         val enteringView: View
         if (isSettingsTab) {
@@ -1558,8 +1505,7 @@ class ChannelDrawer(
             slot.boundPid = null
             slot.boundProgramStartAt = Long.MIN_VALUE
             slot.root.visibility = View.INVISIBLE
-            slot.playingBars.setRunning(false)
-            slot.playingBars.visibility = View.GONE
+            slot.playingBars.setActive(active = false, running = false)
             SnapshotLoader.clearTarget(slot.thumbView)
             return
         }
@@ -1687,14 +1633,8 @@ class ChannelDrawer(
     }
 
     private fun syncSlotPlayingBars(slot: ChannelRow, isPlaying: Boolean) {
-        if (isPlaying) {
-            slot.playingBars.visibility = View.VISIBLE
-            slot.playingBars.setRunning(isOpen)
-            activePlayingIndicators.add(slot.playingBars)
-        } else {
-            slot.playingBars.setRunning(false)
-            slot.playingBars.visibility = View.GONE
-        }
+        slot.playingBars.setActive(active = isPlaying, running = isOpen)
+        if (isPlaying) activePlayingIndicators.add(slot.playingBars)
     }
 
     /** 清晰分离「正在播放」与「遥控焦点」：仅在播台名/进度条用品牌红，高亮行节目名与时间采用高对比层级色 */
@@ -1714,26 +1654,16 @@ class ChannelDrawer(
         row.programView.setTextColor(if (highlighted) palette.textOption else palette.textSecondary)
         row.timeView.setTextColor(if (highlighted) palette.textSecondary else palette.textMuted)
         row.progressBar.setFillColor(if (isPlaying) palette.onDarkMediaBrand else MINI_FILL_COLOR)
-        if (selectOnTap) {
-            val targetBg = if (isPlaying) row.phonePlayingBg else row.phonePressBg
+        row.phoneBg?.let { bg ->
+            val targetBg = bg.backgroundFor(isPlaying)
             if (row.root.background !== targetBg) row.root.background = targetBg
         }
     }
 
     private fun createChannelRow(): ChannelRow {
         val palette = OklchTheme.palette
-        val phonePressBg = if (selectOnTap) {
-            pressFeedbackDrawable(
-                context,
-                palette,
-                radiusDp = TV_FOCUS_RADIUS_DP,
-                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
-            )
-        } else {
-            null
-        }
-        val phonePlayingBg = if (selectOnTap) {
-            phonePlayingCardDrawable(
+        val phoneBg = if (selectOnTap) {
+            PhoneRowBackgrounds(
                 context,
                 palette,
                 radiusDp = TV_FOCUS_RADIUS_DP,
@@ -1754,7 +1684,7 @@ class ChannelDrawer(
             isClickable = true
             isFocusable = false
             setPadding(rowPaddingStartPx(), 0, rowPaddingEndPx(), 0)
-            if (selectOnTap) background = phonePressBg
+            if (phoneBg != null) background = phoneBg.press
         }
 
         val thumbView = ImageView(context).apply {
@@ -1878,8 +1808,7 @@ class ChannelDrawer(
             programView,
             timeView,
             starView,
-            phonePressBg = phonePressBg,
-            phonePlayingBg = phonePlayingBg,
+            phoneBg = phoneBg,
         )
         // 点击监听只在创建槽位时绑一次，读 row.boundChannel，滚动重绑零 lambda 分配
         rowRoot.setOnClickListener {
@@ -2014,8 +1943,7 @@ class ChannelDrawer(
         val programView: TextView,
         val timeView: TextView,
         val starView: FavoriteStarView,
-        var phonePressBg: Drawable? = null,
-        var phonePlayingBg: ContinuousRoundedDrawable? = null,
+        val phoneBg: PhoneRowBackgrounds? = null,
         var boundChannel: Channel? = null,
         var boundPid: String? = null,
         var boundProgramStartAt: Long = Long.MIN_VALUE,
@@ -2155,7 +2083,6 @@ class ChannelDrawer(
         private const val MAX_FLING_ROWS = 12
         private const val MAX_FLING_MS = 780
         private const val PROGRESS_TICK_MS = 15_000L
-        private const val MINUTES_PER_DAY = 24 * 60L
 
         private const val WHEEL_CENTER_SLOT = 4
         private const val WHEEL_SLOT_COUNT = WHEEL_CENTER_SLOT * 2 + 1
@@ -2163,8 +2090,8 @@ class ChannelDrawer(
         private const val LOOKAHEAD_BIDIRECTIONAL_EACH = 4
         private const val FLING_TAIL_PREFETCH_COUNT = 4
         private const val ADJACENT_GROUP_PREFETCH_COUNT = 7
-        private val CENTER_OUT_OFFSETS = intArrayOf(0, 1, -1, 2, -2, 3, -3, 4, -4)
-        private const val MIN_CIRCULAR_ITEMS = 5
+        internal val CENTER_OUT_OFFSETS = intArrayOf(0, 1, -1, 2, -2, 3, -3, 4, -4)
+        internal const val MIN_CIRCULAR_ITEMS = 5
         private const val MAX_TV_FOCUS_OFFSET = 1
         private const val MIN_FLOATING_FOCUS_ROWS = 4
         /** 电视端景深层级：非聚焦行轻降透明度，随焦点与滚动连续插值，同时保持缩略图左缘严格齐平 */
@@ -2185,8 +2112,6 @@ class ChannelDrawer(
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x38FFFFFF
         private const val MINI_FILL_COLOR = 0xD9FFFFFF.toInt()
-        private const val EMPTY_FAV_TEXT_SP = 15f
-        private const val EMPTY_STATE_ICON_DP = 36
 
         private const val FAVORITE_GROUP = "收藏"
         private const val LONG_PRESS_FAVORITE_MS = 420L
@@ -2290,18 +2215,7 @@ class ChannelDrawer(
         }
 
         /** 本地时区的「时:分」，兼容 API 21 的欧几里得取模（负时间戳、负时区偏移也不出负数） */
-        internal fun formatClock(epochSec: Long, tzOffsetMs: Int): String {
-            val totalSec = epochSec + tzOffsetMs / 1000L
-            val totalMinutes = if (totalSec >= 0L) totalSec / 60L else (totalSec - 59L) / 60L
-            val minutesOfDay = (((totalMinutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY).toInt()
-            val hour = minutesOfDay / 60
-            val minute = minutesOfDay % 60
-            return buildString(5) {
-                if (hour < 10) append('0')
-                append(hour).append(':')
-                if (minute < 10) append('0')
-                append(minute)
-            }
-        }
+        internal fun formatClock(epochSec: Long, tzOffsetMs: Int): String =
+            formatDataClock(epochSec, tzOffsetMs)
     }
 }

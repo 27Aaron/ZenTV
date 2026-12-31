@@ -34,6 +34,9 @@ import com.zentv.app.data.NetSpeedMeter
 import com.zentv.app.data.NetSpeedMode
 import com.zentv.app.data.Program
 import com.zentv.app.data.ProgramGuide
+import com.zentv.app.data.formatClock
+import com.zentv.app.data.formatTimeRange as formatDataTimeRange
+import com.zentv.app.data.safeAdd
 import com.zentv.app.player.IntentSanitizer
 import java.util.TimeZone
 import kotlin.math.abs
@@ -831,9 +834,7 @@ class ProgramOverlay(private val context: Context) {
         rightHeader.visibility = if (showClock || showSpeed) View.VISIBLE else View.GONE
     }
 
-    private fun syncHeaderModes(clock: ClockMode, speed: NetSpeedMode) {
-        cancelInfoAnimation()
-        // 切换显示模式前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
+    private fun resetBarTranslations() {
         topBar.animate().cancel()
         bottomBar.animate().cancel()
         topBar.translationY = 0f
@@ -842,6 +843,12 @@ class ProgramOverlay(private val context: Context) {
         clockView.translationY = 0f
         speedView.translationY = 0f
         speedView.translationX = 0f
+    }
+
+    private fun syncHeaderModes(clock: ClockMode, speed: NetSpeedMode) {
+        cancelInfoAnimation()
+        // 切换显示模式前先把旧的位移/滑出动画全部归零，避免 topBar/leftHeader/bottomBar 停在 ±barSlidePx 位置
+        resetBarTranslations()
         clockMode = clock
         speedMode = speed
         syncRightHeaderViews()
@@ -928,7 +935,7 @@ class ProgramOverlay(private val context: Context) {
         val prog = displayedProgramCache ?: return
         val now = ProgramGuide.nowSec()
         seekStartAtSec = prog.startAt
-        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now)
+        seekEndAtSec = seekEndSec(prog, now)
         if (seekEndAtSec <= seekStartAtSec) return
         seekOriginAtSec = (originSec ?: catchup?.positionSec() ?: now).coerceIn(seekStartAtSec, seekEndAtSec)
         seekTzOffsetMs = TimeZone.getDefault().getOffset(seekStartAtSec * 1000L)
@@ -1005,7 +1012,7 @@ class ProgramOverlay(private val context: Context) {
         val prog = displayedProgramCache ?: return
         val now = ProgramGuide.nowSec()
         seekStartAtSec = prog.startAt
-        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now).coerceAtLeast(seekStartAtSec)
+        seekEndAtSec = seekEndSec(prog, now)
         val clamped = targetSec.coerceIn(seekStartAtSec, seekEndAtSec)
         // 快进/拖动进入直播边缘（距直播不足 60 秒）时直接吸附到直播位置，明确提示回到正常直播
         val nearLive = isNearLiveEdge(clamped, now)
@@ -1029,7 +1036,7 @@ class ProgramOverlay(private val context: Context) {
         val prog = displayedProgramCache ?: return seekStartAtSec
         val now = ProgramGuide.nowSec()
         seekStartAtSec = prog.startAt
-        seekEndAtSec = minOf(prog.startAt + prog.durationSec, now).coerceAtLeast(seekStartAtSec)
+        seekEndAtSec = seekEndSec(prog, now)
         return resolveSeekTargetForFraction(prog, fraction, now)
     }
 
@@ -1081,7 +1088,7 @@ class ProgramOverlay(private val context: Context) {
                 val prog = displayedProgramCache ?: return false
                 if (prog.durationSec <= 0L) return false
                 val now = ProgramGuide.nowSec()
-                val maxSec = minOf(prog.startAt + prog.durationSec, now)
+                val maxSec = seekEndSec(prog, now)
                 if (maxSec <= prog.startAt) return false
                 val originSec = (catchup?.positionSec() ?: now).coerceIn(prog.startAt, maxSec)
                 val originFraction = ((originSec - prog.startAt).toFloat() / prog.durationSec).coerceIn(0f, 1f)
@@ -1368,14 +1375,7 @@ class ProgramOverlay(private val context: Context) {
             stopSpeedSampling(resetBaseline = true)
             if (!docked) setDockLayout(0, 1f)
             applyInfoAlpha(1f)
-            topBar.animate().cancel()
-            bottomBar.animate().cancel()
-            topBar.translationY = 0f
-            leftHeader.translationY = 0f
-            bottomBar.translationY = 0f
-            clockView.translationY = 0f
-            speedView.translationY = 0f
-            speedView.translationX = 0f
+            resetBarTranslations()
             root.animate().cancel()
             root.alpha = 0f
             root.visibility = View.GONE
@@ -1925,7 +1925,7 @@ class ProgramOverlay(private val context: Context) {
         now: Long = ProgramGuide.nowSec(),
         tzOffsetMs: Int = TimeZone.getDefault().getOffset(now * 1000L),
     ) {
-        val formatted = ChannelDrawer.formatClock(now, tzOffsetMs)
+        val formatted = formatClock(now, tzOffsetMs)
         if (renderedClockText != formatted) {
             renderedClockText = formatted
             clockView.text = formatted
@@ -2039,7 +2039,7 @@ class ProgramOverlay(private val context: Context) {
             seekLabelView.visibility = View.GONE
             if (next != null) {
                 val nextTzOffsetMs = timeZone.getOffset(next.startAt * 1000L)
-                val nextClock = ChannelDrawer.formatClock(next.startAt, nextTzOffsetMs)
+                val nextClock = formatClock(next.startAt, nextTzOffsetMs)
                 val nextKey = "$nextClock|${next.title}"
                 if (renderedNextKey != nextKey) {
                     renderedNextKey = nextKey
@@ -2535,12 +2535,17 @@ class ProgramOverlay(private val context: Context) {
         internal fun isNearLiveEdge(targetSec: Long, nowSec: Long): Boolean =
             targetSec > nowSec - IntentSanitizer.CATCHUP_MIN_LAG_SEC
 
+        /** 当前节目在时刻 [nowSec] 下的可回看/可拖上界（不越过节目尾或当前时刻，饱和防溢出） */
+        internal fun seekEndSec(program: Program, nowSec: Long): Long =
+            minOf(safeAdd(program.startAt, program.durationSec.coerceAtLeast(0L)), nowSec)
+                .coerceAtLeast(program.startAt)
+
         /** 按当前节目自身边界把比例换算回合法目标时刻，防止跨节目残留范围或时钟抖动导致空区间崩溃 */
         internal fun resolveSeekTargetForFraction(program: Program, fraction: Float, nowSec: Long): Long {
             val start = program.startAt
-            val end = minOf(start + program.durationSec.coerceAtLeast(0L), nowSec).coerceAtLeast(start)
+            val end = seekEndSec(program, nowSec)
             val clampedFraction = fraction.coerceIn(0f, 1f)
-            val raw = (start + (clampedFraction * program.durationSec.coerceAtLeast(0L)).toLong())
+            val raw = safeAdd(start, (clampedFraction * program.durationSec.coerceAtLeast(0L)).toLong())
                 .coerceIn(start, end)
             return if (isNearLiveEdge(raw, nowSec)) end else raw
         }
@@ -2574,22 +2579,8 @@ class ProgramOverlay(private val context: Context) {
         }
 
         /** 本地时区的「时:分:秒」，seek 模式下每按一次 ±10 秒都能看清变化 */
-        internal fun formatClockWithSeconds(epochSec: Long, tzOffsetMs: Int): String {
-            val totalSec = epochSec + tzOffsetMs / 1000L
-            val secPerDay = 24 * 3600L
-            val secOfDay = (((totalSec % secPerDay) + secPerDay) % secPerDay).toInt()
-            val hour = secOfDay / 3600
-            val minute = (secOfDay % 3600) / 60
-            val second = secOfDay % 60
-            return buildString(8) {
-                if (hour < 10) append('0')
-                append(hour).append(':')
-                if (minute < 10) append('0')
-                append(minute).append(':')
-                if (second < 10) append('0')
-                append(second)
-            }
-        }
+        internal fun formatClockWithSeconds(epochSec: Long, tzOffsetMs: Int): String =
+            formatClock(epochSec, tzOffsetMs, includeSeconds = true)
 
         /**
          * 回看时根据播放时刻匹配本档和下一档节目：
@@ -2618,7 +2609,7 @@ class ProgramOverlay(private val context: Context) {
             }
             if (fallbackDurationSec > 0L) {
                 val current = Program(fallbackTitle, fallbackStartAt, fallbackDurationSec)
-                val endAt = fallbackStartAt + fallbackDurationSec
+                val endAt = safeAdd(fallbackStartAt, fallbackDurationSec)
                 val nextFromGuide = programs.firstOrNull { it.startAt >= endAt }
                     ?.let { Program(it.title, it.startAt, it.durationSec) }
                 val next = nextFromGuide ?: liveNextFallback.takeIf {
@@ -2680,15 +2671,7 @@ class ProgramOverlay(private val context: Context) {
         }
 
         /** 起止时间段，如 `20:30 - 22:00`。 */
-        internal fun formatTimeRange(startAt: Long, durationSec: Long, tzOffsetMs: Int): String {
-            val start = ChannelDrawer.formatClock(startAt, tzOffsetMs)
-            val endAt = if (durationSec > 0L && startAt > Long.MAX_VALUE - durationSec) {
-                Long.MAX_VALUE
-            } else {
-                startAt + durationSec.coerceAtLeast(0L)
-            }
-            val end = ChannelDrawer.formatClock(endAt, tzOffsetMs)
-            return "$start - $end"
-        }
+        internal fun formatTimeRange(startAt: Long, durationSec: Long, tzOffsetMs: Int): String =
+            formatDataTimeRange(startAt, durationSec, tzOffsetMs)
     }
 }

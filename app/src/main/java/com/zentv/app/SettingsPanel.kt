@@ -3,12 +3,7 @@ package com.zentv.app
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
@@ -84,20 +79,13 @@ internal class SettingsPanel(
         /** 仅「检查更新」整行命令项带右侧状态文案，常规选项格单行展示不建多余 TextView */
         val detail: TextView? = null,
         val action: Boolean = false,
+        val phoneBg: PhoneRowBackgrounds? = null,
     )
 
     private val isTvDevice = context.isTv()
     private val edgeFade = EdgeFadeHelper(context.dp(Spacing.SETTINGS_EDGE_FADE))
     /** TV 端浮游圆角胶囊焦点框：统一中性透白样式，跨格平滑滑行，按确定轻弹确认脉冲，零 requestLayout */
-    private val tvFocusPill: FocusPillView? = if (isTvDevice) {
-        FocusPillView(
-            context,
-            cornerRadiusPx = context.dp(TV_FOCUS_RADIUS_DP).toFloat(),
-            strokeWidthPx = 1f,
-        )
-    } else {
-        null
-    }
+    private val tvFocusPill: FocusPillView? = if (isTvDevice) FocusPillView(context) else null
     private val focusRectScratch = RectF()
 
     private val content = LinearLayout(context).apply {
@@ -753,9 +741,9 @@ internal class SettingsPanel(
             tip.setTextColor(palette.textMuted)
         }
         if (!isTvDevice) {
-            for (cell in cells) cell.root.background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP)
-            for (cell in cellPool) cell.root.background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP)
-            updateCell?.let { it.root.background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP) }
+            for (cell in cells) cell.phoneBg?.applyTheme(palette)
+            for (cell in cellPool) cell.phoneBg?.applyTheme(palette)
+            updateCell?.phoneBg?.applyTheme(palette)
         }
         versionFooter.setTextColor(palette.textDisabled)
         updateCellStates(animateCursor = false)
@@ -842,11 +830,7 @@ internal class SettingsPanel(
     }
 
     private fun cancelCellAnimations(cell: OptionCell) {
-        cell.root.animate().cancel()
-        cell.root.scaleX = 1f
-        cell.root.scaleY = 1f
-        cell.root.translationX = 0f
-        cell.root.translationY = 0f
+        cell.root.resetMotionTransform(resetTranslation = true)
     }
 
     private fun recycleCells() {
@@ -880,6 +864,17 @@ internal class SettingsPanel(
             gravity = Gravity.CENTER
             lockCjkSingleLineMinHeight(reserveBold = true)
         }
+        val phoneBg = if (!isTvDevice) {
+            PhoneRowBackgrounds(
+                context,
+                palette,
+                radiusDp = TV_FOCUS_RADIUS_DP,
+                verticalInsetDp = 0,
+                includeActive = false,
+            )
+        } else {
+            null
+        }
         val cellRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -892,12 +887,12 @@ internal class SettingsPanel(
                 context.dp(Spacing.SETTINGS_CELL_H_PAD),
                 context.dp(Spacing.SETTINGS_CELL_V_PAD),
             )
-            if (!isTvDevice) background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP)
+            if (phoneBg != null) background = phoneBg.press
             attachTouchPressScale(0.95f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        return OptionCell(cellRoot, label)
+        return OptionCell(cellRoot, label, phoneBg = phoneBg)
     }
 
     /** 「检查更新」命令项：两段文字在同一行内垂直居中对齐，固定对齐「版本更新」分组标题阅读线不随状态长短横跳 */
@@ -926,13 +921,24 @@ internal class SettingsPanel(
         }
         val vPad = context.dp(Spacing.SETTINGS_CELL_V_PAD)
         val hPad = context.dp(headerHorizontalPaddingDp())
+        val phoneBg = if (!isTvDevice) {
+            PhoneRowBackgrounds(
+                context,
+                palette,
+                radiusDp = TV_FOCUS_RADIUS_DP,
+                verticalInsetDp = 0,
+                includeActive = false,
+            )
+        } else {
+            null
+        }
         val cellRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             isClickable = true
             isFocusable = false
-            if (!isTvDevice) background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP)
+            if (phoneBg != null) background = phoneBg.press
             attachTouchPressScale(0.95f)
             setPadding(hPad, vPad, hPad, vPad)
             addView(
@@ -941,7 +947,7 @@ internal class SettingsPanel(
             )
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        return OptionCell(cellRoot, label, detail, action = true)
+        return OptionCell(cellRoot, label, detail, action = true, phoneBg = phoneBg)
     }
 
     private fun syncUpdateCellMinHeight(cell: OptionCell) {
@@ -1036,41 +1042,8 @@ internal class SettingsPanel(
      * 设置页电视端浮游焦点胶囊：单视图 Canvas 绘制，统一中性透白样式，跨行/跨列平滑插值位置与尺寸，
      * 既保证 1/3 列宽与整行「检查更新」切换时圆角零变形，又全程零 requestLayout。
      */
-    private class FocusPillView(
-        context: Context,
-        private val cornerRadiusPx: Float,
-        private val strokeWidthPx: Float,
-    ) : View(context) {
-        private var fillShader = LinearGradient(
-            0f,
-            0f,
-            0f,
-            1f,
-            OklchTheme.palette.tvFocusTop,
-            OklchTheme.palette.tvFocusBottom,
-            Shader.TileMode.CLAMP,
-        )
-        private var strokeShader = LinearGradient(
-            0f,
-            0f,
-            0f,
-            1f,
-            OklchTheme.palette.tvFocusStrokeTop,
-            OklchTheme.palette.tvFocusStrokeBottom,
-            Shader.TileMode.CLAMP,
-        )
-        private val shaderMatrix = Matrix()
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            shader = fillShader
-        }
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokeWidthPx
-            shader = strokeShader
-        }
-        private val fillPath = Path()
-        private val strokePath = Path()
+    private class FocusPillView(context: Context) : View(context) {
+        private val pillDrawable = tvFocusCardDrawable(context, radiusDp = TV_FOCUS_RADIUS_DP)
         private var curLeft = 0f
         private var curTop = 0f
         private var curRight = 0f
@@ -1088,26 +1061,7 @@ internal class SettingsPanel(
         val isMoving: Boolean get() = moveAnimator?.isRunning == true
 
         fun applyTheme(palette: ThemePalette) {
-            fillShader = LinearGradient(
-                0f,
-                0f,
-                0f,
-                1f,
-                palette.tvFocusTop,
-                palette.tvFocusBottom,
-                Shader.TileMode.CLAMP,
-            )
-            fillPaint.shader = fillShader
-            strokeShader = LinearGradient(
-                0f,
-                0f,
-                0f,
-                1f,
-                palette.tvFocusStrokeTop,
-                palette.tvFocusStrokeBottom,
-                Shader.TileMode.CLAMP,
-            )
-            strokePaint.shader = strokeShader
+            pillDrawable.applyTvFocusTheme(palette)
             invalidate()
         }
 
@@ -1223,29 +1177,8 @@ internal class SettingsPanel(
             val cy = (curTop + curBottom) / 2f
             val halfW = (w * scale) / 2f
             val halfH = (h * scale) / 2f
-            val halfStroke = strokeWidthPx / 2f
-            val fillLeft = cx - halfW
-            val fillTop = cy - halfH
-            val fillRight = cx + halfW
-            val fillBottom = cy + halfH
-            ContinuousCorners.buildPath(fillPath, fillLeft, fillTop, fillRight, fillBottom, cornerRadiusPx)
-            ContinuousCorners.buildPath(
-                strokePath,
-                fillLeft + halfStroke,
-                fillTop + halfStroke,
-                fillRight - halfStroke,
-                fillBottom - halfStroke,
-                (cornerRadiusPx - halfStroke).coerceAtLeast(0f),
-            )
-            shaderMatrix.setScale(1f, fillBottom - fillTop)
-            shaderMatrix.postTranslate(0f, fillTop)
-            fillShader.setLocalMatrix(shaderMatrix)
-            strokeShader.setLocalMatrix(shaderMatrix)
-            val alphaByte = (visibilityAlpha * 255f).roundToInt().coerceIn(0, 255)
-            fillPaint.alpha = alphaByte
-            canvas.drawPath(fillPath, fillPaint)
-            strokePaint.alpha = alphaByte
-            canvas.drawPath(strokePath, strokePaint)
+            pillDrawable.alpha = (visibilityAlpha * 255f).roundToInt().coerceIn(0, 255)
+            pillDrawable.drawRect(canvas, cx - halfW, cy - halfH, cx + halfW, cy + halfH)
         }
     }
 

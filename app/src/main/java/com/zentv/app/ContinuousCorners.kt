@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -247,24 +248,27 @@ internal class ContinuousRoundedDrawable : Drawable() {
     }
     private val fillPath = Path()
     private val strokePath = Path()
+    private val shaderMatrix = Matrix()
 
     private var solidColor: Int = Color.TRANSPARENT
     private var useGradient: Boolean = false
     private var gradientTop: Int = Color.TRANSPARENT
     private var gradientBottom: Int = Color.TRANSPARENT
+    private var fillShader: LinearGradient? = null
     private var strokeWidthPx: Int = 0
     private var strokeColor: Int = Color.TRANSPARENT
     private var useStrokeGradient: Boolean = false
     private var strokeTopColor: Int = Color.TRANSPARENT
     private var strokeBottomColor: Int = Color.TRANSPARENT
+    private var strokeShader: LinearGradient? = null
     private var drawableAlpha: Int = 255
     private var pathDirty: Boolean = true
     private var shaderDirty: Boolean = false
     private var strokeShaderDirty: Boolean = false
-    private var lastShaderTop: Int = Int.MIN_VALUE
-    private var lastShaderBottom: Int = Int.MIN_VALUE
-    private var lastStrokeShaderTop: Int = Int.MIN_VALUE
-    private var lastStrokeShaderBottom: Int = Int.MIN_VALUE
+    private var lastPathLeft: Float = Float.NaN
+    private var lastPathTop: Float = Float.NaN
+    private var lastPathRight: Float = Float.NaN
+    private var lastPathBottom: Float = Float.NaN
 
     var cornerRadius: Float = 0f
         set(value) {
@@ -281,8 +285,6 @@ internal class ContinuousRoundedDrawable : Drawable() {
             if (field == clamped) return
             field = clamped
             pathDirty = true
-            shaderDirty = true
-            strokeShaderDirty = true
             invalidateSelf()
         }
 
@@ -290,6 +292,7 @@ internal class ContinuousRoundedDrawable : Drawable() {
         if (!useGradient && solidColor == color) return
         useGradient = false
         solidColor = color
+        fillShader = null
         fillPaint.shader = null
         shaderDirty = false
         invalidateSelf()
@@ -311,6 +314,7 @@ internal class ContinuousRoundedDrawable : Drawable() {
         useStrokeGradient = false
         strokeWidthPx = clampedWidth
         strokeColor = color
+        strokeShader = null
         strokePaint.shader = null
         strokeShaderDirty = false
         strokePaint.strokeWidth = clampedWidth.toFloat()
@@ -341,57 +345,77 @@ internal class ContinuousRoundedDrawable : Drawable() {
     override fun onBoundsChange(bounds: Rect) {
         super.onBoundsChange(bounds)
         pathDirty = true
-        if (useGradient && (bounds.top != lastShaderTop || bounds.bottom != lastShaderBottom)) {
-            shaderDirty = true
-        }
-        if (useStrokeGradient && (bounds.top != lastStrokeShaderTop || bounds.bottom != lastStrokeShaderBottom)) {
-            strokeShaderDirty = true
-        }
     }
 
     override fun draw(canvas: Canvas) {
-        if (drawableAlpha <= 0) return
         val b = bounds
-        val insetTop = b.top + verticalInsetPx
-        val insetBottom = b.bottom - verticalInsetPx
-        if (b.width() <= 0 || insetBottom <= insetTop) return
+        drawRect(
+            canvas = canvas,
+            left = b.left.toFloat(),
+            top = (b.top + verticalInsetPx).toFloat(),
+            right = b.right.toFloat(),
+            bottom = (b.bottom - verticalInsetPx).toFloat(),
+        )
+    }
 
-        if (pathDirty) {
-            val l = b.left.toFloat()
-            val t = insetTop.toFloat()
-            val r = b.right.toFloat()
-            val bt = insetBottom.toFloat()
-            ContinuousCorners.buildPath(fillPath, l, t, r, bt, cornerRadius)
+    /**
+     * 按亚像素浮点矩形绘制连续圆角填充与描边：使用单位高度 [LinearGradient] 配合 [Matrix] 缩放，
+     * 尺寸或位置逐帧插值时零对象分配且无整数截断抖动。
+     */
+    fun drawRect(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float) {
+        if (drawableAlpha <= 0 || right <= left || bottom <= top) return
+
+        if (pathDirty ||
+            left != lastPathLeft ||
+            top != lastPathTop ||
+            right != lastPathRight ||
+            bottom != lastPathBottom
+        ) {
+            ContinuousCorners.buildPath(fillPath, left, top, right, bottom, cornerRadius)
             if (strokeWidthPx > 0) {
                 val inset = strokeWidthPx * 0.5f
                 ContinuousCorners.buildPath(
                     strokePath,
-                    l + inset,
-                    t + inset,
-                    r - inset,
-                    bt - inset,
+                    left + inset,
+                    top + inset,
+                    right - inset,
+                    bottom - inset,
                     (cornerRadius - inset).coerceAtLeast(0f),
                 )
             }
+            lastPathLeft = left
+            lastPathTop = top
+            lastPathRight = right
+            lastPathBottom = bottom
             pathDirty = false
         }
 
         val alphaFrac = drawableAlpha / 255f
+        val needMatrix = useGradient || (strokeWidthPx > 0 && useStrokeGradient)
+        if (needMatrix) {
+            shaderMatrix.setScale(1f, bottom - top)
+            shaderMatrix.postTranslate(0f, top)
+        }
+
         if (useGradient) {
-            if (shaderDirty || fillPaint.shader == null) {
-                fillPaint.shader = LinearGradient(
+            val shader = if (shaderDirty || fillShader == null) {
+                LinearGradient(
                     0f,
-                    insetTop.toFloat(),
                     0f,
-                    insetBottom.toFloat(),
+                    0f,
+                    1f,
                     gradientTop,
                     gradientBottom,
                     Shader.TileMode.CLAMP,
-                )
-                lastShaderTop = insetTop
-                lastShaderBottom = insetBottom
-                shaderDirty = false
+                ).also {
+                    fillShader = it
+                    fillPaint.shader = it
+                    shaderDirty = false
+                }
+            } else {
+                fillShader!!
             }
+            shader.setLocalMatrix(shaderMatrix)
             fillPaint.alpha = drawableAlpha
             canvas.drawPath(fillPath, fillPaint)
         } else if (solidColor != Color.TRANSPARENT) {
@@ -401,20 +425,24 @@ internal class ContinuousRoundedDrawable : Drawable() {
 
         if (strokeWidthPx > 0) {
             if (useStrokeGradient) {
-                if (strokeShaderDirty || strokePaint.shader == null) {
-                    strokePaint.shader = LinearGradient(
+                val shader = if (strokeShaderDirty || strokeShader == null) {
+                    LinearGradient(
                         0f,
-                        insetTop.toFloat(),
                         0f,
-                        insetBottom.toFloat(),
+                        0f,
+                        1f,
                         strokeTopColor,
                         strokeBottomColor,
                         Shader.TileMode.CLAMP,
-                    )
-                    lastStrokeShaderTop = insetTop
-                    lastStrokeShaderBottom = insetBottom
-                    strokeShaderDirty = false
+                    ).also {
+                        strokeShader = it
+                        strokePaint.shader = it
+                        strokeShaderDirty = false
+                    }
+                } else {
+                    strokeShader!!
                 }
+                shader.setLocalMatrix(shaderMatrix)
                 strokePaint.alpha = drawableAlpha
                 canvas.drawPath(strokePath, strokePaint)
             } else if (strokeColor != Color.TRANSPARENT) {
