@@ -515,4 +515,13 @@ class SnapshotAndLayoutTest {
         assertEquals(20_045L, PlayerActivity.resolveCatchupTimeSec(20_000L, 20_000L, 45L))
         assertEquals(20_000L, PlayerActivity.resolveCatchupTimeSec(20_000L, 20_000L, -5L))
     }
+
+    @Test
+    fun shrunkPreviewCornerRadiusGatesBelowApi33() {
+        assertEquals(0f, PreviewBoundsController.resolvedShrunkRadiusPx(sdkInt = 21, desiredRadiusPx = 20f), 1e-6f)
+        assertEquals(0f, PreviewBoundsController.resolvedShrunkRadiusPx(sdkInt = 32, desiredRadiusPx = 20f), 1e-6f)
+        assertEquals(20f, PreviewBoundsController.resolvedShrunkRadiusPx(sdkInt = 33, desiredRadiusPx = 20f), 1e-6f)
+        assertEquals(20f, PreviewBoundsController.resolvedShrunkRadiusPx(sdkInt = 37, desiredRadiusPx = 20f), 1e-6f)
+        assertEquals(0f, PreviewBoundsController.resolvedShrunkRadiusPx(sdkInt = 34, desiredRadiusPx = -4f), 1e-6f)
+    }
 }

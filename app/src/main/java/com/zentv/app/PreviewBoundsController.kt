@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import android.widget.FrameLayout
@@ -30,13 +31,23 @@ internal class PreviewBoundsController(
     private val panelInset: () -> Int,
 ) {
     private val isTvDevice = context.isTv()
-    private val shrunkRadiusPx = context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat()
-    private val shrunkCoverBackground = roundedFill(OklchTheme.palette.shrunkCoverBg, shrunkRadiusPx)
-    /** 缩小预览窗微高光细边（API 23+ 挂在 videoContainer.foreground，全屏 alpha = 0 零感知） */
-    private val previewBorderDrawable: ContinuousRoundedDrawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        ContinuousRoundedDrawable().apply {
+    private val shrunkRadiusPx = resolvedShrunkRadiusPx(
+        sdkInt = Build.VERSION.SDK_INT,
+        desiredRadiusPx = context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat(),
+    )
+    /** 与 SurfaceView 硬件圆角（API 33+ Outline.setRoundRect 标准圆弧 / API 32 及以下直角）保持同曲率 */
+    private val shrunkCoverBackground = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        setColor(OklchTheme.palette.shrunkCoverBg)
+        cornerRadius = shrunkRadiusPx
+    }
+    /** 缩小预览窗微高光细边（API 23+ 挂在 videoContainer.foreground，曲率与 SurfaceView 裁剪严格一致，全屏 alpha = 0 零感知） */
+    private val previewBorderDrawable: GradientDrawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
             setColor(Color.TRANSPARENT)
             setStroke(1, OklchTheme.palette.previewBorder)
+            cornerRadius = shrunkRadiusPx
             alpha = 0
         }
     } else {
@@ -151,11 +162,11 @@ internal class PreviewBoundsController(
         cancelAnimation()
         dragProgress = fraction
         applyInterpolatedPreviewRect(shrunkRect, fullRect, fraction)
-        val radius = shrunkRadiusPx * (1f - fraction)
-        setPreviewCornerRadius(radius)
+        val shrunkFrac = 1f - fraction
+        setPreviewStage(shrunkFrac)
         if (cover.visibility == View.VISIBLE) {
-            if (radius > 0f) {
-                shrunkCoverBackground.cornerRadius = radius
+            if (shrunkFrac > 0f) {
+                shrunkCoverBackground.cornerRadius = previewCornerRadiusPx
                 if (cover.background !== shrunkCoverBackground) cover.background = shrunkCoverBackground
             } else {
                 applyCoverBackground(false)
@@ -210,13 +221,13 @@ internal class PreviewBoundsController(
         durationMs: Long,
         onComplete: (() -> Unit)?,
     ) {
-        val toRadius = if (shrunk) shrunkRadiusPx else 0f
-        val fromRadius = previewCornerRadiusPx
+        val fromStage = stageFraction
+        val toStage = if (shrunk) 1f else 0f
         val fromScale = coverContentScale
         val toScale = if (shrunk) COVER_SHRUNK_SCALE else 1f
         // 遮罩可见且往全屏展开时保留圆角背景插值到 0，动画结束后再切纯黑，避免第 0 帧圆角硬切
         if (shrunk || cover.visibility == View.VISIBLE) {
-            shrunkCoverBackground.cornerRadius = fromRadius
+            shrunkCoverBackground.cornerRadius = previewCornerRadiusPx
             cover.background = shrunkCoverBackground
         } else {
             applyCoverBackground(false)
@@ -230,10 +241,9 @@ internal class PreviewBoundsController(
             addUpdateListener {
                 val fraction = it.animatedFraction
                 applyInterpolatedPreviewRect(from, rect, fraction)
-                val radius = fromRadius + (toRadius - fromRadius) * fraction
-                setPreviewCornerRadius(radius)
+                setPreviewStage(fromStage + (toStage - fromStage) * fraction)
                 if (cover.visibility == View.VISIBLE && cover.background === shrunkCoverBackground) {
-                    shrunkCoverBackground.cornerRadius = radius
+                    shrunkCoverBackground.cornerRadius = previewCornerRadiusPx
                 }
                 setCoverContentScale(fromScale + (toScale - fromScale) * fraction)
             }
@@ -299,8 +309,7 @@ internal class PreviewBoundsController(
     }
 
     private fun applyPreviewStyle(shrunk: Boolean) {
-        setPreviewCornerRadius(if (shrunk) shrunkRadiusPx else 0f)
-        applyStageFraction(if (shrunk) 1f else 0f)
+        setPreviewStage(if (shrunk) 1f else 0f)
         applyCoverBackground(shrunk)
         setCoverContentScale(if (shrunk) COVER_SHRUNK_SCALE else 1f)
     }
@@ -334,14 +343,15 @@ internal class PreviewBoundsController(
         }
     }
 
-    private fun setPreviewCornerRadius(radiusPx: Float) {
+    private fun setPreviewStage(shrunkFrac: Float) {
+        val clamped = shrunkFrac.coerceIn(0f, 1f)
+        val radiusPx = shrunkRadiusPx * clamped
         previewCornerRadiusPx = radiusPx
         player.setVideoCornerRadius(radiusPx)
-        val stageFrac = if (shrunkRadiusPx > 0f) (radiusPx / shrunkRadiusPx).coerceIn(0f, 1f) else 0f
-        applyStageFraction(stageFrac)
+        applyStageFraction(clamped)
         previewBorderDrawable?.let { border ->
             border.cornerRadius = radiusPx
-            val a = (stageFrac * 255f).roundToInt()
+            val a = (clamped * 255f).roundToInt()
             if (border.alpha != a) border.alpha = a
         }
     }
@@ -388,8 +398,12 @@ internal class PreviewBoundsController(
         }
     }
 
-    private companion object {
-        const val SHRUNK_VIDEO_RADIUS_DP = 10
-        const val COVER_SHRUNK_SCALE = 0.80f
+    internal companion object {
+        private const val SHRUNK_VIDEO_RADIUS_DP = 10
+        private const val COVER_SHRUNK_SCALE = 0.80f
+
+        /** Android 13（API 33）起 SurfaceView 才支持硬件圆角裁剪，低版本退回直角避免圆角描边割穿直角视频四角 */
+        internal fun resolvedShrunkRadiusPx(sdkInt: Int, desiredRadiusPx: Float): Float =
+            if (sdkInt >= Build.VERSION_CODES.TIRAMISU) desiredRadiusPx.coerceAtLeast(0f) else 0f
     }
 }
