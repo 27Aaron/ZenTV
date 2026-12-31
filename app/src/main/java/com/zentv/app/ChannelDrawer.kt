@@ -201,7 +201,6 @@ class ChannelDrawer(
             }
         }
     }
-    private val wheelAlphaUpdater = ValueAnimator.AnimatorUpdateListener { updateWheelSlotAlpha() }
     private val handler = Handler(Looper.getMainLooper())
 
     /** 侧边栏常驻不收起，进度条自己往前爬：15 秒一格，只动进度，节目跨档才重绑整轮 */
@@ -376,7 +375,6 @@ class ChannelDrawer(
             if (nextIdx >= count - 1 && tx < 0f) tx = tx.coerceAtLeast(-stepPx * 0.35f)
         }
         wheelTrack.translationY = tx
-        updateWheelSlotAlpha()
         if (delta != 0) {
             wheelViewport.hapticTick()
             shiftCenterChannel(delta, animate = false, preview = !selectOnTap)
@@ -394,7 +392,6 @@ class ChannelDrawer(
     private fun onWheelFlingSettled() {
         wheelFlingActive = false
         wheelTrack.translationY = 0f
-        updateWheelSlotAlpha()
         rebindVisibleThumbnails()
         prefetchAroundCurrentWheel(direction = lastWheelScrollDir, includeAdjacentGroups = false)
     }
@@ -554,8 +551,6 @@ class ChannelDrawer(
                                     .translationY(0f)
                                     .setDuration(Motion.WHEEL_STEP_MS)
                                     .setInterpolator(Motion.FLUID_OUT)
-                                    .setUpdateListener(wheelAlphaUpdater)
-                                    .withEndAction { updateWheelSlotAlpha() }
                                     .start()
                                 rebindVisibleThumbnails()
                                 prefetchAroundCurrentWheel(direction = lastWheelScrollDir, includeAdjacentGroups = false)
@@ -730,16 +725,15 @@ class ChannelDrawer(
         for (slot in wheelSlots) {
             slot.starView.stopAnimation()
         }
-        updateWheelSlotAlpha()
         edgePanel.animateClose(immediate)
     }
 
     private fun resetGroupContentAnimations() {
-        wheelTrack.animate().setUpdateListener(null).cancel()
+        wheelTrack.animate().cancel()
         wheelTrack.translationX = 0f
         wheelTrack.translationY = 0f
         wheelTrack.alpha = 1f
-        centerFocusFrame?.animate()?.setUpdateListener(null)?.cancel()
+        centerFocusFrame?.animate()?.cancel()
         settingsPanel.view.animate().cancel()
         settingsPanel.view.translationX = 0f
         settingsPanel.view.alpha = 1f
@@ -972,18 +966,15 @@ class ChannelDrawer(
     private fun updateFocusFramePosition(animate: Boolean, durationMs: Long = Motion.WHEEL_STEP_MS) {
         val frame = centerFocusFrame ?: return
         val targetY = focusSlotOffset * rowHeightPx().toFloat()
-        frame.animate().setUpdateListener(null).cancel()
+        frame.animate().cancel()
         if (animate) {
             frame.animate()
                 .translationY(targetY)
                 .setDuration(durationMs)
                 .setInterpolator(Motion.FLUID_OUT)
-                .setUpdateListener(wheelAlphaUpdater)
-                .withEndAction { updateWheelSlotAlpha() }
                 .start()
         } else {
             frame.translationY = targetY
-            updateWheelSlotAlpha()
         }
     }
 
@@ -1021,8 +1012,6 @@ class ChannelDrawer(
                 .translationY(0f)
                 .setDuration(slideDurationMs)
                 .setInterpolator(Motion.FLUID_OUT)
-                .setUpdateListener(wheelAlphaUpdater)
-                .withEndAction { updateWheelSlotAlpha() }
                 .start()
             prefetchAroundCurrentWheel(direction = lastWheelScrollDir, includeAdjacentGroups = false)
         } else {
@@ -1075,8 +1064,6 @@ class ChannelDrawer(
                 .translationY(0f)
                 .setDuration(slideDurationMs)
                 .setInterpolator(Motion.FLUID_OUT)
-                .setUpdateListener(wheelAlphaUpdater)
-                .withEndAction { updateWheelSlotAlpha() }
                 .start()
         }
         if (!wheelFlingActive) {
@@ -1278,7 +1265,7 @@ class ChannelDrawer(
         val focusClamped = clampedFocus != focusSlotOffset
         focusSlotOffset = clampedFocus
         centerFocusFrame?.let { frame ->
-            frame.animate().setUpdateListener(null).cancel()
+            frame.animate().cancel()
             frame.translationY = focusSlotOffset * rowH.toFloat()
         }
         if (focusClamped) {
@@ -1286,27 +1273,6 @@ class ChannelDrawer(
             for (slotIndex in 0 until WHEEL_SLOT_COUNT) {
                 restyleExistingSlot(slotIndex)
             }
-        }
-        updateWheelSlotAlpha()
-    }
-
-    /**
-     * 电视端按距当前焦点框的距离叠一层景深：非聚焦行轻降透明度，随焦点与滚动连续插值；
-     * 上下边缘统一交给视口顶底的渐变遮罩平滑淡出，避免边缘行整行突兀变黑留下空洞。
-     */
-    private fun updateWheelSlotAlpha() {
-        if (selectOnTap) return
-        val viewportH = wheelViewport.height
-        if (viewportH <= 0) return
-        val rowH = rowHeightPx().toFloat()
-        val centerTop = (viewportH - rowH) / 2f
-        val offsetY = wheelTrack.translationY
-        val focusTop = centerTop + (centerFocusFrame?.translationY ?: (focusSlotOffset * rowH))
-        for ((index, slot) in wheelSlots.withIndex()) {
-            val top = centerTop + (index - WHEEL_CENTER_SLOT) * rowH + offsetY
-            val distSteps = abs(top - focusTop) / rowH
-            val proximity = (1f - distSteps).coerceIn(0f, 1f)
-            slot.root.alpha = TV_OUTER_ROW_ALPHA + (1f - TV_OUTER_ROW_ALPHA) * proximity
         }
     }
 
@@ -1669,11 +1635,7 @@ class ChannelDrawer(
         } else {
             null
         }
-        // 子视图（缩略图 / 文案列 / 收藏星）水平并排无重叠：关掉离屏 saveLayer 合成，
-        // 避免电视端外围 6 行设 alpha = 0.72f 时每帧申请 6 个 FBO
-        val rowRoot = object : LinearLayout(context) {
-            override fun hasOverlappingRendering(): Boolean = false
-        }.apply {
+        val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
@@ -2087,8 +2049,6 @@ class ChannelDrawer(
         internal const val MIN_CIRCULAR_ITEMS = 5
         private const val MAX_TV_FOCUS_OFFSET = 1
         private const val MIN_FLOATING_FOCUS_ROWS = 4
-        /** 电视端景深层级：非聚焦行轻降透明度，随焦点与滚动连续插值，同时保持缩略图左缘严格齐平 */
-        private const val TV_OUTER_ROW_ALPHA = 0.72f
 
         private const val ROW_H_DP = 88
         private const val ROW_COMPACT_H_DP = 72
