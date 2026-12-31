@@ -394,35 +394,7 @@ class NativePlayer(
 
         override fun onPlaybackStateChanged(state: Int) {
             if (!isAppliedCurrent()) return
-            when (state) {
-                Player.STATE_IDLE, Player.STATE_READY -> {
-                    if (state == Player.STATE_READY) {
-                        Log.d(TAG, "ready (gen=${generation.appliedGeneration})")
-                    }
-                    clearStallState()
-                }
-
-                Player.STATE_BUFFERING -> {
-                    Log.d(TAG, "buffering (gen=${generation.appliedGeneration})")
-                    if (player.playWhenReady && !suppressedByFocus) {
-                        scheduleStallHintIfNeeded()
-                        scheduleStallCheck()
-                    }
-                }
-
-                Player.STATE_ENDED -> {
-                    cancelWatchdogs()
-                    stallReported = false
-                    if (catchupStartAtSec != null) {
-                        // 回看的改写列表播完了 = 追上了直播头，不是断流
-                        Log.d(TAG, "catchup window ended (gen=${generation.appliedGeneration}), caught up to live")
-                        listener.onCatchupWindowEnded()
-                    } else {
-                        Log.d(TAG, "ended (gen=${generation.appliedGeneration}), treat as stream lost")
-                        listener.onStreamLost()
-                    }
-                }
-            }
+            handlePlaybackState(state, logEvents = true)
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -454,17 +426,7 @@ class NativePlayer(
 
         override fun onPlayerError(error: PlaybackException) {
             if (!isAppliedCurrent()) return
-            cancelWatchdogs()
-            // 仅在起播阶段（尚未出帧）才降级解码器并用同一 URL 重试；
-            // 已经正常播过一段时间再遇到偶发坏帧，不永久拉黑正常硬解，
-            // 也不复用可能已过期的签名地址
-            if (!generation.renderedSinceApply) {
-                val (badName, badMime) = failedDecoder(error)
-                if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType, catchupStartAtSec)) return
-            }
-            Log.e(TAG, "player error (gen=${generation.appliedGeneration})", error)
-            currentChannel?.let { addressCache.evict(it.pid, defn) }
-            listener.onError(error.errorCodeName)
+            handlePlayerError(error, logError = true)
         }
     }
 
@@ -669,15 +631,9 @@ class NativePlayer(
      * 页面退到后台时用。回到前台要重新 [load]。
      */
     fun stop() {
-        generation.stop()
-        cancelWatchdogs()
-        cancelPrefetch()
-        addressCache.clear()
-        clearVkeyRenewal()
+        clearSessionState()
         suppressedByFocus = false
         playbackActive = player.playWhenReady
-        catchupStartAtSec = null
-        catchupDataSourceFactory.clearSession()
         player.stop()
         clearCodecAndVideoSize()
     }
@@ -1225,18 +1181,23 @@ class NativePlayer(
         released = true
         suppressedByFocus = false
         playbackActive = false
-        generation.stop()
-        cancelPrefetch()
-        addressCache.clear()
-        clearVkeyRenewal()
-        catchupStartAtSec = null
-        catchupDataSourceFactory.clearSession()
+        clearSessionState()
         mainHandler.removeCallbacksAndMessages(null)
         resolveExecutor.shutdownNow()
         prefetchExecutor.shutdownNow()
         // 先摘掉挂在 SurfaceView 上的监听，窗口销毁时就不会再来碰已经释放的播放器
         player.clearVideoSurfaceView(surfaceView)
         player.release()
+    }
+
+    private fun clearSessionState() {
+        generation.stop()
+        cancelWatchdogs()
+        cancelPrefetch()
+        addressCache.clear()
+        clearVkeyRenewal()
+        catchupStartAtSec = null
+        catchupDataSourceFactory.clearSession()
     }
 
     /** 画质档位，取流前设置 */
@@ -1347,37 +1308,12 @@ class NativePlayer(
         suppressedByFocus = player.playbackSuppressionReason ==
             Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
         player.playerError?.let { err ->
-            cancelWatchdogs()
-            if (!generation.renderedSinceApply) {
-                val (badName, badMime) = failedDecoder(err)
-                if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType, catchupStartAtSec)) return
-            }
-            listener.onError(err.errorCodeName)
+            handlePlayerError(err, logError = false)
             return
         }
         val now = SystemClock.uptimeMillis()
         syncPlaybackActive(now)
-        when (player.playbackState) {
-            Player.STATE_IDLE, Player.STATE_READY -> clearStallState()
-
-            Player.STATE_BUFFERING -> {
-                if (playbackActive) {
-                    scheduleStallHintIfNeeded()
-                    scheduleStallCheck()
-                }
-            }
-
-            Player.STATE_ENDED -> {
-                cancelWatchdogs()
-                stallReported = false
-                if (catchupStartAtSec != null) {
-                    listener.onCatchupWindowEnded()
-                } else {
-                    listener.onStreamLost()
-                }
-                return
-            }
-        }
+        if (handlePlaybackState(player.playbackState, logEvents = false)) return
         if (generation.renderedSinceApply) {
             if (generation.consumePendingPlayingReport()) {
                 Log.d(TAG, "first frame rendered (gen=${generation.appliedGeneration})")
@@ -1389,6 +1325,58 @@ class NativePlayer(
                 mainHandler.postDelayed(firstFrameRunnable, delayMs)
             }
         }
+    }
+
+    private fun handlePlaybackState(state: Int, logEvents: Boolean): Boolean {
+        when (state) {
+            Player.STATE_IDLE, Player.STATE_READY -> {
+                if (logEvents && state == Player.STATE_READY) {
+                    Log.d(TAG, "ready (gen=${generation.appliedGeneration})")
+                }
+                clearStallState()
+            }
+
+            Player.STATE_BUFFERING -> {
+                if (logEvents) Log.d(TAG, "buffering (gen=${generation.appliedGeneration})")
+                if (player.playWhenReady && !suppressedByFocus) {
+                    scheduleStallHintIfNeeded()
+                    scheduleStallCheck()
+                }
+            }
+
+            Player.STATE_ENDED -> {
+                cancelWatchdogs()
+                stallReported = false
+                if (catchupStartAtSec != null) {
+                    // 回看的改写列表播完了 = 追上了直播头，不是断流
+                    if (logEvents) {
+                        Log.d(TAG, "catchup window ended (gen=${generation.appliedGeneration}), caught up to live")
+                    }
+                    listener.onCatchupWindowEnded()
+                } else {
+                    if (logEvents) {
+                        Log.d(TAG, "ended (gen=${generation.appliedGeneration}), treat as stream lost")
+                    }
+                    listener.onStreamLost()
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun handlePlayerError(error: PlaybackException, logError: Boolean) {
+        cancelWatchdogs()
+        // 仅在起播阶段（尚未出帧）才降级解码器并用同一 URL 重试；
+        // 已经正常播过一段时间再遇到偶发坏帧，不永久拉黑正常硬解，
+        // 也不复用可能已过期的签名地址
+        if (!generation.renderedSinceApply) {
+            val (badName, badMime) = failedDecoder(error)
+            if (retryWithAnotherDecoder(badName, badMime ?: videoMimeType, catchupStartAtSec)) return
+        }
+        if (logError) Log.e(TAG, "player error (gen=${generation.appliedGeneration})", error)
+        currentChannel?.let { addressCache.evict(it.pid, defn) }
+        listener.onError(error.errorCodeName)
     }
 
     /** 播放器上挂着的那一路，是不是最新要播的 */
