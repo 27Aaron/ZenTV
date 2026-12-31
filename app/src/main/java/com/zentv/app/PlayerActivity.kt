@@ -603,7 +603,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
 
         statusSubtitle = TextView(this).apply {
-            setTextColor(COVER_SUBTITLE_COLOR)
+            setTextColor(OklchTheme.palette.coverSubtitle)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, COVER_SUB_FULL_SP)
             includeFontPadding = false
             gravity = Gravity.CENTER
@@ -882,7 +882,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .alpha(0f)
             .scaleX(CARD_ENTRY_SCALE)
             .scaleY(CARD_ENTRY_SCALE)
-            .setDuration(TOUCH_GUIDE_FADE_MS)
+            .setDuration(Motion.CARD_FADE_OUT_MS)
             .setInterpolator(Motion.FLUID_IN_OUT)
             .withEndAction {
                 if (touchGuide === guide && guide.alpha == 0f) {
@@ -2765,7 +2765,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val PIP_MIN_ASPECT = 0.42f
         private const val PIP_MAX_ASPECT = 2.38f
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
-        private const val TOUCH_GUIDE_FADE_MS = 300L
         private const val TOUCH_GUIDE_TEXT = "轻点开关控制栏 · 右滑选台 · 左滑节目单 · 上下滑调亮度/音量"
         private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
@@ -2774,7 +2773,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         /** 折算回看位置的最小已播时长：更短的零头不值得折，直接从上次的起点重连 */
         private const val CATCHUP_FOLD_MIN_POS_SEC = 5L
 
-        private const val COVER_SUBTITLE_COLOR = 0xFFB5B5B5.toInt()
         private const val COVER_TITLE_FULL_SP = 22f
         private const val COVER_SUB_FULL_SP = 15f
 

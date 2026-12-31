@@ -173,7 +173,7 @@ internal class CatchupPanel(
         clipChildren = false
         visibility = View.GONE
         if (selectOnTap) {
-            // 手机端左右箭头自带与行内边距一致的水平热区内边距，右侧 padding 归零使右箭头视觉右缘精准对齐下方列表右缘
+            // 手机端箭头自带水平触控内边距（8dp），叠入 CHEVRON_RIGHT 网格内 ~4.7dp 空白后视觉右缘精准对齐下方列表 12dp 右缘
             setPadding(
                 context.dp(Spacing.GUIDE_ROW_H_PAD),
                 0,
@@ -181,10 +181,11 @@ internal class CatchupPanel(
                 context.dp(Spacing.GUIDE_DAY_BAR_BOTTOM_PHONE),
             )
         } else {
+            // TV 端扣减 CHEVRON_RIGHT 约 4dp 网格光学右留白，使箭头视觉右缘与「7 天回看」及列表状态字严丝合缝
             setPadding(
                 context.dp(Spacing.GUIDE_ROW_H_PAD),
                 context.dp(Spacing.GUIDE_DAY_BAR_TOP_TV),
-                context.dp(Spacing.GUIDE_ROW_H_PAD),
+                context.dp(Spacing.GUIDE_ROW_H_PAD - Spacing.GUIDE_DAY_ARROW_OPTICAL_INSET),
                 context.dp(Spacing.GUIDE_DAY_BAR_BOTTOM_TV),
             )
         }
@@ -206,7 +207,7 @@ internal class CatchupPanel(
     }
 
     private fun dayArrowBoxWidthPx(): Int =
-        context.dp(DAY_ARROW_ICON_DP) + if (selectOnTap) context.dp(Spacing.GUIDE_ROW_H_PAD) * 2 else 0
+        context.dp(DAY_ARROW_ICON_DP) + if (selectOnTap) context.dp(Spacing.GUIDE_DAY_ARROW_H_PAD_PHONE) * 2 else 0
 
     private fun dayArrowBoxHeightPx(): Int =
         context.dp(DAY_ARROW_ICON_DP) + if (selectOnTap) context.dp(Spacing.GUIDE_DAY_ARROW_V_PAD_PHONE) * 2 else 0
@@ -217,9 +218,9 @@ internal class CatchupPanel(
             isFocusable = false
             if (selectOnTap) {
                 setPadding(
-                    context.dp(Spacing.GUIDE_ROW_H_PAD),
+                    context.dp(Spacing.GUIDE_DAY_ARROW_H_PAD_PHONE),
                     context.dp(Spacing.GUIDE_DAY_ARROW_V_PAD_PHONE),
-                    context.dp(Spacing.GUIDE_ROW_H_PAD),
+                    context.dp(Spacing.GUIDE_DAY_ARROW_H_PAD_PHONE),
                     context.dp(Spacing.GUIDE_DAY_ARROW_V_PAD_PHONE),
                 )
                 attachTouchPressScale(0.86f)
@@ -778,7 +779,6 @@ internal class CatchupPanel(
         boundGuide = guide
         hasLiveRow = wantLiveRow
 
-        val tzOffsetMs = timeZone.getOffset(now * 1000L)
         val cal = Calendar.getInstance(timeZone).apply { timeInMillis = now * 1000L }
         val todayKey = calendarDayKey(cal)
         cal.add(Calendar.DAY_OF_YEAR, -1)
@@ -806,7 +806,7 @@ internal class CatchupPanel(
             val row = ProgramRow(
                 program = program,
                 isLiveRow = false,
-                clockText = ChannelDrawer.formatClock(program.startAt, tzOffsetMs),
+                clockText = formatProgramClock(program.startAt, timeZone),
                 titleText = Typography.format(program.title),
             ).apply {
                 syncState(guide.channelPlayable, now, watching, onAir)
@@ -1260,7 +1260,7 @@ internal class CatchupPanel(
         val childIndex = focusedIndex - listView.firstVisiblePosition
         if (childIndex in 0 until listView.childCount) {
             val child = listView.getChildAt(childIndex)
-            val lookahead = child.height.coerceAtLeast(context.dp(36))
+            val lookahead = child.height.coerceAtLeast(context.dp(Spacing.S36))
             if (child.top >= lookahead && child.bottom <= viewportH - lookahead) return
             if (smooth) {
                 val dy = if (child.top < lookahead) child.top - lookahead else child.bottom - (viewportH - lookahead)
@@ -1279,7 +1279,7 @@ internal class CatchupPanel(
             val child = listView.getChildAt(i)
             if (child.tag is RowHolder && child.height > 0) return child.height
         }
-        return context.dp(40)
+        return context.dp(Spacing.S40)
     }
 
     private fun dayBarTextSp(): Float = when {
@@ -1470,12 +1470,15 @@ internal class CatchupPanel(
         private const val STATUS_TEXT_SP = 11.5f
         private const val TV_STATUS_TEXT_SP = 12.5f
         private const val COMPACT_STATUS_TEXT_SP = 11f
-        private const val PHONE_ROW_CARD_V_INSET_DP = 1
         private const val TIME_COL_WIDTH_DP = 44
         private const val TV_TIME_COL_WIDTH_DP = 48
         private const val COMPACT_TIME_COL_WIDTH_DP = 40
         private const val PLAYING_BARS_SIZE_DP = 12
         private val WEEK_DAY_NAMES = arrayOf("日", "一", "二", "三", "四", "五", "六")
+
+        /** 按各节目自身时间戳读取时区偏移，避免跨夏令时（DST）7 天列表显示偏 1 小时 */
+        internal fun formatProgramClock(startAtSec: Long, timeZone: TimeZone): String =
+            ChannelDrawer.formatClock(startAtSec, timeZone.getOffset(startAtSec * 1000L))
 
         /** 手机端横滑切天提交判定：拖过宽度 20% 或同向甩动速度达标即切换 */
         internal fun shouldCommitDaySwipe(

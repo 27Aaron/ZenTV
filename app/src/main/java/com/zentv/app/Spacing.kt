@@ -42,6 +42,7 @@ internal object Spacing {
     const val S96 = 96
     const val S104 = 104
     const val S108 = 108
+    const val S144 = 144
 
     // ---------- 第二层：全屏视口与系统安全边界 ----------
 
@@ -147,8 +148,7 @@ internal object Spacing {
 
     // ---------- 设置页分组层级（SettingsPanel） ----------
 
-    /** 设置页：组内标题↔选项行（4/8dp） << 选项格纵内边距（12dp） << 跨分组间距（20/24dp） */
-    const val SETTINGS_CONTENT_H_PAD_TV = S4
+    /** 设置页：组内标题↔选项行（4/8dp） << 选项格纵内边距（12dp） << 跨分组间距（20/24dp）；滚动余白 ≥ 渐隐带防止截断焦点 */
     const val SETTINGS_CONTENT_TOP_PHONE = S8
     const val SETTINGS_CONTENT_TOP_TV = S12
     const val SETTINGS_CONTENT_BOTTOM_PHONE = S16
@@ -169,8 +169,8 @@ internal object Spacing {
     const val SETTINGS_FOOTER_TOP_PHONE = S8
     const val SETTINGS_FOOTER_TOP_TV = S12
     const val SETTINGS_FOOTER_BOTTOM_PHONE = S8
-    const val SETTINGS_SCROLL_BREATH = S16
-    const val SETTINGS_EDGE_FADE = S32
+    const val SETTINGS_SCROLL_BREATH = S24
+    const val SETTINGS_EDGE_FADE = S24
 
     // ---------- 右侧回看节目单（CatchupPanel） ----------
 
@@ -183,9 +183,11 @@ internal object Spacing {
     const val GUIDE_DAY_BAR_TOP_TV = S4
     const val GUIDE_DAY_BAR_BOTTOM_TV = S8
     const val GUIDE_DAY_BAR_BOTTOM_PHONE = S4
-    const val GUIDE_DAY_ARROW_V_PAD_PHONE = S8
+    const val GUIDE_DAY_ARROW_V_PAD_PHONE = S12
+    const val GUIDE_DAY_ARROW_OPTICAL_INSET = S4
+    const val GUIDE_DAY_ARROW_H_PAD_PHONE = S8
     const val GUIDE_DAY_LABEL_TO_ARROWS_TV = S12
-    const val GUIDE_DAY_ARROW_GAP_TV = S12
+    const val GUIDE_DAY_ARROW_GAP_TV = S8
     const val GUIDE_LIST_TOP_PAD = S4
     const val GUIDE_LIST_BOTTOM_PAD = S16
     const val GUIDE_TIP_TOP_PAD = S16
@@ -221,7 +223,7 @@ internal object Spacing {
     const val PILL_RADIUS = S24
     const val CARD_BOTTOM_FULL = S40
     const val CARD_BOTTOM_DOCKED_PHONE = S84
-    const val CARD_BOTTOM_DOCKED_TV = S108
+    const val CARD_BOTTOM_DOCKED_TV = S144
     const val CARD_SAFE_H_MARGIN = S16
     const val TOUCH_GUIDE_SAFE_H_MARGIN = S24
 

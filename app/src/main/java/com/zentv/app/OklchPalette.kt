@@ -231,6 +231,7 @@ internal class ThemePalette(
     val thumbPlaceholder: Int,
     val thumbBorder: Int,
     val shrunkCoverBg: Int,
+    val coverSubtitle: Int,
     val previewBorder: Int,
     val textFocused: Int,
     val textPrimary: Int,
@@ -269,6 +270,7 @@ internal class ThemePalette(
         private val ON_DARK_MEDIA_BRAND = Oklch.color(0.670f, 0.208f, BRAND_HUE)
         private val BRAND_GHOST_FULLSCREEN = Oklch.withAlpha(ON_DARK_MEDIA_BRAND, 0.35f)
         private val SHRUNK_COVER_BG = Oklch.color(0.205f, 0.006f, COOL_NEUTRAL_HUE)
+        private val COVER_SUBTITLE = Oklch.color(0.775f, 0.005f, COOL_NEUTRAL_HUE)
         private const val BLACK = 0xFF000000.toInt()
         private const val TRANSPARENT = 0x00000000
         private const val TRACK_FULL = 0x4DFFFFFF
@@ -293,6 +295,7 @@ internal class ThemePalette(
                 thumbPlaceholder = Oklch.color(0.235f, 0.007f, COOL_NEUTRAL_HUE),
                 thumbBorder = Oklch.withAlpha(Oklch.color(0.960f, 0.003f, COOL_NEUTRAL_HUE), 0.10f),
                 shrunkCoverBg = SHRUNK_COVER_BG,
+                coverSubtitle = COVER_SUBTITLE,
                 previewBorder = Oklch.withAlpha(Oklch.color(0.960f, 0.003f, COOL_NEUTRAL_HUE), 0.15f),
                 textFocused = textFocused,
                 textPrimary = Oklch.color(0.955f, 0.003f, COOL_NEUTRAL_HUE),
@@ -345,6 +348,7 @@ internal class ThemePalette(
                 thumbPlaceholder = Oklch.color(0.910f, 0.007f, WARM_PAPER_HUE),
                 thumbBorder = Oklch.withAlpha(tintInk, 0.12f),
                 shrunkCoverBg = SHRUNK_COVER_BG,
+                coverSubtitle = COVER_SUBTITLE,
                 previewBorder = Oklch.withAlpha(tintInk, 0.15f),
                 textFocused = textFocused,
                 textPrimary = Oklch.color(0.215f, 0.008f, COOL_NEUTRAL_HUE),

@@ -78,4 +78,14 @@ class CatchupPanelTest {
         // 距离与速度都不足：取消
         assertEquals(false, CatchupPanel.shouldCommitDaySwipe(dxPx = 25f, velocityXPx = 200f, widthPx = 300, flingThresholdPx = 800f))
     }
+
+    @Test
+    fun formatProgramClockUsesPerProgramOffsetAcrossDstBoundary() {
+        val ny = TimeZone.getTimeZone("America/New_York")
+        // 2026-03-08 02:00 EST -> 03:00 EDT（春令时前一天 EST -05:00，后一天 EDT -04:00）
+        // 2026-03-07 12:00:00 EST = UTC 17:00:00 (epoch 1772902800)
+        // 2026-03-09 12:00:00 EDT = UTC 16:00:00 (epoch 1773072000)
+        assertEquals("12:00", CatchupPanel.formatProgramClock(1_772_902_800L, ny))
+        assertEquals("12:00", CatchupPanel.formatProgramClock(1_773_072_000L, ny))
+    }
 }

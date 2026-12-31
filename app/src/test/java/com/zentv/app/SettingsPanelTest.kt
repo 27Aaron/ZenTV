@@ -1,6 +1,7 @@
 package com.zentv.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 设置页分组前瞻滚动计算规则测试。 */
@@ -122,36 +123,26 @@ class SettingsPanelTest {
     }
 
     @Test
-    fun updateRowInsetAlignsWhenSpaciousAndRelaxesSymmetricallyWhenTight() {
-        // 宽屏放得下：严格保持与上方三列对齐的 35px 内边距
-        assertEquals(
-            35,
-            SettingsPanel.computeUpdateHorizontalInset(
-                rowWidthPx = 315,
-                alignedInsetPx = 35,
-                minInsetPx = 10,
-                neededContentWidthPx = 219,
-            ),
+    fun topAndBottomBreathClearsEdgeFadeWhenScrollingToMiddleSection() {
+        val fade = 24
+        val rawTops = intArrayOf(0, 90, 170, 250, 330, 410)
+        val rawBottoms = intArrayOf(90, 170, 250, 330, 410, 490)
+        val topsWithBreath = IntArray(rawTops.size) { i -> if (i > 0) (rawTops[i] - fade).coerceAtLeast(0) else 0 }
+        val bottomsWithBreath = IntArray(rawBottoms.size) { i -> (rawBottoms[i] + fade).coerceAtMost(contentHeight) }
+
+        // 向上滚到第 2 组（原区间 170..250，含 24px 上下呼吸区为 146..274），视口 140px：
+        // minSafe = 274 - 140 = 134，maxSafe = 146，prevTop = 66 -> 夹到 134（顶留 36px >= 24px，底留 24px >= 24px，完全避开渐隐带）
+        val upTarget = SettingsPanel.computeScrollTargetY(
+            rowTops = topsWithBreath,
+            rowBottoms = bottomsWithBreath,
+            focusedRow = 2,
+            direction = -1,
+            currentScrollY = 260,
+            viewportHeight = 140,
+            contentHeight = contentHeight,
         )
-        // 小屏长状态文案：对称缩进退让至 11px，保留完整文案不截断
-        assertEquals(
-            11,
-            SettingsPanel.computeUpdateHorizontalInset(
-                rowWidthPx = 201,
-                alignedInsetPx = 20,
-                minInsetPx = 10,
-                neededContentWidthPx = 179,
-            ),
-        )
-        // 超长报错：不低于最小外距 10px
-        assertEquals(
-            10,
-            SettingsPanel.computeUpdateHorizontalInset(
-                rowWidthPx = 201,
-                alignedInsetPx = 20,
-                minInsetPx = 10,
-                neededContentWidthPx = 240,
-            ),
-        )
+        assertEquals(134, upTarget)
+        assertTrue(rawTops[2] - upTarget >= fade)
+        assertTrue(upTarget + 140 - rawBottoms[2] >= fade)
     }
 }

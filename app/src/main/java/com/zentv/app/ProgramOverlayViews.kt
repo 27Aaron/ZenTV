@@ -132,7 +132,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     private var idleThumbPresence: Float = 0f
     private var targetIdleThumbPresence: Float = 0f
     private var idleThumbAnimator: ValueAnimator? = null
-    private var trackColor: Int = TRACK_COLOR
+    private var trackColor: Int = OklchTheme.palette.trackFull
     private var fillColor: Int = OklchTheme.palette.onDarkMediaBrand
     private var ghostFillColor: Int = OklchTheme.palette.brandGhostFullscreen
     private val rect = RectF()
@@ -551,7 +551,6 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     }
 
     private companion object {
-        const val TRACK_COLOR = 0x4DFFFFFF
         const val ORIGIN_TICK_COLOR = 0xCCFFFFFF.toInt()
         const val THUMB_RADIUS_DP = 5
         const val SEEK_THUMB_RADIUS_DP = 7.5f

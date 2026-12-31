@@ -36,6 +36,7 @@ class SpacingTest {
             "S96" to Spacing.S96,
             "S104" to Spacing.S104,
             "S108" to Spacing.S108,
+            "S144" to Spacing.S144,
             // 全屏视口与系统安全边界
             "SCREEN_EDGE_GESTURE_GUARD" to Spacing.SCREEN_EDGE_GESTURE_GUARD,
             "OVERLAY_FULL_H_PHONE" to Spacing.OVERLAY_FULL_H_PHONE,
@@ -107,7 +108,6 @@ class SpacingTest {
             "EMPTY_STATE_ICON_GAP" to Spacing.EMPTY_STATE_ICON_GAP,
             "WHEEL_EDGE_FADE" to Spacing.WHEEL_EDGE_FADE,
             // 设置页分组层级
-            "SETTINGS_CONTENT_H_PAD_TV" to Spacing.SETTINGS_CONTENT_H_PAD_TV,
             "SETTINGS_CONTENT_TOP_PHONE" to Spacing.SETTINGS_CONTENT_TOP_PHONE,
             "SETTINGS_CONTENT_TOP_TV" to Spacing.SETTINGS_CONTENT_TOP_TV,
             "SETTINGS_CONTENT_BOTTOM_PHONE" to Spacing.SETTINGS_CONTENT_BOTTOM_PHONE,
@@ -140,6 +140,8 @@ class SpacingTest {
             "GUIDE_DAY_BAR_BOTTOM_TV" to Spacing.GUIDE_DAY_BAR_BOTTOM_TV,
             "GUIDE_DAY_BAR_BOTTOM_PHONE" to Spacing.GUIDE_DAY_BAR_BOTTOM_PHONE,
             "GUIDE_DAY_ARROW_V_PAD_PHONE" to Spacing.GUIDE_DAY_ARROW_V_PAD_PHONE,
+            "GUIDE_DAY_ARROW_OPTICAL_INSET" to Spacing.GUIDE_DAY_ARROW_OPTICAL_INSET,
+            "GUIDE_DAY_ARROW_H_PAD_PHONE" to Spacing.GUIDE_DAY_ARROW_H_PAD_PHONE,
             "GUIDE_DAY_LABEL_TO_ARROWS_TV" to Spacing.GUIDE_DAY_LABEL_TO_ARROWS_TV,
             "GUIDE_DAY_ARROW_GAP_TV" to Spacing.GUIDE_DAY_ARROW_GAP_TV,
             "GUIDE_LIST_TOP_PAD" to Spacing.GUIDE_LIST_TOP_PAD,
@@ -321,6 +323,13 @@ class SpacingTest {
         assertEqualTokens("settings header vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.SETTINGS_HEADER_H_PAD)
         assertEqualTokens("guide row vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.GUIDE_ROW_H_PAD)
         assertEqualTokens("guide action vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.GUIDE_HEADER_ACTION_H_PAD)
+
+        // 设置页滚动呼吸留白不得小于上下渐隐带，防止聚焦分组标题或焦点胶囊被渐隐遮罩吃掉
+        assertLessOrEqual(
+            "settings edge fade <= scroll breath",
+            Spacing.SETTINGS_EDGE_FADE,
+            Spacing.SETTINGS_SCROLL_BREATH,
+        )
 
         // 停靠态提示胶囊浮起高度必须严格高于底栏视频预留区
         assertStrictlyIncreasing(

@@ -10,7 +10,6 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.text.Layout
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -19,7 +18,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 import com.zentv.app.data.AspectMode
 import com.zentv.app.data.AutoStartMode
@@ -89,7 +87,6 @@ internal class SettingsPanel(
     )
 
     private val isTvDevice = context.isTv()
-    private val measurePaint = Paint()
     private val edgeFade = EdgeFadeHelper(context.dp(Spacing.SETTINGS_EDGE_FADE))
     /** TV 端浮游圆角胶囊焦点框：统一中性透白样式，跨格平滑滑行，按确定轻弹确认脉冲，零 requestLayout */
     private val tvFocusPill: FocusPillView? = if (isTvDevice) {
@@ -107,11 +104,10 @@ internal class SettingsPanel(
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.TOP
         clipChildren = false
-        val hPad = context.dp(if (isTvDevice) Spacing.SETTINGS_CONTENT_H_PAD_TV else Spacing.S0)
         setPadding(
-            hPad,
+            Spacing.S0,
             context.dp(if (isTvDevice) Spacing.SETTINGS_CONTENT_TOP_TV else Spacing.SETTINGS_CONTENT_TOP_PHONE),
-            hPad,
+            Spacing.S0,
             context.dp(if (isTvDevice) Spacing.SETTINGS_CONTENT_BOTTOM_TV else Spacing.SETTINGS_CONTENT_BOTTOM_PHONE),
         )
     }
@@ -776,9 +772,9 @@ internal class SettingsPanel(
             tip.setTextColor(palette.textMuted)
         }
         if (!isTvDevice) {
-            for (cell in cells) cell.root.background = pressFeedbackDrawable(context, palette)
-            for (cell in cellPool) cell.root.background = pressFeedbackDrawable(context, palette)
-            updateCell?.let { it.root.background = pressFeedbackDrawable(context, palette) }
+            for (cell in cells) cell.root.background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP)
+            for (cell in cellPool) cell.root.background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP)
+            updateCell?.let { it.root.background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP) }
         }
         versionFooter.setTextColor(palette.textDisabled)
         updateCellStates(animateCursor = false)
@@ -889,8 +885,7 @@ internal class SettingsPanel(
         cells.clear()
     }
 
-    private fun headerHorizontalPaddingDp(): Int =
-        if (isTvDevice) Spacing.SETTINGS_HEADER_H_PAD - Spacing.SETTINGS_CONTENT_H_PAD_TV else Spacing.SETTINGS_HEADER_H_PAD
+    private fun headerHorizontalPaddingDp(): Int = Spacing.SETTINGS_HEADER_H_PAD
 
     private fun obtainCell(): OptionCell =
         if (cellPool.isNotEmpty()) cellPool.removeAt(cellPool.lastIndex) else createCell()
@@ -916,7 +911,7 @@ internal class SettingsPanel(
                 context.dp(Spacing.SETTINGS_CELL_H_PAD),
                 context.dp(Spacing.SETTINGS_CELL_V_PAD),
             )
-            if (!isTvDevice) background = pressFeedbackDrawable(context, palette)
+            if (!isTvDevice) background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP)
             attachTouchPressScale(0.95f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -924,7 +919,7 @@ internal class SettingsPanel(
         return OptionCell(cellRoot, label)
     }
 
-    /** 「检查更新」命令项：两段文字在同一行内垂直居中对齐，左右两端在 onMeasure 同步对齐上方三列外缘 */
+    /** 「检查更新」命令项：两段文字在同一行内垂直居中对齐，固定对齐「版本更新」分组标题阅读线不随状态长短横跳 */
     private fun createUpdateCell(): OptionCell {
         val palette = OklchTheme.palette
         val label = context.singleLineText(actionLabelSp(), palette.textOption, ellipsizeEnd = true, includePad = false).apply {
@@ -949,48 +944,16 @@ internal class SettingsPanel(
             )
         }
         val vPad = context.dp(Spacing.SETTINGS_CELL_V_PAD)
-        val minHPad = context.dp(headerHorizontalPaddingDp())
-        val gapPx = context.dp(Spacing.SETTINGS_UPDATE_GAP)
-        val cellRoot = object : LinearLayout(context) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val width = MeasureSpec.getSize(widthMeasureSpec)
-                if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && width > 0) {
-                    val colWidth = width / COLUMNS_PER_ROW.toFloat()
-                    measurePaint.textSize = TypedValue.applyDimension(
-                        TypedValue.COMPLEX_UNIT_SP,
-                        mainTextSp,
-                        context.resources.displayMetrics,
-                    )
-                    val alignedInset = ((colWidth - measurePaint.measureText("关闭")) / 2f)
-                        .toInt()
-                        .coerceAtLeast(minHPad)
-                    val labelW = Layout.getDesiredWidth(label.text, label.paint)
-                    val detailW = if (detail.visibility == View.VISIBLE && detail.text.isNotEmpty()) {
-                        Layout.getDesiredWidth(detail.text, detail.paint) + gapPx
-                    } else {
-                        0f
-                    }
-                    val inset = computeUpdateHorizontalInset(
-                        rowWidthPx = width,
-                        alignedInsetPx = alignedInset,
-                        minInsetPx = minHPad,
-                        neededContentWidthPx = ceil(labelW + detailW).toInt(),
-                    )
-                    if (paddingLeft != inset || paddingRight != inset) {
-                        setPadding(inset, vPad, inset, vPad)
-                    }
-                }
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            }
-        }.apply {
+        val hPad = context.dp(headerHorizontalPaddingDp())
+        val cellRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             isClickable = true
             isFocusable = false
-            if (!isTvDevice) background = pressFeedbackDrawable(context, palette)
+            if (!isTvDevice) background = pressFeedbackDrawable(context, palette, radiusDp = TV_FOCUS_RADIUS_DP)
             attachTouchPressScale(0.95f)
-            setPadding(minHPad, vPad, minHPad, vPad)
+            setPadding(hPad, vPad, hPad, vPad)
             addView(
                 contentRow,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1018,7 +981,7 @@ internal class SettingsPanel(
         ).apply {
             text = "${context.getString(R.string.app_name)} v${BuildConfig.VERSION_NAME}"
             gravity = Gravity.CENTER
-            // 手机端补足底部留白（PANEL_BOTTOM 8dp + FOOTER_BOTTOM 8dp = 16dp），与右侧停靠底栏落齐同一水平基线
+            // 手机端补足底部留白（PANEL_BOTTOM 4dp + FOOTER_BOTTOM 8dp = 12dp），与右侧停靠底栏落齐同一水平基线
             setPadding(
                 context.dp(Spacing.SETTINGS_FOOTER_H_PAD),
                 context.dp(if (isTvDevice) Spacing.SETTINGS_FOOTER_TOP_TV else Spacing.SETTINGS_FOOTER_TOP_PHONE),
@@ -1052,12 +1015,13 @@ internal class SettingsPanel(
         val count = rowContainers.size
         val tops = IntArray(count)
         val bottoms = IntArray(count)
-        val bottomBreathPx = context.dp(Spacing.SETTINGS_SCROLL_BREATH)
+        val breathPx = context.dp(Spacing.SETTINGS_SCROLL_BREATH)
         for (i in 0 until count) {
             val topView = rowHeaders[i] ?: rowContainers[i]
             val rowView = rowContainers[i]
-            tops[i] = topInContent(topView)
-            bottoms[i] = (topInContent(rowView) + rowView.height + bottomBreathPx).coerceAtMost(contentH)
+            val rawTop = topInContent(topView)
+            tops[i] = if (i > 0) (rawTop - breathPx).coerceAtLeast(0) else 0
+            bottoms[i] = (topInContent(rowView) + rowView.height + breathPx).coerceAtMost(contentH)
         }
         val target = computeScrollTargetY(
             rowTops = tops,
@@ -1350,20 +1314,6 @@ internal class SettingsPanel(
                 revealNextY <= revealPrevY -> currentScrollY.coerceIn(revealNextY, revealPrevY)
                 else -> currentScrollY.coerceIn(minSafe, maxSafe)
             }
-        }
-
-        /**
-         * 「检查更新」行双侧对称内边距：文案放得下时精确对齐上方三列首尾文字，
-         * 在小屏或长状态提示下对称退让至 [minInsetPx]，避免把版本或更新状态截成省略号。
-         */
-        internal fun computeUpdateHorizontalInset(
-            rowWidthPx: Int,
-            alignedInsetPx: Int,
-            minInsetPx: Int,
-            neededContentWidthPx: Int,
-        ): Int {
-            val fitInset = ((rowWidthPx - neededContentWidthPx) / 2).coerceAtLeast(minInsetPx)
-            return minOf(alignedInsetPx, fitInset).coerceAtLeast(minInsetPx)
         }
 
         private const val COLUMNS_PER_ROW = 3

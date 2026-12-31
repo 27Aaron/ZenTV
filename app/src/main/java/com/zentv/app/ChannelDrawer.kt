@@ -251,6 +251,7 @@ class ChannelDrawer(
     private var lastDensityPanelWidth = -1
     private var lastDensityCutout = -1
     private var lastDensityCompact: Boolean? = null
+    private var effectiveRowHeightPx = 0
 
     /** 不含收藏星槽位时的频道名可用宽度；各行按是否显示星标与音浪动态扣减 */
     private var titleTextWidthNoStar = 0
@@ -820,7 +821,8 @@ class ChannelDrawer(
         edgePanel.applyTheme(palette)
         (tabIndicator.background as? ContinuousRoundedDrawable)?.setColor(palette.brand)
         updateGroupTabStyles(animateColor = false)
-        centerFocusFrame?.background = tvFocusCardDrawable(context, palette, radiusDp = CHANNEL_FOCUS_RADIUS_DP)
+        val cardRadiusDp = cardRadiusDp(isCompactPanel())
+        centerFocusFrame?.background = tvFocusCardDrawable(context, palette, radiusDp = cardRadiusDp)
         emptyFavoritesIcon.setColor(palette.starOutline)
         emptyFavoritesLabel.setTextColor(palette.textMuted)
         for ((slotIndex, slot) in wheelSlots.withIndex()) {
@@ -828,13 +830,13 @@ class ChannelDrawer(
                 slot.phonePressBg = pressFeedbackDrawable(
                     context,
                     palette,
-                    radiusDp = TV_FOCUS_RADIUS_DP,
+                    radiusDp = cardRadiusDp,
                     verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
                 )
                 slot.phonePlayingBg = phonePlayingCardDrawable(
                     context,
                     palette,
-                    radiusDp = TV_FOCUS_RADIUS_DP,
+                    radiusDp = cardRadiusDp,
                     verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
                 )
                 slot.root.background = slot.phonePressBg
@@ -1187,12 +1189,20 @@ class ChannelDrawer(
 
     private fun isCompactPanel(): Boolean = edgePanel.isCompactPanel()
 
-    private fun rowHeightPx(): Int = context.dp(if (isCompactPanel()) ROW_COMPACT_H_DP else ROW_H_DP)
+    /** 外圆角与缩略图同心（R_outer = R_inner + padding）：TV 常规 20dp/紧凑 14dp，手机紧凑 14dp/宽屏 16dp */
+    private fun cardRadiusDp(compact: Boolean): Int = when {
+        !selectOnTap -> if (compact) TV_FOCUS_RADIUS_DP else CHANNEL_FOCUS_RADIUS_DP
+        compact -> TV_FOCUS_RADIUS_DP
+        else -> Spacing.S16
+    }
+
+    private fun rowHeightPx(): Int =
+        effectiveRowHeightPx.takeIf { it > 0 } ?: context.dp(if (isCompactPanel()) ROW_COMPACT_H_DP else ROW_H_DP)
 
     private fun rowPaddingStartPx(): Int =
         context.dp(if (selectOnTap) Spacing.CHANNEL_ROW_START_PAD_PHONE else Spacing.CHANNEL_ROW_H_PAD_TV)
 
-    /** 手机端右侧收藏星槽自带 10dp 视觉留白，行末不再叠加右内边距，让左右留白更均衡并多留标题空间 */
+    /** 手机端右侧收藏星槽自带 8dp 内边距（含图标留白约 10dp），行末不再叠加右内边距，让左右留白更均衡并多留标题空间 */
     private fun rowPaddingEndPx(): Int =
         if (selectOnTap) 0 else context.dp(Spacing.CHANNEL_ROW_H_PAD_TV)
 
@@ -1206,7 +1216,7 @@ class ChannelDrawer(
         var width = titleTextWidthNoStar
         if (hasStar) width -= starSlotReservedWidthPx()
         if (isPlaying) width -= context.dp(PlayingBarsView.BARS_SIZE_DP + PlayingBarsView.BARS_MARGIN_START_DP)
-        return width.coerceAtLeast(context.dp(48))
+        return width.coerceAtLeast(context.dp(Spacing.S48))
     }
 
     private fun TextView.setMaxWidthIfChanged(px: Int) {
@@ -1241,16 +1251,13 @@ class ChannelDrawer(
         val thumbW = context.dp(if (compact) THUMB_COMPACT_W_DP else THUMB_W_DP)
         val thumbH = context.dp(if (compact) THUMB_COMPACT_H_DP else THUMB_H_DP)
         val thumbRadius = context.dp(if (compact) THUMB_COMPACT_RADIUS_DP else THUMB_RADIUS_DP).toFloat()
-        val rowH = rowHeightPx()
-        centerFocusFrame?.let { frame ->
-            val targetH = (rowH - context.dp(Spacing.FOCUS_CARD_V_INSET)).coerceAtLeast(1)
-            (frame.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                if (lp.height != targetH) {
-                    lp.height = targetH
-                    frame.layoutParams = lp
-                }
-            }
-        }
+        val cardRadiusDp = cardRadiusDp(compact)
+        val cardRadiusPx = context.dp(cardRadiusDp).toFloat()
+        val programTopGap = context.dp(if (compact) COMPACT_PROGRAM_TOP_GAP_DP else Spacing.CHANNEL_TEXT_STACK_GAP)
+        val timeTopGap = context.dp(if (compact) COMPACT_TIME_TOP_GAP_DP else TIME_TOP_GAP_DP)
+        val prevRowH = effectiveRowHeightPx
+        val baseRowH = context.dp(if (compact) ROW_COMPACT_H_DP else ROW_H_DP)
+        var measuredRowH = baseRowH
         titleTextWidthNoStar = (
             pw -
                 edgePanel.horizontalPaddingPx -
@@ -1258,14 +1265,9 @@ class ChannelDrawer(
                 rowPaddingEndPx() -
                 thumbW -
                 context.dp(Spacing.CHANNEL_THUMB_TO_TEXT_GAP)
-            ).coerceAtLeast(context.dp(48))
+            ).coerceAtLeast(context.dp(Spacing.S48))
+        val palette = OklchTheme.palette
         for (row in wheelSlots) {
-            (row.root.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                if (lp.height != rowH) {
-                    lp.height = rowH
-                    row.root.layoutParams = lp
-                }
-            }
             row.thumbContainer.setCornerRadius(thumbRadius)
             (row.thumbContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
                 if (lp.width != thumbW || lp.height != thumbH) {
@@ -1274,10 +1276,22 @@ class ChannelDrawer(
                     row.thumbContainer.layoutParams = lp
                 }
             }
+            if (selectOnTap) {
+                row.phonePlayingBg?.cornerRadius = cardRadiusPx
+                val updatedPressBg = pressFeedbackDrawable(
+                    context,
+                    palette,
+                    radiusDp = cardRadiusDp,
+                    verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+                )
+                val wasPress = row.root.background === row.phonePressBg
+                row.phonePressBg = updatedPressBg
+                if (wasPress) row.root.background = updatedPressBg
+            }
             row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 15.5f else 17.5f)
             val nameMin = row.nameView.lockCjkSingleLineMinHeight()
+            val titleMin = maxOf(nameMin, context.dp(PlayingBarsView.BARS_SIZE_DP))
             (row.nameView.parent as? View)?.let { titleRow ->
-                val titleMin = maxOf(nameMin, context.dp(PlayingBarsView.BARS_SIZE_DP))
                 if (titleRow.minimumHeight != titleMin) titleRow.minimumHeight = titleMin
             }
             row.nameView.setMaxWidthIfChanged(
@@ -1287,24 +1301,47 @@ class ChannelDrawer(
                 ),
             )
             row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 13f)
-            row.programView.lockCjkSingleLineMinHeight()
-            val programTopGap = context.dp(if (compact) COMPACT_PROGRAM_TOP_GAP_DP else Spacing.CHANNEL_TEXT_STACK_GAP)
+            val progMin = row.programView.lockCjkSingleLineMinHeight()
             (row.programView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
                 if (lp.topMargin != programTopGap) {
                     lp.topMargin = programTopGap
                     row.programView.layoutParams = lp
                 }
             }
-            // 纯数字起止时间不锁汉字行高，避免多余上下字框留白把三行文字撑出缩略图顶底线
+            // 纯数字起止时间不锁汉字行高，避免多余上下字框留白把三行文字撑出缩略图顶底线；但大字号模式需撑开行高防裁切
             row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 10.5f else 11.5f)
-            val timeTopGap = context.dp(if (compact) COMPACT_TIME_TOP_GAP_DP else TIME_TOP_GAP_DP)
             (row.timeView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
                 if (lp.topMargin != timeTopGap) {
                     lp.topMargin = timeTopGap
                     row.timeView.layoutParams = lp
                 }
             }
+            val timeFm = row.timeView.paint.fontMetricsInt
+            val timeH = (timeFm.descent - timeFm.ascent).coerceAtLeast(1)
+            val neededH = titleMin + programTopGap + progMin + timeTopGap + timeH + context.dp(Spacing.S16)
+            if (neededH > measuredRowH) measuredRowH = neededH
         }
+        effectiveRowHeightPx = measuredRowH
+        val rowH = rowHeightPx()
+        for (row in wheelSlots) {
+            (row.root.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.height != rowH) {
+                    lp.height = rowH
+                    row.root.layoutParams = lp
+                }
+            }
+        }
+        centerFocusFrame?.let { frame ->
+            (frame.background as? ContinuousRoundedDrawable)?.cornerRadius = cardRadiusPx
+            val targetH = (rowH - context.dp(Spacing.FOCUS_CARD_V_INSET)).coerceAtLeast(1)
+            (frame.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.height != targetH) {
+                    lp.height = targetH
+                    frame.layoutParams = lp
+                }
+            }
+        }
+        if (prevRowH > 0 && prevRowH != rowH) positionWheelSlots()
     }
 
     /** 把全部槽位以视口垂直正中为基准排布（用 translationY 定位，环形轮转槽位时零 requestLayout） */
@@ -2185,7 +2222,6 @@ class ChannelDrawer(
         private const val THUMB_COMPACT_H_DP = 50
         private const val THUMB_RADIUS_DP = 8
         private const val THUMB_COMPACT_RADIUS_DP = 6
-        private const val PHONE_ROW_CARD_V_INSET_DP = 3
         /** 文字栈光学行距：频道名↔节目名形成主次分组，节目名↔纯数字时间紧贴成组并与缩略图顶底齐平 */
         private const val COMPACT_PROGRAM_TOP_GAP_DP = 2
         private const val TIME_TOP_GAP_DP = 2

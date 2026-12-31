@@ -38,6 +38,9 @@ internal const val TV_FOCUS_RADIUS_DP = 14
 /** 电视端频道滚轮焦点卡片圆角：外圆角 20dp − 四边等距内边距 12dp = 8dp 缩略图圆角，严格同心 */
 internal const val CHANNEL_FOCUS_RADIUS_DP = 20
 
+/** 手机端列表行卡片上下内缩：与相邻行间保留 4dp 轻呼吸缝 */
+internal const val PHONE_ROW_CARD_V_INSET_DP = 2
+
 /** 可就地改色的局部文字 Span：切换主题或停靠插值时只改 [color] 并重绘，零 Spannable 重建开销。 */
 internal class DynamicColorSpan(var color: Int) : CharacterStyle(), UpdateAppearance {
     override fun updateDrawState(tp: TextPaint) {
@@ -287,7 +290,7 @@ internal fun phonePlayingCardDrawable(
     context: Context,
     palette: ThemePalette = OklchTheme.palette,
     radiusDp: Int = TV_FOCUS_RADIUS_DP,
-    verticalInsetDp: Int = 2,
+    verticalInsetDp: Int = PHONE_ROW_CARD_V_INSET_DP,
 ): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
     setGradientColors(
         Oklch.scaleAlpha(palette.tvFocusTop, 0.78f),

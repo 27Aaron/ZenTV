@@ -35,7 +35,6 @@ internal class LevelIndicator(context: Context) : View(context) {
 
     private val handler = Handler(Looper.getMainLooper())
     private val density = resources.displayMetrics.density
-    private fun dp(value: Int): Int = (value * density).roundToInt()
     private fun dpF(value: Float): Float = value * density
 
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -55,7 +54,8 @@ internal class LevelIndicator(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
 
-    private val pillStrokeW = dpF(0.8f).coerceAtLeast(1f)
+    /** 统一与全应用玻璃胶囊/卡片一致的 1px 细边，避免 3x 屏幕上偏粗到 2.4px */
+    private val pillStrokeW = 1f
     private val iconStrokeW = dpF(1.5f).coerceAtLeast(1.8f)
     private val sidePad = dpF(Spacing.HUD_SIDE_PAD.toFloat())
     private val iconR = dpF(ICON_SIZE_DP) / 2f
@@ -69,21 +69,23 @@ internal class LevelIndicator(context: Context) : View(context) {
     )
     private val valueSlotGap = valueSlotWidth + dpF(Spacing.HUD_INNER_GAP.toFloat())
     private val desiredWidthPx = maxOf(
-        dp(WIDTH_DP),
+        context.dp(WIDTH_DP),
         ceil(barLeft + dpF(MIN_BAR_WIDTH_DP) + valueSlotGap + sidePad).toInt(),
     )
     private val desiredHeightPx = maxOf(
-        dp(HEIGHT_DP),
+        context.dp(HEIGHT_DP),
         ceil(valuePaint.fontMetrics.descent - valuePaint.fontMetrics.ascent + dpF(Spacing.HUD_TEXT_V_BREATH.toFloat())).toInt(),
     )
 
     private val pill = RectF()
+    private val pillStrokeRect = RectF()
     private val barTrack = RectF()
     private val barFill = RectF()
     private val waveArc = RectF()
     /** 复用 Kubai 24×24 网格圆润喇叭机身路径，全应用保持同一圆角线条设计语言 */
     private val speakerPath: Path = KubaiPathParser.toAndroidPath(KubaiIcons.VOLUME_SPEAKER_PATH)
     private var pillRadius = 0f
+    private var pillStrokeRadius = 0f
     private var cy = 0f
     private var valueRight = 0f
     private var barWidth = 0f
@@ -105,8 +107,11 @@ internal class LevelIndicator(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        pill.set(pillStrokeW, pillStrokeW, w - pillStrokeW, h - pillStrokeW)
-        pillRadius = pill.height() / 2f
+        pill.set(0f, 0f, w.toFloat(), h.toFloat())
+        val strokeInset = pillStrokeW * 0.5f
+        pillStrokeRect.set(strokeInset, strokeInset, w - strokeInset, h - strokeInset)
+        pillRadius = h / 2f
+        pillStrokeRadius = (pillRadius - strokeInset).coerceAtLeast(0f)
         rebuildPillShader(h, OklchTheme.palette)
         cy = h / 2f
         valueRight = w - sidePad
@@ -141,7 +146,7 @@ internal class LevelIndicator(context: Context) : View(context) {
         canvas.drawRoundRect(pill, pillRadius, pillRadius, pillFillPaint)
         strokePaint.color = palette.hudPillStroke
         strokePaint.strokeWidth = pillStrokeW
-        canvas.drawRoundRect(pill, pillRadius, pillRadius, strokePaint)
+        canvas.drawRoundRect(pillStrokeRect, pillStrokeRadius, pillStrokeRadius, strokePaint)
 
         drawIcon(canvas, sidePad + iconR, cy, iconR, palette)
 
