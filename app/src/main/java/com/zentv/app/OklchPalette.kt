@@ -212,8 +212,8 @@ internal object Oklch {
  *
  * 所有颜色在单例构造时由 [Oklch.color] 一次性算出 `Int` 常量，绘制与滚动期零计算开销：
  * - 深色主题（[DARK]）：微冷曜石暗场（`H = 264°`）+ 明亮央视朱红（`H = 25.5°, L = 0.670`）；
- * - 浅色主题（[LIGHT]）：温润宣纸白抽屉（`H = 80°, L = 0.980`）+ 暖灰石停靠舞台（`L = 0.938`）+
- *   同相角沉稳朱红（`H = 25.5°, L = 0.525`），保证深浅双端品牌色零偏色且全达 WCAG AA。
+ * - 浅色主题（[LIGHT]）：柔润暖灰白抽屉（`H = 80°, L = 0.950`）+ 暖石停靠舞台（`L = 0.914`）+
+ *   纯白微浮雕焦点卡与同相角沉稳朱红（`H = 25.5°, L = 0.500`），保证深浅双端品牌色零偏色且全达高对比可读标准。
  */
 internal class ThemePalette(
     val isLight: Boolean,
@@ -245,6 +245,10 @@ internal class ThemePalette(
     val tvFocusBottom: Int,
     val tvFocusStrokeTop: Int,
     val tvFocusStrokeBottom: Int,
+    val phonePlayingTop: Int,
+    val phonePlayingBottom: Int,
+    val phonePlayingStrokeTop: Int,
+    val phonePlayingStrokeBottom: Int,
     val starOutline: Int,
     val dayArrowEnabled: Int,
     val dayArrowDisabled: Int,
@@ -279,6 +283,10 @@ internal class ThemePalette(
             val brand = ON_DARK_MEDIA_BRAND
             val textFocused = Oklch.color(0.990f, 0.002f, COOL_NEUTRAL_HUE)
             val tintLight = Oklch.color(0.970f, 0.003f, COOL_NEUTRAL_HUE)
+            val tvFocusTop = Oklch.withAlpha(tintLight, 0.145f)
+            val tvFocusBottom = Oklch.withAlpha(tintLight, 0.055f)
+            val tvFocusStrokeTop = Oklch.withAlpha(tintLight, 0.28f)
+            val tvFocusStrokeBottom = Oklch.withAlpha(tintLight, 0.07f)
             ThemePalette(
                 isLight = false,
                 brand = brand,
@@ -305,10 +313,14 @@ internal class ThemePalette(
                 textSection = Oklch.color(0.625f, 0.006f, COOL_NEUTRAL_HUE),
                 textDisabled = Oklch.color(0.495f, 0.005f, COOL_NEUTRAL_HUE),
                 pressFill = Oklch.withAlpha(Oklch.color(0.980f, 0.002f, COOL_NEUTRAL_HUE), 0.08f),
-                tvFocusTop = Oklch.withAlpha(tintLight, 0.145f),
-                tvFocusBottom = Oklch.withAlpha(tintLight, 0.055f),
-                tvFocusStrokeTop = Oklch.withAlpha(tintLight, 0.28f),
-                tvFocusStrokeBottom = Oklch.withAlpha(tintLight, 0.07f),
+                tvFocusTop = tvFocusTop,
+                tvFocusBottom = tvFocusBottom,
+                tvFocusStrokeTop = tvFocusStrokeTop,
+                tvFocusStrokeBottom = tvFocusStrokeBottom,
+                phonePlayingTop = Oklch.scaleAlpha(tvFocusTop, 0.78f),
+                phonePlayingBottom = Oklch.scaleAlpha(tvFocusBottom, 0.78f),
+                phonePlayingStrokeTop = Oklch.scaleAlpha(tvFocusStrokeTop, 0.80f),
+                phonePlayingStrokeBottom = Oklch.scaleAlpha(tvFocusStrokeBottom, 0.80f),
                 starOutline = Oklch.color(0.600f, 0.006f, COOL_NEUTRAL_HUE),
                 dayArrowEnabled = Oklch.withAlpha(textFocused, 0.80f),
                 dayArrowDisabled = Oklch.withAlpha(textFocused, 0.22f),
@@ -329,54 +341,58 @@ internal class ThemePalette(
         }
 
         val LIGHT: ThemePalette = run {
-            val brand = Oklch.color(0.525f, 0.205f, BRAND_HUE)
-            val textFocused = Oklch.color(0.165f, 0.008f, COOL_NEUTRAL_HUE)
-            val tintInk = Oklch.color(0.200f, 0.008f, COOL_NEUTRAL_HUE)
+            val brand = Oklch.color(0.500f, 0.200f, BRAND_HUE)
+            val textFocused = Oklch.color(0.125f, 0.006f, COOL_NEUTRAL_HUE)
+            val tintInk = Oklch.color(0.180f, 0.007f, COOL_NEUTRAL_HUE)
             ThemePalette(
                 isLight = true,
                 brand = brand,
-                brandSub = Oklch.color(0.550f, 0.150f, BRAND_HUE),
+                brandSub = Oklch.color(0.510f, 0.160f, BRAND_HUE),
                 onDarkMediaBrand = ON_DARK_MEDIA_BRAND,
-                brandGhostDocked = Oklch.withAlpha(brand, 0.26f),
+                brandGhostDocked = Oklch.withAlpha(brand, 0.36f),
                 brandGhostFullscreen = BRAND_GHOST_FULLSCREEN,
                 fullscreenBg = BLACK,
-                stageBg = Oklch.color(0.938f, 0.006f, WARM_PAPER_HUE),
-                drawerBg = Oklch.color(0.980f, 0.004f, WARM_PAPER_HUE),
+                stageBg = Oklch.color(0.914f, 0.007f, WARM_PAPER_HUE),
+                drawerBg = Oklch.color(0.950f, 0.005f, WARM_PAPER_HUE),
                 drawerDividerRgb = tintInk,
-                drawerDividerBaseAlpha = 0x20,
-                drawerDividerPeakAlpha = 0x66,
-                thumbPlaceholder = Oklch.color(0.910f, 0.007f, WARM_PAPER_HUE),
-                thumbBorder = Oklch.withAlpha(tintInk, 0.12f),
+                drawerDividerBaseAlpha = 0x38,
+                drawerDividerPeakAlpha = 0x80,
+                thumbPlaceholder = Oklch.color(0.870f, 0.007f, WARM_PAPER_HUE),
+                thumbBorder = Oklch.withAlpha(tintInk, 0.18f),
                 shrunkCoverBg = SHRUNK_COVER_BG,
                 coverSubtitle = COVER_SUBTITLE,
-                previewBorder = Oklch.withAlpha(tintInk, 0.15f),
+                previewBorder = Oklch.withAlpha(tintInk, 0.22f),
                 textFocused = textFocused,
-                textPrimary = Oklch.color(0.215f, 0.008f, COOL_NEUTRAL_HUE),
-                textOption = Oklch.color(0.275f, 0.008f, COOL_NEUTRAL_HUE),
-                textSecondary = Oklch.color(0.400f, 0.008f, COOL_NEUTRAL_HUE),
-                textMuted = Oklch.color(0.485f, 0.007f, COOL_NEUTRAL_HUE),
-                textSection = Oklch.color(0.535f, 0.007f, COOL_NEUTRAL_HUE),
-                textDisabled = Oklch.color(0.695f, 0.005f, COOL_NEUTRAL_HUE),
-                pressFill = Oklch.withAlpha(tintInk, 0.07f),
-                tvFocusTop = Oklch.color(1.0f, 0f, 0f, alpha = 0.92f),
-                tvFocusBottom = Oklch.color(0.990f, 0.002f, WARM_PAPER_HUE, alpha = 0.72f),
-                tvFocusStrokeTop = Oklch.withAlpha(tintInk, 0.09f),
-                tvFocusStrokeBottom = Oklch.withAlpha(tintInk, 0.17f),
-                starOutline = Oklch.color(0.560f, 0.007f, COOL_NEUTRAL_HUE),
-                dayArrowEnabled = Oklch.withAlpha(textFocused, 0.80f),
-                dayArrowDisabled = Oklch.withAlpha(textFocused, 0.22f),
-                hudPillTop = Oklch.color(0.985f, 0.004f, WARM_PAPER_HUE, alpha = 0.90f),
-                hudPillBottom = Oklch.color(0.945f, 0.006f, WARM_PAPER_HUE, alpha = 0.94f),
-                hudPillStroke = Oklch.withAlpha(tintInk, 0.15f),
-                hudText = Oklch.color(0.200f, 0.008f, COOL_NEUTRAL_HUE),
-                hudMutedText = Oklch.color(0.485f, 0.007f, COOL_NEUTRAL_HUE),
-                hudTrack = Oklch.withAlpha(tintInk, 0.14f),
+                textPrimary = Oklch.color(0.170f, 0.007f, COOL_NEUTRAL_HUE),
+                textOption = Oklch.color(0.225f, 0.007f, COOL_NEUTRAL_HUE),
+                textSecondary = Oklch.color(0.320f, 0.008f, COOL_NEUTRAL_HUE),
+                textMuted = Oklch.color(0.400f, 0.008f, COOL_NEUTRAL_HUE),
+                textSection = Oklch.color(0.445f, 0.008f, COOL_NEUTRAL_HUE),
+                textDisabled = Oklch.color(0.595f, 0.006f, COOL_NEUTRAL_HUE),
+                pressFill = Oklch.withAlpha(tintInk, 0.10f),
+                tvFocusTop = Oklch.color(1.0f, 0f, 0f),
+                tvFocusBottom = Oklch.color(0.986f, 0.003f, WARM_PAPER_HUE),
+                tvFocusStrokeTop = Oklch.withAlpha(tintInk, 0.18f),
+                tvFocusStrokeBottom = Oklch.withAlpha(tintInk, 0.30f),
+                phonePlayingTop = Oklch.color(1.0f, 0f, 0f),
+                phonePlayingBottom = Oklch.color(0.988f, 0.003f, WARM_PAPER_HUE),
+                phonePlayingStrokeTop = Oklch.withAlpha(tintInk, 0.16f),
+                phonePlayingStrokeBottom = Oklch.withAlpha(tintInk, 0.28f),
+                starOutline = Oklch.color(0.460f, 0.008f, COOL_NEUTRAL_HUE),
+                dayArrowEnabled = Oklch.withAlpha(textFocused, 0.85f),
+                dayArrowDisabled = Oklch.withAlpha(textFocused, 0.28f),
+                hudPillTop = Oklch.color(0.990f, 0.003f, WARM_PAPER_HUE, alpha = 0.94f),
+                hudPillBottom = Oklch.color(0.945f, 0.006f, WARM_PAPER_HUE, alpha = 0.96f),
+                hudPillStroke = Oklch.withAlpha(tintInk, 0.22f),
+                hudText = Oklch.color(0.175f, 0.007f, COOL_NEUTRAL_HUE),
+                hudMutedText = Oklch.color(0.405f, 0.008f, COOL_NEUTRAL_HUE),
+                hudTrack = Oklch.withAlpha(tintInk, 0.22f),
                 hudTextShadow = TRANSPARENT,
-                badgeFullFill = Oklch.color(0.975f, 0.004f, WARM_PAPER_HUE, alpha = 0.88f),
-                badgeDockedFill = Oklch.color(0.990f, 0.002f, WARM_PAPER_HUE),
-                badgeStroke = Oklch.withAlpha(tintInk, 0.14f),
-                badgeText = Oklch.color(0.250f, 0.008f, COOL_NEUTRAL_HUE),
-                trackDocked = Oklch.color(0.850f, 0.008f, WARM_PAPER_HUE),
+                badgeFullFill = Oklch.color(0.985f, 0.003f, WARM_PAPER_HUE, alpha = 0.90f),
+                badgeDockedFill = Oklch.color(1.0f, 0f, 0f),
+                badgeStroke = Oklch.withAlpha(tintInk, 0.24f),
+                badgeText = Oklch.color(0.195f, 0.007f, COOL_NEUTRAL_HUE),
+                trackDocked = Oklch.color(0.750f, 0.008f, WARM_PAPER_HUE),
                 trackFull = TRACK_FULL,
             )
         }

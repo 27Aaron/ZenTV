@@ -421,15 +421,8 @@ internal fun ContinuousRoundedDrawable.applyTvFocusTheme(palette: ThemePalette) 
 }
 
 internal fun ContinuousRoundedDrawable.applyPhonePlayingTheme(palette: ThemePalette) {
-    setGradientColors(
-        Oklch.scaleAlpha(palette.tvFocusTop, 0.78f),
-        Oklch.scaleAlpha(palette.tvFocusBottom, 0.78f),
-    )
-    setStrokeGradient(
-        1,
-        Oklch.scaleAlpha(palette.tvFocusStrokeTop, 0.80f),
-        Oklch.scaleAlpha(palette.tvFocusStrokeBottom, 0.80f),
-    )
+    setGradientColors(palette.phonePlayingTop, palette.phonePlayingBottom)
+    setStrokeGradient(1, palette.phonePlayingStrokeTop, palette.phonePlayingStrokeBottom)
 }
 
 internal fun ContinuousRoundedDrawable.applyHudPillTheme(palette: ThemePalette) {

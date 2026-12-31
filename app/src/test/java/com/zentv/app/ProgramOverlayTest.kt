@@ -521,12 +521,12 @@ class ProgramOverlayTest {
             assertTrue("visual gap must be symmetric: $visualLeft vs $visualRight", kotlin.math.abs(visualLeft - visualRight) <= 1)
         }
 
-        // 颜色插值：停靠态深/浅主题均取主字色 alpha 0x33，全屏态精确落到 0x47FFFFFF
+        // 颜色插值：深色停靠取主字色 alpha 0x33，浅色停靠加强至 alpha 0x57 以保持暖石舞台清晰度，全屏态精确落到 0x47FFFFFF
         val darkDocked = ProgramOverlay.computeHeaderDividerColor(ThemePalette.DARK, dockFraction = 0f)
         assertEquals(0x33, (darkDocked ushr 24) and 0xFF)
         assertEquals(ThemePalette.DARK.textPrimary and 0x00FFFFFF, darkDocked and 0x00FFFFFF)
         val lightDocked = ProgramOverlay.computeHeaderDividerColor(ThemePalette.LIGHT, dockFraction = 0f)
-        assertEquals(0x33, (lightDocked ushr 24) and 0xFF)
+        assertEquals(0x57, (lightDocked ushr 24) and 0xFF)
         assertEquals(ThemePalette.LIGHT.textPrimary and 0x00FFFFFF, lightDocked and 0x00FFFFFF)
         assertEquals(
             ProgramOverlay.FULLSCREEN_DIVIDER_COLOR,

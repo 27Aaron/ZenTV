@@ -127,6 +127,27 @@ class OklchPaletteTest {
                 11.0,
             )
         }
+
+        // 浅色主题高对比度与表面层次专项防退化：确保长辈远距清晰、选中卡/徽标/进度槽均不发虚
+        assertContrastAtLeast("LIGHT textPrimary on drawer", light.textPrimary, light.drawerBg, 14.0)
+        assertContrastAtLeast("LIGHT textPrimary on stage", light.textPrimary, light.stageBg, 14.0)
+        assertContrastAtLeast("LIGHT textSecondary on drawer", light.textSecondary, light.drawerBg, 9.5)
+        assertContrastAtLeast("LIGHT textSecondary on stage", light.textSecondary, light.stageBg, 9.0)
+        assertContrastAtLeast("LIGHT textMuted on drawer", light.textMuted, light.drawerBg, 7.0)
+        assertContrastAtLeast("LIGHT textMuted on stage", light.textMuted, light.stageBg, 6.5)
+        assertContrastAtLeast("LIGHT textSection on drawer", light.textSection, light.drawerBg, 6.0)
+        assertContrastAtLeast("LIGHT brand on drawer", light.brand, light.drawerBg, 5.2)
+        assertContrastAtLeast("LIGHT brand on stage", light.brand, light.stageBg, 5.0)
+        assertContrastAtLeast("LIGHT brand on tvFocusTop", light.brand, light.tvFocusTop, 6.0)
+        assertContrastAtLeast("LIGHT brand on phonePlayingTop", light.brand, light.phonePlayingTop, 6.0)
+        assertContrastAtLeast("LIGHT badgeText on badgeDockedFill", light.badgeText, light.badgeDockedFill, 15.0)
+        assertContrastAtLeast("LIGHT starOutline on drawer", light.starOutline, light.drawerBg, 5.5)
+        // 浅色表面分离度：纯白焦点/播放卡相对抽屉底、纯白徽标相对舞台底、停靠进度槽相对舞台底均须明确可辨
+        assertEquals("LIGHT tvFocusTop should be opaque", 0xFF, (light.tvFocusTop ushr 24) and 0xFF)
+        assertEquals("LIGHT phonePlayingTop should be opaque", 0xFF, (light.phonePlayingTop ushr 24) and 0xFF)
+        assertContrastAtLeast("LIGHT tvFocusTop vs drawerBg", light.tvFocusTop, light.drawerBg, 1.12)
+        assertContrastAtLeast("LIGHT badgeDockedFill vs stageBg", light.badgeDockedFill, light.stageBg, 1.25)
+        assertContrastAtLeast("LIGHT trackDocked vs stageBg", light.trackDocked, light.stageBg, 1.65)
     }
 
     @Test

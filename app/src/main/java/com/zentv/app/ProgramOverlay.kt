@@ -2651,6 +2651,7 @@ class ProgramOverlay(private val context: Context) {
         internal const val HEADER_DIVIDER_WIDTH_PX = 1
         private const val HEADER_DIVIDER_HEIGHT_RATIO = 0.60f
         private const val DOCKED_DIVIDER_ALPHA = 0.20f
+        private const val DOCKED_DIVIDER_ALPHA_LIGHT = 0.34f
         internal const val FULLSCREEN_DIVIDER_COLOR = 0x47FFFFFF
         internal const val PERSISTENT_IDLE_ALPHA = 0.85f
         private const val BADGE_TEXT_SP = 11.5f
@@ -2912,12 +2913,15 @@ class ProgramOverlay(private val context: Context) {
             clockVisible: Boolean,
         ): Int = if (speedVisible && clockVisible) View.VISIBLE else View.GONE
 
-        /** 顶栏分隔线颜色：停靠态取主字色 20%（alpha `0x33`），全屏视频上取 28% 白（`0x47FFFFFF`），过渡平滑插值。 */
+        /** 顶栏分隔线颜色：深色停靠取主字色 20%（alpha `0x33`），浅色停靠取主字色 34%（alpha `0x57`），全屏视频上取 28% 白（`0x47FFFFFF`）。 */
         internal fun computeHeaderDividerColor(
             palette: ThemePalette,
             dockFraction: Float,
         ): Int = Oklch.lerp(
-            Oklch.withAlpha(palette.textPrimary, DOCKED_DIVIDER_ALPHA),
+            Oklch.withAlpha(
+                palette.textPrimary,
+                if (palette.isLight) DOCKED_DIVIDER_ALPHA_LIGHT else DOCKED_DIVIDER_ALPHA,
+            ),
             FULLSCREEN_DIVIDER_COLOR,
             dockFraction,
         )
