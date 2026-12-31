@@ -332,7 +332,7 @@ class ProgramOverlayTest {
     }
 
     @Test
-    fun speedVerticalLayoutAlignsTopAndBottomInkFlushWithClockDigits() {
+    fun speedVerticalLayoutCentersOnClockInkAndPreservesRowGap() {
         // 典型手机度量：时钟墨迹 [10f, 45f]（capH = 35px），单行网速 topOffset = 14px、bottomOffset = 1px（rowCapH = 15px），minGap = 4.5px
         val (txBase, rxBase) = ProgramOverlay.computeSpeedVerticalLayout(
             clockInkTop = 10f,
@@ -341,50 +341,43 @@ class ProgramOverlayTest {
             rowBottomOffset = 1f,
             minGapPx = 4.5f,
         )
-        // 首行顶墨迹 = txBase - rowTopOffset == clockInkTop；次行底墨迹 = rxBase + rowBottomOffset == clockInkBottom
         assertEquals(10f, txBase - 14f, 1e-4f)
         assertEquals(45f, rxBase + 1f, 1e-4f)
-        // 两行净距 = (rxBase - 14f) - (txBase + 1f) = 5px >= minGapPx
         assertTrue((rxBase - 14f) - (txBase + 1f) >= 4.5f)
 
-        // 极小缩放导致双行 + 最小行距超出时钟字高时，按时钟中轴对称扩张守住最小行距
+        // 克制 15sp 时钟（capH ≈ 32px）配舒适 7.6sp 双行网速 + 1.8dp 行距时，按时钟中轴对称扩张守住行距
         val (txExpanded, rxExpanded) = ProgramOverlay.computeSpeedVerticalLayout(
             clockInkTop = 10f,
-            clockInkBottom = 34f,
-            rowTopOffset = 12f,
+            clockInkBottom = 42f,
+            rowTopOffset = 16f,
             rowBottomOffset = 0f,
-            minGapPx = 4f,
+            minGapPx = 5.4f,
         )
-        assertEquals(4f, (rxExpanded - 12f) - txExpanded, 1e-4f)
-        val midClock = (10f + 34f) * 0.5f
-        val midRows = ((txExpanded - 12f) + rxExpanded) * 0.5f
+        assertEquals(5.4f, (rxExpanded - 16f) - txExpanded, 1e-4f)
+        val midClock = (10f + 42f) * 0.5f
+        val midRows = ((txExpanded - 16f) + rxExpanded) * 0.5f
         assertEquals(midClock, midRows, 1e-4f)
     }
 
     @Test
-    fun rightHeaderPerRowArrowHugAndPersistenceMathHold() {
-        // 每行箭头紧贴本行实测字宽左缘 8px（3dp），1 位数上行与 3 位数下行各自零空洞
-        val rightX = 200f
-        val arrowGap = 8f
-        val arrowHalfW = 5f
-        val txArrowCx = ProgramOverlay.computeRowArrowCenterX(
-            rightX = rightX,
-            textWidth = 62f,
+    fun speedHorizontalColumnsAndPersistenceMathHold() {
+        // 固定右侧三角列 + 双行文字右对齐贴紧三角左缘 9.6px（3.2dp @3x），1 位数与 3 位数都零空洞且三角纵向齐平
+        val viewW = 160f
+        val endPad = 3f
+        val triW = 13f
+        val arrowGap = 9.6f
+        val cols = ProgramOverlay.computeSpeedHorizontalColumns(
+            viewWidthPx = viewW,
+            endPadPx = endPad,
+            triWidthPx = triW,
             arrowGapPx = arrowGap,
-            arrowHalfW = arrowHalfW,
         )
-        val rxArrowCx = ProgramOverlay.computeRowArrowCenterX(
-            rightX = rightX,
-            textWidth = 90f,
-            arrowGapPx = arrowGap,
-            arrowHalfW = arrowHalfW,
-        )
-        // 上行箭头右缘到 "2 KB/s" 左缘间距恰好 == arrowGap
-        assertEquals(arrowGap, (rightX - 62f) - (txArrowCx + arrowHalfW), 1e-4f)
-        // 下行箭头右缘到 "550 KB/s" 左缘间距恰好 == arrowGap
-        assertEquals(arrowGap, (rightX - 90f) - (rxArrowCx + arrowHalfW), 1e-4f)
-        // 上行较短时箭头随文字向右贴合，与下行箭头差值等于两行字宽差
-        assertEquals(28f, txArrowCx - rxArrowCx, 1e-4f)
+        // 三角右缘距视图右缘恰好 == endPad
+        assertEquals(endPad, viewW - (cols.triCenterX + triW * 0.5f), 1e-4f)
+        // 文字右缘距三角左缘恰好 == arrowGap
+        assertEquals(arrowGap, (cols.triCenterX - triW * 0.5f) - cols.textRightX, 1e-4f)
+        assertEquals(150.5f, cols.triCenterX, 1e-4f)
+        assertEquals(134.4f, cols.textRightX, 1e-4f)
 
         // 仅网速常显且时钟浮层档：浮层淡出到 0 时，网速右移距离 = 时钟宽 + 间距 + 速度 pad - 时钟 pad
         val slidePx = ProgramOverlay.computeSpeedSlideRightPx(
