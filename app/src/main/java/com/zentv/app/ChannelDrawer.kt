@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -823,7 +824,21 @@ class ChannelDrawer(
         emptyFavoritesIcon.setColor(palette.starOutline)
         emptyFavoritesLabel.setTextColor(palette.textMuted)
         for ((slotIndex, slot) in wheelSlots.withIndex()) {
-            if (selectOnTap) slot.root.background = pressFeedbackDrawable(context, palette)
+            if (selectOnTap) {
+                slot.phonePressBg = pressFeedbackDrawable(
+                    context,
+                    palette,
+                    radiusDp = TV_FOCUS_RADIUS_DP,
+                    verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+                )
+                slot.phonePlayingBg = phonePlayingCardDrawable(
+                    context,
+                    palette,
+                    radiusDp = TV_FOCUS_RADIUS_DP,
+                    verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+                )
+                slot.root.background = slot.phonePressBg
+            }
             slot.thumbContainer.setFillColor(palette.thumbPlaceholder)
             slot.thumbContainer.setStroke(1f, palette.thumbBorder)
             slot.playingBars.setColor(palette.brand)
@@ -1225,6 +1240,7 @@ class ChannelDrawer(
         applyTabDensity()
         val thumbW = context.dp(if (compact) THUMB_COMPACT_W_DP else THUMB_W_DP)
         val thumbH = context.dp(if (compact) THUMB_COMPACT_H_DP else THUMB_H_DP)
+        val thumbRadius = context.dp(if (compact) THUMB_COMPACT_RADIUS_DP else THUMB_RADIUS_DP).toFloat()
         val rowH = rowHeightPx()
         centerFocusFrame?.let { frame ->
             val targetH = (rowH - context.dp(Spacing.FOCUS_CARD_V_INSET)).coerceAtLeast(1)
@@ -1250,6 +1266,7 @@ class ChannelDrawer(
                     row.root.layoutParams = lp
                 }
             }
+            row.thumbContainer.setCornerRadius(thumbRadius)
             (row.thumbContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
                 if (lp.width != thumbW || lp.height != thumbH) {
                     lp.width = thumbW
@@ -1257,7 +1274,7 @@ class ChannelDrawer(
                     row.thumbContainer.layoutParams = lp
                 }
             }
-            row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 17.5f)
+            row.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 15.5f else 17.5f)
             val nameMin = row.nameView.lockCjkSingleLineMinHeight()
             (row.nameView.parent as? View)?.let { titleRow ->
                 val titleMin = maxOf(nameMin, context.dp(PlayingBarsView.BARS_SIZE_DP))
@@ -1269,7 +1286,7 @@ class ChannelDrawer(
                     hasStar = row.starView.visibility == View.VISIBLE,
                 ),
             )
-            row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12.5f else 13f)
+            row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 13f)
             row.programView.lockCjkSingleLineMinHeight()
             row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
             row.timeView.lockCjkSingleLineMinHeight()
@@ -1689,10 +1706,34 @@ class ChannelDrawer(
         row.programView.setTextColor(if (highlighted) palette.textOption else palette.textSecondary)
         row.timeView.setTextColor(if (highlighted) palette.textSecondary else palette.textMuted)
         row.progressBar.setFillColor(if (isPlaying) palette.onDarkMediaBrand else MINI_FILL_COLOR)
+        if (selectOnTap) {
+            val targetBg = if (isPlaying) row.phonePlayingBg else row.phonePressBg
+            if (row.root.background !== targetBg) row.root.background = targetBg
+        }
     }
 
     private fun createChannelRow(): ChannelRow {
         val palette = OklchTheme.palette
+        val phonePressBg = if (selectOnTap) {
+            pressFeedbackDrawable(
+                context,
+                palette,
+                radiusDp = TV_FOCUS_RADIUS_DP,
+                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+            )
+        } else {
+            null
+        }
+        val phonePlayingBg = if (selectOnTap) {
+            phonePlayingCardDrawable(
+                context,
+                palette,
+                radiusDp = TV_FOCUS_RADIUS_DP,
+                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+            )
+        } else {
+            null
+        }
         // 子视图（缩略图 / 文案列 / 收藏星）水平并排无重叠：关掉离屏 saveLayer 合成，
         // 避免电视端外围 6 行设 alpha = 0.72f 时每帧申请 6 个 FBO
         val rowRoot = object : LinearLayout(context) {
@@ -1705,7 +1746,7 @@ class ChannelDrawer(
             isClickable = true
             isFocusable = false
             setPadding(rowPaddingStartPx(), 0, rowPaddingEndPx(), 0)
-            if (selectOnTap) background = pressFeedbackDrawable(context, palette)
+            if (selectOnTap) background = phonePressBg
         }
 
         val thumbView = ImageView(context).apply {
@@ -1830,6 +1871,8 @@ class ChannelDrawer(
             programView,
             timeView,
             starView,
+            phonePressBg = phonePressBg,
+            phonePlayingBg = phonePlayingBg,
         )
         // 点击监听只在创建槽位时绑一次，读 row.boundChannel，滚动重绑零 lambda 分配
         rowRoot.setOnClickListener {
@@ -1964,6 +2007,8 @@ class ChannelDrawer(
         val programView: TextView,
         val timeView: TextView,
         val starView: FavoriteStarView,
+        var phonePressBg: Drawable? = null,
+        var phonePlayingBg: ContinuousRoundedDrawable? = null,
         var boundChannel: Channel? = null,
         var boundPid: String? = null,
         var boundProgramStartAt: Long = Long.MIN_VALUE,
@@ -2120,12 +2165,14 @@ class ChannelDrawer(
         private const val TV_OUTER_ROW_ALPHA = 0.72f
 
         private const val ROW_H_DP = 88
-        private const val ROW_COMPACT_H_DP = 66
+        private const val ROW_COMPACT_H_DP = 68
         private const val THUMB_W_DP = 100
         private const val THUMB_H_DP = 56
-        private const val THUMB_COMPACT_W_DP = 80
-        private const val THUMB_COMPACT_H_DP = 45
+        private const val THUMB_COMPACT_W_DP = 84
+        private const val THUMB_COMPACT_H_DP = 47
         private const val THUMB_RADIUS_DP = 8
+        private const val THUMB_COMPACT_RADIUS_DP = 6
+        private const val PHONE_ROW_CARD_V_INSET_DP = 2
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x38FFFFFF
         private const val MINI_FILL_COLOR = 0xD9FFFFFF.toInt()
@@ -2134,8 +2181,8 @@ class ChannelDrawer(
 
         private const val FAVORITE_GROUP = "收藏"
         private const val LONG_PRESS_FAVORITE_MS = 420L
-        private const val PHONE_STAR_SLOT_W_DP = 40
-        private const val PHONE_STAR_SLOT_H_DP = 40
+        private const val PHONE_STAR_SLOT_W_DP = 36
+        private const val PHONE_STAR_SLOT_H_DP = 36
         private const val TV_STAR_SLOT_W_DP = 24
         private const val TV_STAR_SLOT_H_DP = 24
         private const val STAR_ICON_DP = 20f

@@ -101,8 +101,12 @@ internal class EdgeDrawerPanel(
         return super.dispatchTouchEvent(ev)
     }
 
-    fun isCompactPanel(): Boolean =
-        isCompactWidth(computePanelWidth(), outerCutoutPx, context.dp(COMPACT_PANEL_THRESHOLD_DP))
+    fun isCompactPanel(): Boolean {
+        val widthCompact = isCompactWidth(computePanelWidth(), outerCutoutPx, context.dp(COMPACT_PANEL_THRESHOLD_DP))
+        if (widthCompact || isTvDevice) return widthCompact
+        val viewportH = (height.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels) - cutoutTop - cutoutBottom
+        return viewportH < context.dp(COMPACT_SCREEN_HEIGHT_THRESHOLD_DP)
+    }
 
     /** 贴屏幕外缘的挖孔/刘海安全区（不改 [panelWidth]，避免影响停靠预览与浮层定位）；变化时返回 true */
     fun setEdgeCutoutInsets(outer: Int, top: Int, bottom: Int): Boolean {
@@ -524,6 +528,8 @@ internal class EdgeDrawerPanel(
         private const val TV_PANEL_WIDTH_RATIO = 0.382f
         private const val MIN_PANEL_WIDTH_DP = 216
         private const val COMPACT_PANEL_THRESHOLD_DP = 310
+        /** 非电视设备横屏可用高度低于 460dp（典型 20:9 手机 ~360–430dp）自动进紧凑密度，平板与 TV 不受影响 */
+        private const val COMPACT_SCREEN_HEIGHT_THRESHOLD_DP = 460
         /** 横滑收起：纵向位移是横向的 1.5 倍以上就归内部滚轮/列表，不拦 */
         private const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */

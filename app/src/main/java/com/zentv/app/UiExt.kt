@@ -257,10 +257,14 @@ internal fun roundedFill(color: Int, radiusPx: Float): ContinuousRoundedDrawable
 internal fun pressFeedbackDrawable(
     context: Context,
     palette: ThemePalette = OklchTheme.palette,
+    radiusDp: Int = Spacing.S8,
+    verticalInsetDp: Int = 0,
 ): StateListDrawable = StateListDrawable().apply {
     addState(
         intArrayOf(android.R.attr.state_pressed),
-        roundedFill(palette.pressFill, context.dp(Spacing.S8).toFloat()),
+        roundedFill(palette.pressFill, context.dp(radiusDp).toFloat()).apply {
+            verticalInsetPx = context.dp(verticalInsetDp)
+        },
     )
     addState(
         intArrayOf(),
@@ -276,6 +280,26 @@ internal fun tvFocusCardDrawable(
     setGradientColors(palette.tvFocusTop, palette.tvFocusBottom)
     cornerRadius = context.dp(radiusDp).toFloat()
     setStrokeGradient(1, palette.tvFocusStrokeTop, palette.tvFocusStrokeBottom)
+}
+
+/** 手机端正在播放频道行的轻盈玻璃高亮卡：同款顶光连续圆角，克制不抢主画面 */
+internal fun phonePlayingCardDrawable(
+    context: Context,
+    palette: ThemePalette = OklchTheme.palette,
+    radiusDp: Int = TV_FOCUS_RADIUS_DP,
+    verticalInsetDp: Int = 2,
+): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
+    setGradientColors(
+        Oklch.scaleAlpha(palette.tvFocusTop, 0.78f),
+        Oklch.scaleAlpha(palette.tvFocusBottom, 0.78f),
+    )
+    cornerRadius = context.dp(radiusDp).toFloat()
+    verticalInsetPx = context.dp(verticalInsetDp)
+    setStrokeGradient(
+        1,
+        Oklch.scaleAlpha(palette.tvFocusStrokeTop, 0.80f),
+        Oklch.scaleAlpha(palette.tvFocusStrokeBottom, 0.80f),
+    )
 }
 
 internal fun hudPillDrawable(

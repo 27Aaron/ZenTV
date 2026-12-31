@@ -277,7 +277,9 @@ internal class PreviewBoundsController(
         val topReserve = context.dp(
             if (isTvDevice) Spacing.STAGE_VIDEO_TOP_RESERVE_TV else Spacing.STAGE_VIDEO_TOP_RESERVE_PHONE,
         ) + cutoutTop
-        val bottomReserve = context.dp(Spacing.STAGE_VIDEO_BOTTOM_RESERVE) + cutoutBottom
+        val bottomReserve = context.dp(
+            if (isTvDevice) Spacing.STAGE_VIDEO_BOTTOM_RESERVE_TV else Spacing.STAGE_VIDEO_BOTTOM_RESERVE_PHONE,
+        ) + cutoutBottom
         return PlayerActivity.computeShrunkVideoRect(
             totalWidth = totalW,
             totalHeight = totalH,

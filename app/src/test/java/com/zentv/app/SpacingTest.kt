@@ -23,10 +23,13 @@ class SpacingTest {
             "S32" to Spacing.S32,
             "S36" to Spacing.S36,
             "S40" to Spacing.S40,
+            "S44" to Spacing.S44,
             "S48" to Spacing.S48,
             "S52" to Spacing.S52,
             "S56" to Spacing.S56,
             "S72" to Spacing.S72,
+            "S80" to Spacing.S80,
+            "S84" to Spacing.S84,
             "S96" to Spacing.S96,
             "S104" to Spacing.S104,
             "S108" to Spacing.S108,
@@ -52,11 +55,13 @@ class SpacingTest {
             "STAGE_DOCKED_OUTER_TV" to Spacing.STAGE_DOCKED_OUTER_TV,
             "OVERLAY_DOCKED_TOP_PHONE" to Spacing.OVERLAY_DOCKED_TOP_PHONE,
             "OVERLAY_DOCKED_TOP_TV" to Spacing.OVERLAY_DOCKED_TOP_TV,
-            "OVERLAY_DOCKED_BOTTOM" to Spacing.OVERLAY_DOCKED_BOTTOM,
+            "OVERLAY_DOCKED_BOTTOM_PHONE" to Spacing.OVERLAY_DOCKED_BOTTOM_PHONE,
+            "OVERLAY_DOCKED_BOTTOM_TV" to Spacing.OVERLAY_DOCKED_BOTTOM_TV,
             "OVERLAY_DOCKED_SCRIM_EDGE" to Spacing.OVERLAY_DOCKED_SCRIM_EDGE,
             "STAGE_VIDEO_TOP_RESERVE_PHONE" to Spacing.STAGE_VIDEO_TOP_RESERVE_PHONE,
             "STAGE_VIDEO_TOP_RESERVE_TV" to Spacing.STAGE_VIDEO_TOP_RESERVE_TV,
-            "STAGE_VIDEO_BOTTOM_RESERVE" to Spacing.STAGE_VIDEO_BOTTOM_RESERVE,
+            "STAGE_VIDEO_BOTTOM_RESERVE_PHONE" to Spacing.STAGE_VIDEO_BOTTOM_RESERVE_PHONE,
+            "STAGE_VIDEO_BOTTOM_RESERVE_TV" to Spacing.STAGE_VIDEO_BOTTOM_RESERVE_TV,
             // 信息浮层内部嵌套层级
             "BADGE_DOT_GAP" to Spacing.BADGE_DOT_GAP,
             "BADGE_H_PAD" to Spacing.BADGE_H_PAD,
@@ -284,10 +289,10 @@ class SpacingTest {
         assertEqualTokens("TV docked top baseline", Spacing.PANEL_TOP_TV, Spacing.OVERLAY_DOCKED_TOP_TV)
         assertEqualTokens(
             "phone docked bottom baseline",
-            Spacing.OVERLAY_DOCKED_BOTTOM,
+            Spacing.OVERLAY_DOCKED_BOTTOM_PHONE,
             sum(Spacing.PANEL_BOTTOM_PHONE, Spacing.SETTINGS_FOOTER_BOTTOM_PHONE),
         )
-        assertEqualTokens("TV docked bottom baseline", Spacing.OVERLAY_DOCKED_BOTTOM, Spacing.PANEL_BOTTOM_TV)
+        assertEqualTokens("TV docked bottom baseline", Spacing.OVERLAY_DOCKED_BOTTOM_TV, Spacing.PANEL_BOTTOM_TV)
 
         // 左/右列表与设置页水平阅读线及右侧操作按钮共用 FOCUS_CARD_H_PAD（12dp）
         assertEqualTokens("drawer TV row vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.CHANNEL_ROW_H_PAD_TV)
@@ -296,8 +301,16 @@ class SpacingTest {
         assertEqualTokens("guide action vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.GUIDE_HEADER_ACTION_H_PAD)
 
         // 停靠态提示胶囊浮起高度必须严格高于底栏视频预留区
-        assertStrictlyIncreasing("phone docked card above reserve", Spacing.STAGE_VIDEO_BOTTOM_RESERVE, Spacing.CARD_BOTTOM_DOCKED_PHONE)
-        assertStrictlyIncreasing("TV docked card above reserve", Spacing.STAGE_VIDEO_BOTTOM_RESERVE, Spacing.CARD_BOTTOM_DOCKED_TV)
+        assertStrictlyIncreasing(
+            "phone docked card above reserve",
+            Spacing.STAGE_VIDEO_BOTTOM_RESERVE_PHONE,
+            Spacing.CARD_BOTTOM_DOCKED_PHONE,
+        )
+        assertStrictlyIncreasing(
+            "TV docked card above reserve",
+            Spacing.STAGE_VIDEO_BOTTOM_RESERVE_TV,
+            Spacing.CARD_BOTTOM_DOCKED_TV,
+        )
 
         // 手机顶栏 MultiTouchDelegate 水平扩展热区两倍不超出相邻按钮间距，避免误触抢点
         assertLessOrEqual(
@@ -319,7 +332,7 @@ class SpacingTest {
             leftPadding = Spacing.STAGE_DOCKED_INNER_PHONE,
             rightPadding = Spacing.STAGE_DOCKED_OUTER_PHONE,
             topReserved = Spacing.STAGE_VIDEO_TOP_RESERVE_PHONE,
-            bottomReserved = Spacing.STAGE_VIDEO_BOTTOM_RESERVE,
+            bottomReserved = Spacing.STAGE_VIDEO_BOTTOM_RESERVE_PHONE,
             aspectRatio = 16f / 9f,
         )
         assertNotNull(rect)

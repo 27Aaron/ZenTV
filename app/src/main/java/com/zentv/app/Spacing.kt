@@ -29,10 +29,13 @@ internal object Spacing {
     const val S32 = 32
     const val S36 = 36
     const val S40 = 40
+    const val S44 = 44
     const val S48 = 48
     const val S52 = 52
     const val S56 = 56
     const val S72 = 72
+    const val S80 = 80
+    const val S84 = 84
     const val S96 = 96
     const val S104 = 104
     const val S108 = 108
@@ -59,12 +62,12 @@ internal object Spacing {
     /** 焦点卡片与列表行统一水平内边距（左选台栏 / 设置页 / 右回看节目单共用，跨面板 12dp 阅读线齐平） */
     const val FOCUS_CARD_H_PAD = S12
 
-    /** 抽屉左右对称留白与顶缘等距（手机 16dp，电视 20dp），与舞台内侧跨分隔线镜像对称 */
+    /** 抽屉左右对称留白（手机 16dp，电视 20dp），与舞台内侧跨分隔线镜像对称；手机横屏较矮，顶底留白相应收紧 */
     const val PANEL_H_PHONE = S16
     const val PANEL_H_TV = S20
-    const val PANEL_TOP_PHONE = S16
+    const val PANEL_TOP_PHONE = S12
     const val PANEL_TOP_TV = S20
-    const val PANEL_BOTTOM_PHONE = S8
+    const val PANEL_BOTTOM_PHONE = S4
     const val PANEL_BOTTOM_TV = S16
 
     /** 停靠态缩小视频与停靠浮层共用水平边距：外缘（贴屏幕边）严格大于内侧（贴面板 1px 分隔线） */
@@ -73,16 +76,18 @@ internal object Spacing {
     const val STAGE_DOCKED_OUTER_PHONE = S20
     const val STAGE_DOCKED_OUTER_TV = S24
 
-    /** 停靠浮层上下外边距：顶部与抽屉顶缘对齐（16/20dp），底部双端统一 16dp 与设置页版本号基线对齐 */
-    const val OVERLAY_DOCKED_TOP_PHONE = S16
+    /** 停靠浮层上下外边距：顶缘与抽屉顶缘对齐（手机 12dp / 电视 20dp），底缘与设置页版本号基线对齐（12 / 16dp） */
+    const val OVERLAY_DOCKED_TOP_PHONE = S12
     const val OVERLAY_DOCKED_TOP_TV = S20
-    const val OVERLAY_DOCKED_BOTTOM = S16
+    const val OVERLAY_DOCKED_BOTTOM_PHONE = S12
+    const val OVERLAY_DOCKED_BOTTOM_TV = S16
     const val OVERLAY_DOCKED_SCRIM_EDGE = S4
 
-    /** 停靠缩小视频上下预留区：完整避让停靠顶栏（42/46dp）与停靠底栏（90dp）并留出净空 */
-    const val STAGE_VIDEO_TOP_RESERVE_PHONE = S52
+    /** 停靠缩小视频上下预留区：电视 56/96dp，手机横屏按矮屏紧凑字号收至 44/80dp 释放视频画面 */
+    const val STAGE_VIDEO_TOP_RESERVE_PHONE = S44
     const val STAGE_VIDEO_TOP_RESERVE_TV = S56
-    const val STAGE_VIDEO_BOTTOM_RESERVE = S96
+    const val STAGE_VIDEO_BOTTOM_RESERVE_PHONE = S80
+    const val STAGE_VIDEO_BOTTOM_RESERVE_TV = S96
 
     // ---------- 信息浮层内部嵌套层级（ProgramOverlay / ProgramOverlayViews） ----------
 
@@ -115,19 +120,19 @@ internal object Spacing {
 
     // ---------- 左侧选台栏与频道滚轮（ChannelDrawer / PlayingBarsView） ----------
 
-    /** 顶部分组标签栏内边距与底部短底杠定位（保证双端文字到底杠视觉间距一致） */
+    /** 顶部分组标签栏内边距与底部短底杠定位（保证双端文字到底杠视觉间距一致，手机横屏不再多占纵高） */
     const val TAB_TOP_PAD_TV = S4
     const val TAB_BOTTOM_PAD_TV = S12
     const val TAB_INDICATOR_BOTTOM_TV = S4
-    const val TAB_TOP_PAD_PHONE = S8
-    const val TAB_BOTTOM_PAD_PHONE = S16
-    const val TAB_INDICATOR_BOTTOM_PHONE = S8
+    const val TAB_TOP_PAD_PHONE = S4
+    const val TAB_BOTTOM_PAD_PHONE = S12
+    const val TAB_INDICATOR_BOTTOM_PHONE = S4
     const val TAB_BAR_BOTTOM_GAP = S8
 
-    /** 频道滚轮行嵌套：行内文案堆叠 4dp < 音浪间距 8dp < 焦点卡四边内距 / 缩略图↔文案 12dp < 抽屉左右留白 16/20dp */
+    /** 频道滚轮行嵌套：行内文案堆叠 4dp < 音浪/手机行内距 8dp < 电视焦点卡四边内距 / 缩略图↔文案 12dp < 抽屉左右留白 16/20dp */
     const val FOCUS_CARD_V_INSET = S8
     const val CHANNEL_ROW_H_PAD_TV = FOCUS_CARD_H_PAD
-    const val CHANNEL_ROW_START_PAD_PHONE = S4
+    const val CHANNEL_ROW_START_PAD_PHONE = S8
     const val CHANNEL_THUMB_TO_TEXT_GAP = S12
     const val PLAYING_BARS_GAP = S8
     const val CHANNEL_TEXT_STACK_GAP = S4
@@ -171,7 +176,7 @@ internal object Spacing {
     const val GUIDE_HEADER_TOP_TV = S4
     const val GUIDE_HEADER_BOTTOM = S4
     const val GUIDE_HEADER_ACTION_H_PAD = FOCUS_CARD_H_PAD
-    const val GUIDE_HEADER_ACTION_V_PAD = S8
+    const val GUIDE_HEADER_ACTION_V_PAD = S4
     const val GUIDE_DAY_BAR_TOP_TV = S4
     const val GUIDE_DAY_BAR_BOTTOM_TV = S8
     const val GUIDE_DAY_BAR_BOTTOM_PHONE = S4
@@ -212,7 +217,7 @@ internal object Spacing {
     const val PILL_ICON_GAP = S8
     const val PILL_RADIUS = S24
     const val CARD_BOTTOM_FULL = S40
-    const val CARD_BOTTOM_DOCKED_PHONE = S104
+    const val CARD_BOTTOM_DOCKED_PHONE = S84
     const val CARD_BOTTOM_DOCKED_TV = S108
     const val CARD_SAFE_H_MARGIN = S16
     const val TOUCH_GUIDE_SAFE_H_MARGIN = S24

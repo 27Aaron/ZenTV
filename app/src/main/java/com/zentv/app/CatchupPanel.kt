@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.SpannedString
@@ -103,6 +104,8 @@ internal class CatchupPanel(
     private class RowHolder(
         val root: LinearLayout,
         val focusBg: ContinuousRoundedDrawable?,
+        var phonePressBg: Drawable?,
+        var phoneActiveBg: ContinuousRoundedDrawable?,
         val timeView: TextView,
         val titleView: TextView,
         val playingBars: PlayingBarsView,
@@ -1104,7 +1107,21 @@ internal class CatchupPanel(
             focusBg.setStrokeGradient(1, palette.tvFocusStrokeTop, palette.tvFocusStrokeBottom)
             focusBg.alpha = prevAlpha
         } else {
-            holder.root.background = pressFeedbackDrawable(context, palette)
+            val pressBg = pressFeedbackDrawable(
+                context,
+                palette,
+                radiusDp = TV_FOCUS_RADIUS_DP,
+                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+            )
+            val activeBg = phonePlayingCardDrawable(
+                context,
+                palette,
+                radiusDp = TV_FOCUS_RADIUS_DP,
+                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+            )
+            holder.phonePressBg = pressBg
+            holder.phoneActiveBg = activeBg
+            holder.root.background = if (holder.boundRow?.active == true) activeBg else pressBg
         }
     }
 
@@ -1112,11 +1129,15 @@ internal class CatchupPanel(
      * 清晰区分「遥控器当前焦点」与「正在播放/回看」两层状态：
      * - 电视：焦点行统一使用圆角焦点框 + 粗体；正在播/回看行用品牌红文字 + 音浪，
      *   与选台滚轮、设置页保持完全一致的语义秩序；
-     * - 手机：没有遥控光标，正在看的行红字加粗 + 音浪，其余主字 / 弱化灰。
+     * - 手机：没有遥控光标，正在看的行用轻盈顶光玻璃卡片 + 红字加粗 + 音浪，其余主字 / 弱化灰。
      */
     private fun applyRowStyle(holder: RowHolder, row: ProgramRow, focused: Boolean) {
         val palette = OklchTheme.palette
         holder.focusBg?.alpha = if (focused) 255 else 0
+        if (selectOnTap) {
+            val targetBg = if (row.active) holder.phoneActiveBg else holder.phonePressBg
+            if (holder.root.background !== targetBg) holder.root.background = targetBg
+        }
 
         val bold = if (selectOnTap) row.active || row.isLiveRow else focused || row.isLiveRow
         val titleColor = when {
@@ -1295,6 +1316,26 @@ internal class CatchupPanel(
         val vPad = context.dp(if (compact) Spacing.GUIDE_ROW_V_PAD_COMPACT else Spacing.GUIDE_ROW_V_PAD)
         val timeWidth = timeColWidthPx()
         val focusBg = if (selectOnTap) null else tvFocusCardDrawable(context, palette).apply { alpha = 0 }
+        val phonePressBg = if (selectOnTap) {
+            pressFeedbackDrawable(
+                context,
+                palette,
+                radiusDp = TV_FOCUS_RADIUS_DP,
+                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+            )
+        } else {
+            null
+        }
+        val phoneActiveBg = if (selectOnTap) {
+            phonePlayingCardDrawable(
+                context,
+                palette,
+                radiusDp = TV_FOCUS_RADIUS_DP,
+                verticalInsetDp = PHONE_ROW_CARD_V_INSET_DP,
+            )
+        } else {
+            null
+        }
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1306,7 +1347,7 @@ internal class CatchupPanel(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
             setPadding(context.dp(Spacing.GUIDE_ROW_H_PAD), vPad, context.dp(Spacing.GUIDE_ROW_H_PAD), vPad)
-            background = focusBg ?: pressFeedbackDrawable(context, palette)
+            background = focusBg ?: phonePressBg
             attachTouchPressScale(0.97f)
             addView(timeView, LinearLayout.LayoutParams(timeWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(
@@ -1336,6 +1377,8 @@ internal class CatchupPanel(
         val holder = RowHolder(
             root = rowRoot,
             focusBg = focusBg,
+            phonePressBg = phonePressBg,
+            phoneActiveBg = phoneActiveBg,
             timeView = timeView,
             titleView = titleView,
             playingBars = playingBars,
@@ -1398,10 +1441,11 @@ internal class CatchupPanel(
         private const val COMPACT_TIME_TEXT_SP = 12f
         private const val TITLE_TEXT_SP = 15.5f
         private const val TV_TITLE_TEXT_SP = 16.5f
-        private const val COMPACT_TITLE_TEXT_SP = 14.5f
+        private const val COMPACT_TITLE_TEXT_SP = 14f
         private const val STATUS_TEXT_SP = 11.5f
         private const val TV_STATUS_TEXT_SP = 12.5f
         private const val COMPACT_STATUS_TEXT_SP = 11f
+        private const val PHONE_ROW_CARD_V_INSET_DP = 1
         private const val TIME_COL_WIDTH_DP = 44
         private const val TV_TIME_COL_WIDTH_DP = 48
         private const val COMPACT_TIME_COL_WIDTH_DP = 40

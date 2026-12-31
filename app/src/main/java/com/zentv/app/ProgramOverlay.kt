@@ -64,6 +64,15 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
+    private val isTvDevice: Boolean = context.isTv()
+    private val clockTextSp: Float = if (isTvDevice) CLOCK_TEXT_SP else PHONE_CLOCK_TEXT_SP
+    private val badgeTextSp: Float = if (isTvDevice) BADGE_TEXT_SP else PHONE_BADGE_TEXT_SP
+    private val badgeHeightDp: Int = if (isTvDevice) BADGE_HEIGHT_DP else PHONE_BADGE_HEIGHT_DP
+    private val programTextSp: Float = if (isTvDevice) PROGRAM_TEXT_SP else PHONE_PROGRAM_TEXT_SP
+    private val timeTextSp: Float = if (isTvDevice) TIME_TEXT_SP else PHONE_TIME_TEXT_SP
+    private val nextTextSp: Float = if (isTvDevice) NEXT_TEXT_SP else PHONE_NEXT_TEXT_SP
+    private val subRowMinHeightDp: Int = if (isTvDevice) SUB_ROW_MIN_HEIGHT_DP else PHONE_SUB_ROW_MIN_HEIGHT_DP
+
     private val qualityBadgeBackground = createBadgeBackground()
     private val statusBadgeBackground = createBadgeBackground()
     private val liveActionBackground = createBadgeBackground()
@@ -93,7 +102,7 @@ class ProgramOverlay(private val context: Context) {
     private val topScrim = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
     private val bottomScrim = FeatheredScrimDrawable(BOTTOM_SCRIM_COLORS, SCRIM_STOPS, topToBottom = false)
     private val channelNameView: TextView = context.singleLineText(
-        CHANNEL_TEXT_SP,
+        clockTextSp,
         FULLSCREEN_PRIMARY,
         ellipsizeEnd = true,
     ).apply {
@@ -102,7 +111,7 @@ class ProgramOverlay(private val context: Context) {
         // 中文字体 ascent 顶留白大于底留白，按实测字面中心上提微调，与右侧几何居中的画质胶囊严格同轴
         translationY = -cjkInkCenterOffsetPx()
     }
-    private val qualityBadgeView: TextView = context.singleLineText(BADGE_TEXT_SP, OklchTheme.palette.badgeText).apply {
+    private val qualityBadgeView: TextView = context.singleLineText(badgeTextSp, OklchTheme.palette.badgeText).apply {
         gravity = Gravity.CENTER
         setPadding(context.dp(Spacing.BADGE_H_PAD), 0, context.dp(Spacing.BADGE_H_PAD), 0)
         background = qualityBadgeBackground
@@ -115,7 +124,7 @@ class ProgramOverlay(private val context: Context) {
         }
         visibility = View.GONE
     }
-    private val statusLabelView: TextView = context.singleLineText(BADGE_TEXT_SP, OklchTheme.palette.badgeText).apply {
+    private val statusLabelView: TextView = context.singleLineText(badgeTextSp, OklchTheme.palette.badgeText).apply {
         gravity = Gravity.CENTER
     }
     private val statusBadgeView: LinearLayout = LinearLayout(context).apply {
@@ -186,7 +195,6 @@ class ProgramOverlay(private val context: Context) {
     private var lastSeekEffectiveSec: Long = Long.MIN_VALUE
     private var seekSnappedToLive: Boolean = false
     private var seekLabelCache: CharSequence = ""
-    private val isTvDevice: Boolean = context.isTv()
 
     /** 避免 15 秒刷新 / 拖动期间对未变化的文案重复排版与 setText */
     private var renderedChannelName: String? = null
@@ -391,7 +399,7 @@ class ProgramOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
             clipChildren = false
-            val badgeHeight = context.dp(BADGE_HEIGHT_DP)
+            val badgeHeight = context.dp(badgeHeightDp)
             addView(
                 channelTrigger,
                 LinearLayout.LayoutParams(
@@ -423,13 +431,13 @@ class ProgramOverlay(private val context: Context) {
         // 紧贴时钟左侧；预留常规带宽防速率每秒跳动时箭头左右晃动
         speedView = NetSpeedView(
             context = context,
-            clockSp = CLOCK_TEXT_SP,
+            clockSp = clockTextSp,
             speedSp = if (isTvDevice) TV_SPEED_TEXT_SP else PHONE_SPEED_TEXT_SP,
         ).apply {
             visibility = View.GONE
         }
 
-        clockView = OutlinedClockTextView(context, CLOCK_TEXT_SP).apply {
+        clockView = OutlinedClockTextView(context, clockTextSp).apply {
             addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
                 if (right - left != oldRight - oldLeft &&
                     speedPersistent &&
@@ -445,7 +453,7 @@ class ProgramOverlay(private val context: Context) {
         // 与中英/中文台名（如 CGTN 法语频道/北京卫视）或右侧时钟网速显隐切换时整行纵向跳动
         leftHeader.minimumHeight = maxOf(
             channelTriggerMinHeight,
-            context.dp(BADGE_HEIGHT_DP),
+            context.dp(badgeHeightDp),
             speedView.fixedHeightPx,
             clockView.cjkSingleLineHeight(),
         )
@@ -525,12 +533,12 @@ class ProgramOverlay(private val context: Context) {
         }
 
         // ---- 底部柔和羽化遮罩：当前节目 + 起止时间、进度条、下一档 ----
-        programTitleView = context.singleLineText(PROGRAM_TEXT_SP, FULLSCREEN_PRIMARY, ellipsizeEnd = true).apply {
+        programTitleView = context.singleLineText(programTextSp, FULLSCREEN_PRIMARY, ellipsizeEnd = true).apply {
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             lockCjkSingleLineMinHeight()
         }
 
-        programTimeView = context.singleLineText(TIME_TEXT_SP, FULLSCREEN_SECONDARY).apply {
+        programTimeView = context.singleLineText(timeTextSp, FULLSCREEN_SECONDARY).apply {
             fontFeatureSettings = "tnum"
             // 纯数字时间段无下伸部，微调 +1dp 视觉下沉与左侧中文节目名光学居中齐平
             translationY = context.resources.displayMetrics.density
@@ -565,7 +573,7 @@ class ProgramOverlay(private val context: Context) {
             setOnTouchListener { v, ev -> handleBarTouch(v, ev) }
         }
 
-        seekLabelView = context.singleLineText(NEXT_TEXT_SP, FULLSCREEN_SECONDARY, ellipsizeEnd = true).apply {
+        seekLabelView = context.singleLineText(nextTextSp, FULLSCREEN_SECONDARY, ellipsizeEnd = true).apply {
             fontFeatureSettings = "tnum"
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             lockCjkSingleLineMinHeight()
@@ -573,7 +581,7 @@ class ProgramOverlay(private val context: Context) {
         }
 
         liveActionView = context.singleLineText(
-            if (isTvDevice) LIVE_HINT_TV_SP else BADGE_TEXT_SP,
+            if (isTvDevice) LIVE_HINT_TV_SP else badgeTextSp,
             if (isTvDevice) FULLSCREEN_MUTED else OklchTheme.palette.badgeText,
         ).apply {
             text = if (isTvDevice) LIVE_HINT_TV else LIVE_ACTION_TOUCH
@@ -592,7 +600,7 @@ class ProgramOverlay(private val context: Context) {
             }
         }
 
-        nextProgramView = context.singleLineText(NEXT_TEXT_SP, FULLSCREEN_SECONDARY, ellipsizeEnd = true).apply {
+        nextProgramView = context.singleLineText(nextTextSp, FULLSCREEN_SECONDARY, ellipsizeEnd = true).apply {
             minLines = 1
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
             lockCjkSingleLineMinHeight()
@@ -617,7 +625,7 @@ class ProgramOverlay(private val context: Context) {
             )
         }
 
-        val liveActionMinHeight = maxOf(context.dp(SUB_ROW_MIN_HEIGHT_DP), liveActionView.cjkSingleLineHeight())
+        val liveActionMinHeight = maxOf(context.dp(subRowMinHeightDp), liveActionView.cjkSingleLineHeight())
         val subRowHeight = maxOf(liveActionMinHeight, nextProgramView.minimumHeight)
         subBarSlot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1658,7 +1666,11 @@ class ProgramOverlay(private val context: Context) {
         val compactInnerDp = if (isTvDevice) Spacing.STAGE_DOCKED_INNER_TV else Spacing.STAGE_DOCKED_INNER_PHONE
         val compactOuterDp = if (isTvDevice) Spacing.STAGE_DOCKED_OUTER_TV else Spacing.STAGE_DOCKED_OUTER_PHONE
         val compactTopDp = if (isTvDevice) Spacing.OVERLAY_DOCKED_TOP_TV else Spacing.OVERLAY_DOCKED_TOP_PHONE
-        val compactBottomDp = Spacing.OVERLAY_DOCKED_BOTTOM
+        val compactBottomDp = if (isTvDevice) {
+            Spacing.OVERLAY_DOCKED_BOTTOM_TV
+        } else {
+            Spacing.OVERLAY_DOCKED_BOTTOM_PHONE
+        }
         val compactLeftDp = if (dockedEdge == DockEdge.RIGHT) compactOuterDp else compactInnerDp
         val compactRightDp = if (dockedEdge == DockEdge.RIGHT) compactInnerDp else compactOuterDp
         val leftPad = lerpDp(compactLeftDp, fullHDp, f)
@@ -2386,9 +2398,11 @@ class ProgramOverlay(private val context: Context) {
         private const val CATCHUP_BADGE_TEXT = "回看中"
         private const val GUIDE_BADGE_TEXT = "节目单"
         private const val BADGE_HEIGHT_DP = 22
+        private const val PHONE_BADGE_HEIGHT_DP = 20
         private const val BADGE_RADIUS_DP = 6
         private const val STATUS_DOT_DP = 5
         private const val SUB_ROW_MIN_HEIGHT_DP = 22
+        private const val PHONE_SUB_ROW_MIN_HEIGHT_DP = 20
         private const val MENU_ICON_W_DP = 20
         private const val MENU_ICON_H_DP = 20
 
@@ -2410,19 +2424,23 @@ class ProgramOverlay(private val context: Context) {
             Spacing.PROGRESS_TO_NEXT_GAP - PROGRESS_TOUCH_INSET_DP
 
         private const val CLOCK_TEXT_SP = 19f
-        private const val CHANNEL_TEXT_SP = CLOCK_TEXT_SP
+        private const val PHONE_CLOCK_TEXT_SP = 16.5f
         private const val STATUS_PULSE_MS = 1200L
         private const val TV_SPEED_TEXT_SP = 9.2f
-        private const val PHONE_SPEED_TEXT_SP = 8.8f
+        private const val PHONE_SPEED_TEXT_SP = 8.4f
         private const val SPEED_MIN_ROW_GAP_DP = 2.4f
         private const val CLOCK_OUTLINE_STROKE_DP = 1.3f
         private const val SPEED_OUTLINE_STROKE_DP = 1.0f
         private const val HEADER_OUTLINE_COLOR = 0xBF000000.toInt()
         private const val PERSISTENT_IDLE_ALPHA = 0.85f
         private const val BADGE_TEXT_SP = 11.5f
+        private const val PHONE_BADGE_TEXT_SP = 10.5f
         private const val PROGRAM_TEXT_SP = 18f
+        private const val PHONE_PROGRAM_TEXT_SP = 15.5f
         private const val TIME_TEXT_SP = 15f
+        private const val PHONE_TIME_TEXT_SP = 13f
         private const val NEXT_TEXT_SP = 15f
+        private const val PHONE_NEXT_TEXT_SP = 13f
 
         private const val SHADOW_RADIUS = 8f
         private const val SHADOW_DY = 1.5f

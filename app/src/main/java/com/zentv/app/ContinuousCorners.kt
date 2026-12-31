@@ -275,6 +275,17 @@ internal class ContinuousRoundedDrawable : Drawable() {
             invalidateSelf()
         }
 
+    var verticalInsetPx: Int = 0
+        set(value) {
+            val clamped = value.coerceAtLeast(0)
+            if (field == clamped) return
+            field = clamped
+            pathDirty = true
+            shaderDirty = true
+            strokeShaderDirty = true
+            invalidateSelf()
+        }
+
     fun setColor(color: Int) {
         if (!useGradient && solidColor == color) return
         useGradient = false
@@ -341,13 +352,15 @@ internal class ContinuousRoundedDrawable : Drawable() {
     override fun draw(canvas: Canvas) {
         if (drawableAlpha <= 0) return
         val b = bounds
-        if (b.width() <= 0 || b.height() <= 0) return
+        val insetTop = b.top + verticalInsetPx
+        val insetBottom = b.bottom - verticalInsetPx
+        if (b.width() <= 0 || insetBottom <= insetTop) return
 
         if (pathDirty) {
             val l = b.left.toFloat()
-            val t = b.top.toFloat()
+            val t = insetTop.toFloat()
             val r = b.right.toFloat()
-            val bt = b.bottom.toFloat()
+            val bt = insetBottom.toFloat()
             ContinuousCorners.buildPath(fillPath, l, t, r, bt, cornerRadius)
             if (strokeWidthPx > 0) {
                 val inset = strokeWidthPx * 0.5f
@@ -368,15 +381,15 @@ internal class ContinuousRoundedDrawable : Drawable() {
             if (shaderDirty || fillPaint.shader == null) {
                 fillPaint.shader = LinearGradient(
                     0f,
-                    b.top.toFloat(),
+                    insetTop.toFloat(),
                     0f,
-                    b.bottom.toFloat(),
+                    insetBottom.toFloat(),
                     gradientTop,
                     gradientBottom,
                     Shader.TileMode.CLAMP,
                 )
-                lastShaderTop = b.top
-                lastShaderBottom = b.bottom
+                lastShaderTop = insetTop
+                lastShaderBottom = insetBottom
                 shaderDirty = false
             }
             fillPaint.alpha = drawableAlpha
@@ -391,15 +404,15 @@ internal class ContinuousRoundedDrawable : Drawable() {
                 if (strokeShaderDirty || strokePaint.shader == null) {
                     strokePaint.shader = LinearGradient(
                         0f,
-                        b.top.toFloat(),
+                        insetTop.toFloat(),
                         0f,
-                        b.bottom.toFloat(),
+                        insetBottom.toFloat(),
                         strokeTopColor,
                         strokeBottomColor,
                         Shader.TileMode.CLAMP,
                     )
-                    lastStrokeShaderTop = b.top
-                    lastStrokeShaderBottom = b.bottom
+                    lastStrokeShaderTop = insetTop
+                    lastStrokeShaderBottom = insetBottom
                     strokeShaderDirty = false
                 }
                 strokePaint.alpha = drawableAlpha
@@ -454,6 +467,14 @@ internal class ContinuousRoundClipLayout(
     private var strokeWidthPx: Float = 0f
     private var strokeColor: Int = Color.TRANSPARENT
     private var pathDirty: Boolean = true
+
+    fun setCornerRadius(radiusPx: Float) {
+        val clamped = radiusPx.coerceAtLeast(0f)
+        if (cornerRadiusPx == clamped) return
+        cornerRadiusPx = clamped
+        pathDirty = true
+        invalidate()
+    }
 
     fun setFillColor(color: Int) {
         if (fillColor == color) return
