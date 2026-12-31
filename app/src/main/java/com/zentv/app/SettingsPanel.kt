@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -1114,7 +1115,8 @@ internal class SettingsPanel(
             style = Paint.Style.STROKE
             strokeWidth = strokeWidthPx
         }
-        private val drawRect = RectF()
+        private val fillPath = Path()
+        private val strokePath = Path()
         private var curLeft = 0f
         private var curTop = 0f
         private var curRight = 0f
@@ -1265,19 +1267,26 @@ internal class SettingsPanel(
             val halfW = (w * scale) / 2f
             val halfH = (h * scale) / 2f
             val halfStroke = strokeWidthPx / 2f
-            drawRect.set(
-                cx - halfW + halfStroke,
-                cy - halfH + halfStroke,
-                cx + halfW - halfStroke,
-                cy + halfH - halfStroke,
+            val fillLeft = cx - halfW
+            val fillTop = cy - halfH
+            val fillRight = cx + halfW
+            val fillBottom = cy + halfH
+            ContinuousCorners.buildPath(fillPath, fillLeft, fillTop, fillRight, fillBottom, cornerRadiusPx)
+            ContinuousCorners.buildPath(
+                strokePath,
+                fillLeft + halfStroke,
+                fillTop + halfStroke,
+                fillRight - halfStroke,
+                fillBottom - halfStroke,
+                (cornerRadiusPx - halfStroke).coerceAtLeast(0f),
             )
-            shaderMatrix.setScale(1f, drawRect.height())
-            shaderMatrix.postTranslate(0f, drawRect.top)
+            shaderMatrix.setScale(1f, fillBottom - fillTop)
+            shaderMatrix.postTranslate(0f, fillTop)
             fillShader.setLocalMatrix(shaderMatrix)
             fillPaint.alpha = (visibilityAlpha * 255f).roundToInt().coerceIn(0, 255)
-            canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, fillPaint)
+            canvas.drawPath(fillPath, fillPaint)
             strokePaint.color = Oklch.scaleAlpha(strokeColor, visibilityAlpha)
-            canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, strokePaint)
+            canvas.drawPath(strokePath, strokePaint)
         }
     }
 

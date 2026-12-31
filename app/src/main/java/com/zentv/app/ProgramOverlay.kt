@@ -71,7 +71,7 @@ class ProgramOverlay(private val context: Context) {
     private var lastOverlayShadowColor: Int = Int.MIN_VALUE
     private val nextTagColorSpan = DynamicColorSpan(FULLSCREEN_MUTED)
 
-    private fun createBadgeBackground(): GradientDrawable {
+    private fun createBadgeBackground(): ContinuousRoundedDrawable {
         val palette = OklchTheme.palette
         return roundedFill(palette.badgeFullFill, context.dp(BADGE_RADIUS_DP).toFloat()).apply {
             setStroke(1, palette.badgeStroke)

@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.SpannedString
@@ -103,7 +102,7 @@ internal class CatchupPanel(
 
     private class RowHolder(
         val root: LinearLayout,
-        val focusBg: GradientDrawable?,
+        val focusBg: ContinuousRoundedDrawable?,
         val timeView: TextView,
         val titleView: TextView,
         val playingBars: PlayingBarsView,
@@ -1101,7 +1100,7 @@ internal class CatchupPanel(
         val focusBg = holder.focusBg
         if (focusBg != null) {
             val prevAlpha = focusBg.alpha
-            focusBg.colors = intArrayOf(palette.tvFocusTop, palette.tvFocusBottom)
+            focusBg.setGradientColors(palette.tvFocusTop, palette.tvFocusBottom)
             focusBg.setStroke(1, palette.tvFocusStroke)
             focusBg.alpha = prevAlpha
         } else {

@@ -13,7 +13,6 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.text.Layout
@@ -246,10 +245,11 @@ internal fun Context.panelTipText(
     setPadding(dp(hPadDp), dp(topPadDp), dp(hPadDp), dp(bottomPadDp))
 }
 
-internal fun roundedFill(color: Int, radiusPx: Float): GradientDrawable = GradientDrawable().apply {
-    setColor(color)
-    cornerRadius = radiusPx
-}
+internal fun roundedFill(color: Int, radiusPx: Float): ContinuousRoundedDrawable =
+    ContinuousRoundedDrawable().apply {
+        setColor(color)
+        cornerRadius = radiusPx
+    }
 
 internal fun pressFeedbackDrawable(
     context: Context,
@@ -269,10 +269,8 @@ internal fun tvFocusCardDrawable(
     context: Context,
     palette: ThemePalette = OklchTheme.palette,
     radiusDp: Int = TV_FOCUS_RADIUS_DP,
-): GradientDrawable = GradientDrawable(
-    GradientDrawable.Orientation.TOP_BOTTOM,
-    intArrayOf(palette.tvFocusTop, palette.tvFocusBottom),
-).apply {
+): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
+    setGradientColors(palette.tvFocusTop, palette.tvFocusBottom)
     cornerRadius = context.dp(radiusDp).toFloat()
     setStroke(1, palette.tvFocusStroke)
 }
@@ -280,10 +278,8 @@ internal fun tvFocusCardDrawable(
 internal fun hudPillDrawable(
     radiusPx: Float,
     palette: ThemePalette = OklchTheme.palette,
-): GradientDrawable = GradientDrawable(
-    GradientDrawable.Orientation.TOP_BOTTOM,
-    intArrayOf(palette.hudPillTop, palette.hudPillBottom),
-).apply {
+): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
+    setGradientColors(palette.hudPillTop, palette.hudPillBottom)
     cornerRadius = radiusPx
     setStroke(1, palette.hudPillStroke)
 }

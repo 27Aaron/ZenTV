@@ -5,7 +5,6 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import android.widget.FrameLayout
@@ -34,8 +33,8 @@ internal class PreviewBoundsController(
     private val shrunkRadiusPx = context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat()
     private val shrunkCoverBackground = roundedFill(OklchTheme.palette.shrunkCoverBg, shrunkRadiusPx)
     /** 缩小预览窗微高光细边（API 23+ 挂在 videoContainer.foreground，全屏 alpha = 0 零感知） */
-    private val previewBorderDrawable: GradientDrawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        GradientDrawable().apply {
+    private val previewBorderDrawable: ContinuousRoundedDrawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        ContinuousRoundedDrawable().apply {
             setColor(Color.TRANSPARENT)
             setStroke(1, OklchTheme.palette.previewBorder)
             alpha = 0

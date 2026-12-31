@@ -4,11 +4,9 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -240,13 +238,6 @@ class ChannelDrawer(
         }
     }
     private val repositionRunnable = Runnable { positionWheelSlots() }
-
-    private val thumbOutlineProvider = object : ViewOutlineProvider() {
-        private val radiusPx = context.dp(THUMB_RADIUS_DP).toFloat()
-        override fun getOutline(view: View, outline: Outline) {
-            outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
-        }
-    }
 
     private var activeGroupIndex = 0
     private var activeChannels: List<Channel> = emptyList()
@@ -826,15 +817,15 @@ class ChannelDrawer(
 
     internal fun applyTheme(palette: ThemePalette) {
         edgePanel.applyTheme(palette)
-        (tabIndicator.background as? GradientDrawable)?.setColor(palette.brand)
+        (tabIndicator.background as? ContinuousRoundedDrawable)?.setColor(palette.brand)
         updateGroupTabStyles(animateColor = false)
         centerFocusFrame?.background = tvFocusCardDrawable(context, palette)
         emptyFavoritesIcon.setColor(palette.starOutline)
         emptyFavoritesLabel.setTextColor(palette.textMuted)
         for ((slotIndex, slot) in wheelSlots.withIndex()) {
             if (selectOnTap) slot.root.background = pressFeedbackDrawable(context, palette)
-            slot.thumbContainer.setBackgroundColor(palette.thumbPlaceholder)
-            slot.thumbBorderDrawable?.setStroke(1, palette.thumbBorder)
+            slot.thumbContainer.setFillColor(palette.thumbPlaceholder)
+            slot.thumbContainer.setStroke(1f, palette.thumbBorder)
             slot.playingBars.setColor(palette.brand)
             slot.starView.applyTheme(palette)
             slot.appliedStyleBits = -1
@@ -1729,22 +1720,9 @@ class ChannelDrawer(
         val progressBar = MiniProgressBar(context).apply {
             visibility = View.GONE
         }
-        val thumbBorderDrawable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                cornerRadius = context.dp(THUMB_RADIUS_DP).toFloat()
-                setStroke(1, palette.thumbBorder)
-            }
-        } else {
-            null
-        }
-        val thumbContainer = FrameLayout(context).apply {
-            setBackgroundColor(palette.thumbPlaceholder)
-            outlineProvider = thumbOutlineProvider
-            clipToOutline = true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                foreground = thumbBorderDrawable
-            }
+        val thumbContainer = ContinuousRoundClipLayout(context, context.dp(THUMB_RADIUS_DP).toFloat()).apply {
+            setFillColor(palette.thumbPlaceholder)
+            setStroke(1f, palette.thumbBorder)
             addView(
                 thumbView,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -1845,7 +1823,6 @@ class ChannelDrawer(
         val row = ChannelRow(
             rowRoot,
             thumbContainer,
-            thumbBorderDrawable,
             thumbView,
             progressBar,
             nameView,
@@ -1979,8 +1956,7 @@ class ChannelDrawer(
 
     private class ChannelRow(
         val root: LinearLayout,
-        val thumbContainer: FrameLayout,
-        val thumbBorderDrawable: GradientDrawable?,
+        val thumbContainer: ContinuousRoundClipLayout,
         val thumbView: ImageView,
         val progressBar: MiniProgressBar,
         val nameView: TextView,
