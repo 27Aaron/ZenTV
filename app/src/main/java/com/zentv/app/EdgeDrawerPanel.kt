@@ -10,7 +10,6 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -289,7 +288,7 @@ internal class EdgeDrawerPanel(
         private var decided = false
         private var swiping = false
         private var crossedCloseThreshold = false
-        private var tracker: VelocityTracker? = null
+        private val tracker = RawVelocityTracker()
         private var dividerPulseAnimator: ValueAnimator? = null
         private val edgeDividerPaint = Paint().apply { alpha = OklchTheme.palette.drawerDividerBaseAlpha }
 
@@ -357,13 +356,11 @@ internal class EdgeDrawerPanel(
                     swiping = false
                     crossedCloseThreshold = false
                     animate().cancel()
-                    recycleTracker()
-                    tracker = VelocityTracker.obtain()
-                    track(ev)
+                    tracker.begin(ev)
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    track(ev)
+                    tracker.add(ev)
                     if (maybeStartSwipe(ev)) return true
                 }
             }
@@ -392,12 +389,12 @@ internal class EdgeDrawerPanel(
         override fun onTouchEvent(ev: MotionEvent): Boolean {
             if (!swiping) {
                 if (ev.actionMasked == MotionEvent.ACTION_MOVE) {
-                    track(ev)
+                    tracker.add(ev)
                     if (maybeStartSwipe(ev)) return true
                 }
                 return super.onTouchEvent(ev)
             }
-            track(ev)
+            tracker.add(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     translationX = clampTranslation(startTranslation + (ev.rawX - downX), width.toFloat())
@@ -405,10 +402,9 @@ internal class EdgeDrawerPanel(
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    tracker?.computeCurrentVelocity(1000)
-                    val velocityX = tracker?.xVelocity ?: 0f
+                    val velocityX = tracker.xVelocity()
                     val draggedFar = translationX * closedSign >= width * CLOSE_DRAG_FRACTION
-                    val flingThresholdPx = CLOSE_FLING_VELOCITY_DP * resources.displayMetrics.density
+                    val flingThresholdPx = context.dpF(CLOSE_FLING_VELOCITY_DP)
                     if (draggedFar || velocityX * closedSign >= flingThresholdPx) {
                         onRequestClose()
                     } else {
@@ -449,7 +445,7 @@ internal class EdgeDrawerPanel(
             decided = false
             crossedCloseThreshold = false
             cancelDividerPulse()
-            recycleTracker()
+            tracker.recycle()
         }
 
         private fun clampTranslation(raw: Float, w: Float): Float =
@@ -498,25 +494,6 @@ internal class EdgeDrawerPanel(
                 invalidate()
             }
         }
-
-        private fun recycleTracker() {
-            tracker?.recycle()
-            tracker = null
-        }
-
-        /**
-         * 速度也要按屏幕坐标喂给 VelocityTracker：面板跟着手指走，
-         * 手指在面板内的相对位置整段手势几乎不变，用相对坐标算出来的速度接近 0，
-         * 「甩一下就收起」就失效了。
-         */
-        private fun track(ev: MotionEvent) {
-            val t = tracker ?: return
-            val dx = ev.rawX - ev.x
-            val dy = ev.rawY - ev.y
-            ev.offsetLocation(dx, dy)
-            t.addMovement(ev)
-            ev.offsetLocation(-dx, -dy)
-        }
     }
 
     internal companion object {
@@ -531,11 +508,11 @@ internal class EdgeDrawerPanel(
         /** 非电视设备横屏可用高度低于 460dp（典型 20:9 手机 ~360–430dp）自动进紧凑密度，平板与 TV 不受影响 */
         private const val COMPACT_SCREEN_HEIGHT_THRESHOLD_DP = 460
         /** 横滑收起：纵向位移是横向的 1.5 倍以上就归内部滚轮/列表，不拦 */
-        private const val SWIPE_DOMINANCE = 1.5f
+        const val SWIPE_DOMINANCE = 1.5f
         /** 拖过面板宽度的四分之一，或者甩得够快，就收起 */
-        private const val CLOSE_DRAG_FRACTION = 0.25f
+        const val CLOSE_DRAG_FRACTION = 0.25f
         /** 甩手收起速度阈值（dp/s），按屏幕密度换算 */
-        private const val CLOSE_FLING_VELOCITY_DP = 280f
+        const val CLOSE_FLING_VELOCITY_DP = 280f
         /** 面板展开时内部内容的微视差拖尾时长 */
         private const val PARALLAX_TAIL_MS = 50L
         /** 侧栏内侧 1px 纵向羽化分隔线脉冲时长与停靠点 */

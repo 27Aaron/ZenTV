@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.MotionEvent
-import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
@@ -43,7 +42,7 @@ internal class FullscreenTouchController(
 
     /** 窗口亮度（0.05~1）；小于 0 表示这次还没调过，跟随系统 */
     private var windowBrightness = -1f
-    private var pullTracker: VelocityTracker? = null
+    private val pullTracker = RawVelocityTracker()
     private val systemBrightnessMax: Int by lazy { resolveSystemBrightnessMax() }
     private var lastBrightnessPercent = -1
     private var lastVolumeLevel = -1
@@ -54,7 +53,7 @@ internal class FullscreenTouchController(
         val slop = viewConfig.scaledTouchSlop.toFloat()
         val doubleTapSlop = viewConfig.scaledDoubleTapSlop.toFloat()
         val verticalEdgeGuard = activity.dp(Spacing.SCREEN_EDGE_GESTURE_GUARD).toFloat()
-        val pullFlingVelocityPx = PULL_OPEN_VELOCITY_DP * activity.resources.displayMetrics.density
+        val pullFlingVelocityPx = activity.dpF(EdgeDrawerPanel.CLOSE_FLING_VELOCITY_DP)
         var downX = 0f
         var downY = 0f
         var dragStartX = 0f
@@ -77,7 +76,7 @@ internal class FullscreenTouchController(
             callbacks.onPanelPullFinish(pullFromRight, commit)
             pullOpenFraction = 0f
             pullCrossedThreshold = false
-            recyclePullTracker()
+            pullTracker.recycle()
         }
 
         return View(activity).apply {
@@ -97,8 +96,7 @@ internal class FullscreenTouchController(
                             pullOpenFraction = 0f
                             pullCrossedThreshold = false
                             onLeftHalf = event.x < v.width / 2f
-                            recyclePullTracker()
-                            pullTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                            pullTracker.begin(event)
                         }
                     }
 
@@ -106,12 +104,12 @@ internal class FullscreenTouchController(
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
                         if (mode == TOUCH_PANEL) finishPanelPull(commit = false)
                         mode = TOUCH_IGNORED
-                        recyclePullTracker()
+                        pullTracker.recycle()
                     }
 
                     MotionEvent.ACTION_MOVE -> {
                         if (resumedOnDown) return@setOnTouchListener true
-                        pullTracker?.addMovement(event)
+                        pullTracker.add(event)
                         val dx = event.x - downX
                         val dy = event.y - downY
                         if (mode == TOUCH_IDLE && (abs(dx) > slop || abs(dy) > slop)) {
@@ -119,7 +117,7 @@ internal class FullscreenTouchController(
                             lastTapAt = 0L
                             val inVerticalDeadZone = downY < verticalEdgeGuard || downY > v.height - verticalEdgeGuard
                             mode = when {
-                                abs(dy) > abs(dx) * VERTICAL_DOMINANCE -> {
+                                abs(dy) > abs(dx) * EdgeDrawerPanel.SWIPE_DOMINANCE -> {
                                     if (inVerticalDeadZone) {
                                         // 顶/底边缘留给系统通知栏和返回桌面手势，避免顺手把亮度或音量拉歪
                                         TOUCH_IGNORED
@@ -143,7 +141,7 @@ internal class FullscreenTouchController(
                                 }
 
                                 // 贴着左边缘的一小条留给系统侧滑返回手势，避免误拉出选台栏
-                                dx > 0f && abs(dx) > abs(dy) * VERTICAL_DOMINANCE &&
+                                dx > 0f && abs(dx) > abs(dy) * EdgeDrawerPanel.SWIPE_DOMINANCE &&
                                     downX >= verticalEdgeGuard -> {
                                     levelIndicator.hide()
                                     dragStartX = event.x
@@ -154,7 +152,7 @@ internal class FullscreenTouchController(
                                 }
 
                                 // 放宽左滑起手范围至右侧 75% 区域；贴着屏幕右边缘那一小条留给系统返回手势
-                                dx < 0f && abs(dx) > abs(dy) * VERTICAL_DOMINANCE &&
+                                dx < 0f && abs(dx) > abs(dy) * EdgeDrawerPanel.SWIPE_DOMINANCE &&
                                     downX >= v.width * 0.25f && downX <= v.width - verticalEdgeGuard -> {
                                     levelIndicator.hide()
                                     dragStartX = event.x
@@ -202,7 +200,7 @@ internal class FullscreenTouchController(
                             TOUCH_PANEL -> {
                                 val signedDx = if (pullFromRight) -activeDx else activeDx
                                 pullOpenFraction = (signedDx / activePanelWidth).coerceIn(0f, 1f)
-                                val crossed = pullOpenFraction >= PULL_OPEN_FRACTION
+                                val crossed = pullOpenFraction >= EdgeDrawerPanel.CLOSE_DRAG_FRACTION
                                 if (crossed != pullCrossedThreshold) {
                                     pullCrossedThreshold = crossed
                                     if (crossed) v.hapticTick()
@@ -227,20 +225,19 @@ internal class FullscreenTouchController(
                                 lastTapAt = now
                                 lastTapX = event.x
                                 lastTapY = event.y
-                                handler.removeCallbacks(singleTapRunnable)
-                                handler.postDelayed(singleTapRunnable, DOUBLE_TAP_WINDOW_MS)
+                                handler.reschedule(singleTapRunnable, DOUBLE_TAP_WINDOW_MS)
                             }
                         }
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
                         if (mode == TOUCH_PANEL) {
-                            pullTracker?.addMovement(event)
-                            pullTracker?.computeCurrentVelocity(1000)
-                            val vx = pullTracker?.xVelocity ?: 0f
+                            pullTracker.add(event)
+                            val vx = pullTracker.xVelocity()
                             val signedVx = if (pullFromRight) -vx else vx
-                            val commit = pullOpenFraction >= PULL_OPEN_FRACTION || signedVx >= pullFlingVelocityPx
+                            val commit = pullOpenFraction >= EdgeDrawerPanel.CLOSE_DRAG_FRACTION ||
+                                signedVx >= pullFlingVelocityPx
                             finishPanelPull(commit)
                         } else {
-                            recyclePullTracker()
+                            pullTracker.recycle()
                         }
                         resumedOnDown = false
                         mode = TOUCH_IDLE
@@ -249,7 +246,7 @@ internal class FullscreenTouchController(
                     MotionEvent.ACTION_CANCEL -> {
                         if (mode == TOUCH_LEVEL) levelIndicator.scheduleHide()
                         if (mode == TOUCH_PANEL) finishPanelPull(commit = false)
-                        recyclePullTracker()
+                        pullTracker.recycle()
                         resumedOnDown = false
                         mode = TOUCH_IDLE
                     }
@@ -260,12 +257,7 @@ internal class FullscreenTouchController(
     }
 
     fun destroy() {
-        recyclePullTracker()
-    }
-
-    private fun recyclePullTracker() {
-        pullTracker?.recycle()
-        pullTracker = null
+        pullTracker.recycle()
     }
 
     private fun resolveSystemBrightnessMax(): Int {
@@ -318,16 +310,11 @@ internal class FullscreenTouchController(
     }
 
     private companion object {
-        /** 主方向判定：纵向位移要是横向的 1.5 倍以上才算调亮度/音量 */
-        const val VERTICAL_DOMINANCE = 1.5f
         const val TOUCH_IDLE = 0
         const val TOUCH_LEVEL = 1
         const val TOUCH_IGNORED = 2
         const val TOUCH_PANEL = 3
         /** 双击切换画面比例的时间窗口 */
         const val DOUBLE_TAP_WINDOW_MS = 220L
-        /** 全屏横滑拉出侧边栏/节目单：超过四分之一宽度或向右/左甩得够快（与 EdgeDrawerPanel 统一 280dp/s）就展开 */
-        const val PULL_OPEN_FRACTION = 0.25f
-        const val PULL_OPEN_VELOCITY_DP = 280f
     }
 }

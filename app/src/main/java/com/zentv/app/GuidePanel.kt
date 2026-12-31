@@ -147,67 +147,22 @@ internal class GuidePanel(
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
         if (!isOpen || event.action != KeyEvent.ACTION_DOWN) return false
-        return when (event.keyCode) {
-            KeyEvent.KEYCODE_BACK,
-            KeyEvent.KEYCODE_ESCAPE,
-            KeyEvent.KEYCODE_MENU,
-            KeyEvent.KEYCODE_GUIDE,
-            -> {
-                if (event.repeatCount == 0) {
-                    lastLeftTapAtMs = 0L
-                    edgePanel.playTvSound(SoundEffectConstants.CLICK)
-                    close()
-                }
-                true
-            }
-
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+        return when {
+            event.isUpNavKey() -> {
                 lastLeftTapAtMs = 0L
                 edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                 catchupPanel.step(-1)
                 true
             }
 
-            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+            event.isDownNavKey() -> {
                 lastLeftTapAtMs = 0L
                 edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                 catchupPanel.step(1)
                 true
             }
 
-            KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (event.repeatCount == 0) {
-                    if (catchupPanel.stepDay(-1)) {
-                        lastLeftTapAtMs = 0L
-                        edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
-                    } else {
-                        val nowMs = SystemClock.uptimeMillis()
-                        if (lastLeftTapAtMs > 0L && nowMs - lastLeftTapAtMs <= DOUBLE_TAP_CLOSE_MS) {
-                            lastLeftTapAtMs = 0L
-                            edgePanel.playTvSound(SoundEffectConstants.CLICK)
-                            close()
-                        } else {
-                            lastLeftTapAtMs = nowMs
-                            edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
-                        }
-                    }
-                }
-                true
-            }
-
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (event.repeatCount == 0) {
-                    lastLeftTapAtMs = 0L
-                    edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
-                    catchupPanel.stepDay(1)
-                }
-                true
-            }
-
-            KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_ENTER,
-            KeyEvent.KEYCODE_NUMPAD_ENTER,
-            -> {
+            event.isConfirmKey() -> {
                 if (event.repeatCount == 0) {
                     lastLeftTapAtMs = 0L
                     edgePanel.playTvSound(SoundEffectConstants.CLICK)
@@ -216,7 +171,51 @@ internal class GuidePanel(
                 true
             }
 
-            else -> false
+            else -> when (event.keyCode) {
+                KeyEvent.KEYCODE_BACK,
+                KeyEvent.KEYCODE_ESCAPE,
+                KeyEvent.KEYCODE_MENU,
+                KeyEvent.KEYCODE_GUIDE,
+                -> {
+                    if (event.repeatCount == 0) {
+                        lastLeftTapAtMs = 0L
+                        edgePanel.playTvSound(SoundEffectConstants.CLICK)
+                        close()
+                    }
+                    true
+                }
+
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (event.repeatCount == 0) {
+                        if (catchupPanel.stepDay(-1)) {
+                            lastLeftTapAtMs = 0L
+                            edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                        } else {
+                            val nowMs = SystemClock.uptimeMillis()
+                            if (lastLeftTapAtMs > 0L && nowMs - lastLeftTapAtMs <= DOUBLE_TAP_CLOSE_MS) {
+                                lastLeftTapAtMs = 0L
+                                edgePanel.playTvSound(SoundEffectConstants.CLICK)
+                                close()
+                            } else {
+                                lastLeftTapAtMs = nowMs
+                                edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                            }
+                        }
+                    }
+                    true
+                }
+
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.repeatCount == 0) {
+                        lastLeftTapAtMs = 0L
+                        edgePanel.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
+                        catchupPanel.stepDay(1)
+                    }
+                    true
+                }
+
+                else -> false
+            }
         }
     }
 

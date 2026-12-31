@@ -12,7 +12,6 @@ import android.graphics.PathMeasure
 import android.os.Build
 import android.provider.Settings
 import android.view.View
-import android.view.animation.LinearInterpolator
 import java.util.IdentityHashMap
 import kotlin.math.PI
 import kotlin.math.abs
@@ -823,7 +822,7 @@ internal open class KubaiIconView(
         animTimeMs = 0f
         animator = ValueAnimator.ofFloat(0f, durationMs.toFloat()).apply {
             duration = durationMs.toLong()
-            interpolator = LinearInterpolator()
+            interpolator = Motion.LINEAR
             repeatCount = if (looping) ValueAnimator.INFINITE else 0
             addUpdateListener { a ->
                 animTimeMs = a.animatedValue as Float

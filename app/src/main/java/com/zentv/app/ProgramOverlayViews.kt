@@ -16,7 +16,6 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.view.View
-import android.view.animation.LinearInterpolator
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -138,12 +137,12 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     private val rect = RectF()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val density = resources.displayMetrics.density
-    private val baseBarHalfHeight = Spacing.PROGRESS_BAR_HEIGHT * density / 2f
+    private val baseBarHalfHeight = context.dpF(Spacing.PROGRESS_BAR_HEIGHT.toFloat()) / 2f
     private val idleThumbRadius = context.dp(THUMB_RADIUS_DP).toFloat()
-    private val seekThumbRadius = SEEK_THUMB_RADIUS_DP * density
-    private val haloExpandPx = Spacing.PROGRESS_HALO_EXPAND * density
-    private val originTickHalfWidth = ORIGIN_TICK_WIDTH_DP * density / 2f
+    private val seekThumbRadius = context.dpF(SEEK_THUMB_RADIUS_DP)
+    private val haloExpandPx = context.dpF(Spacing.PROGRESS_HALO_EXPAND.toFloat())
+    private val originTickHalfWidth = context.dpF(ORIGIN_TICK_WIDTH_DP) / 2f
+    private val originTickGapPx = context.dpF(Spacing.PROGRESS_ORIGIN_TICK_GAP.toFloat())
     private val thumbRingStroke = context.dp(THUMB_RING_DP).toFloat()
     private val thumbShadowStroke = context.dp(1).toFloat()
 
@@ -187,24 +186,21 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             return
         }
         val start = idleThumbPresence
-        idleThumbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = IDLE_THUMB_FADE_MS
-            interpolator = Motion.FLUID_OUT
-            addUpdateListener { anim ->
-                idleThumbPresence = start + (target - start) * anim.animatedFraction
+        idleThumbAnimator = Motion.startFractionAnimator(
+            durationMs = IDLE_THUMB_FADE_MS,
+            interpolator = Motion.FLUID_OUT,
+            onFraction = { f ->
+                idleThumbPresence = start + (target - start) * f
                 invalidate()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (idleThumbAnimator === animation) {
-                        idleThumbAnimator = null
-                        idleThumbPresence = target
-                        invalidate()
-                    }
+            },
+            onEnd = { animation ->
+                if (idleThumbAnimator === animation) {
+                    idleThumbAnimator = null
+                    idleThumbPresence = target
+                    invalidate()
                 }
-            })
-            start()
-        }
+            },
+        )
     }
 
     /** 正在播出的节目处于回看态时标出真实直播进度；普通直播或已播完节目传 null */
@@ -259,7 +255,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         shimmerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = SHIMMER_CYCLE_MS
             repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
+            interpolator = Motion.LINEAR
             addUpdateListener { a ->
                 shimmerPhase = a.animatedFraction
                 invalidate()
@@ -338,27 +334,23 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     ) {
         seekPosAnimator?.cancel()
         displayedSeekFraction = from
-        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = durationMs
-            interpolator = Motion.FLUID_OUT
-            addUpdateListener { a ->
-                displayedSeekFraction = from + (to - from) * a.animatedFraction
+        seekPosAnimator = Motion.startFractionAnimator(
+            durationMs = durationMs,
+            interpolator = Motion.FLUID_OUT,
+            onFraction = { f ->
+                displayedSeekFraction = from + (to - from) * f
                 invalidate()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (seekPosAnimator === animation) {
-                        seekPosAnimator = null
-                        if (returning) {
-                            seekReturning = false
-                            invalidate()
-                        }
+            },
+            onEnd = { animation ->
+                if (seekPosAnimator === animation) {
+                    seekPosAnimator = null
+                    if (returning) {
+                        seekReturning = false
+                        invalidate()
                     }
                 }
-            })
-        }
-        seekPosAnimator = anim
-        anim.start()
+            },
+        )
     }
 
     /**
@@ -386,15 +378,14 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         emphasisAnimator?.cancel()
         if (seekEmphasis == target) return
         val start = seekEmphasis
-        emphasisAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = Motion.INDICATOR_FADE_MS
-            interpolator = Motion.FLUID_OUT
-            addUpdateListener { anim ->
-                seekEmphasis = start + (target - start) * anim.animatedFraction
+        emphasisAnimator = Motion.startFractionAnimator(
+            durationMs = Motion.INDICATOR_FADE_MS,
+            interpolator = Motion.FLUID_OUT,
+            onFraction = { f ->
+                seekEmphasis = start + (target - start) * f
                 invalidate()
-            }
-            start()
-        }
+            },
+        )
     }
 
     /** 提交 seek 后圆球是否还钉在提交处（见 [setSeekPreview]） */
@@ -412,15 +403,14 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             return
         }
         val start = progress
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = Motion.PROGRESS_SMOOTH_MS
-            interpolator = Motion.FLUID_OUT
-            addUpdateListener { anim ->
-                progress = start + (clamped - start) * anim.animatedFraction
+        animator = Motion.startFractionAnimator(
+            durationMs = Motion.PROGRESS_SMOOTH_MS,
+            interpolator = Motion.FLUID_OUT,
+            onFraction = { f ->
+                progress = start + (clamped - start) * f
                 invalidate()
-            }
-            start()
-        }
+            },
+        )
     }
 
     fun cancelAnimation() {
@@ -472,7 +462,7 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         val reference = liveProgress ?: if (activePreview) progress else null
         val curR = (idleThumbRadius + (seekThumbRadius - idleThumbRadius) * emphasis) *
             snapPulseScale.coerceAtLeast(MIN_SNAP_SCALE)
-        val minGapPx = curR + originTickHalfWidth + Spacing.PROGRESS_ORIGIN_TICK_GAP * density
+        val minGapPx = curR + originTickHalfWidth + originTickGapPx
 
         // 半透明浅红保留真实直播进度（或往期回看定位时的原播放点），超出圆球半径才绘制避免露头毛刺
         if (reference != null && w * (reference - activeFill) > curR) {

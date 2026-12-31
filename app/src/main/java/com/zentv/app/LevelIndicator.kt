@@ -7,10 +7,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
-import android.util.TypedValue
 import android.view.View
 import kotlin.math.PI
 import kotlin.math.ceil
@@ -34,14 +32,12 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private val density = resources.displayMetrics.density
-    private fun dpF(value: Float): Float = value * density
 
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = OklchTheme.palette.hudText
         textAlign = Paint.Align.RIGHT
-        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.5f, resources.displayMetrics)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textSize = context.spPx(12.5f)
+        typeface = MEDIUM_TYPEFACE
         fontFeatureSettings = "tnum"
     }
     /** 字号固定，提前算好基线偏移，避免 onDraw 每帧分配 FontMetrics */
@@ -56,25 +52,25 @@ internal class LevelIndicator(context: Context) : View(context) {
 
     /** 统一与全应用玻璃胶囊/卡片一致的 1px 细边，避免 3x 屏幕上偏粗到 2.4px */
     private val pillStrokeW = 1f
-    private val iconStrokeW = dpF(1.5f).coerceAtLeast(1.8f)
-    private val sidePad = dpF(Spacing.HUD_SIDE_PAD.toFloat())
-    private val iconR = dpF(ICON_SIZE_DP) / 2f
-    private val barH = dpF(Spacing.PROGRESS_BAR_HEIGHT.toFloat()).coerceAtLeast(2f)
+    private val iconStrokeW = context.dpF(1.5f).coerceAtLeast(1.8f)
+    private val sidePad = context.dpF(Spacing.HUD_SIDE_PAD.toFloat())
+    private val iconR = context.dpF(ICON_SIZE_DP) / 2f
+    private val barH = context.dpF(Spacing.PROGRESS_BAR_HEIGHT.toFloat()).coerceAtLeast(2f)
     private val barRadius = barH / 2f
-    private val barLeft = sidePad + iconR * 2f + dpF(Spacing.HUD_INNER_GAP.toFloat())
+    private val barLeft = sidePad + iconR * 2f + context.dpF(Spacing.HUD_INNER_GAP.toFloat())
     private val valueSlotWidth = maxOf(
-        dpF(VALUE_SLOT_WIDTH_DP),
+        context.dpF(VALUE_SLOT_WIDTH_DP),
         valuePaint.measureText("100%"),
         valuePaint.measureText("静音"),
     )
-    private val valueSlotGap = valueSlotWidth + dpF(Spacing.HUD_INNER_GAP.toFloat())
+    private val valueSlotGap = valueSlotWidth + context.dpF(Spacing.HUD_INNER_GAP.toFloat())
     private val desiredWidthPx = maxOf(
         context.dp(WIDTH_DP),
-        ceil(barLeft + dpF(MIN_BAR_WIDTH_DP) + valueSlotGap + sidePad).toInt(),
+        ceil(barLeft + context.dpF(MIN_BAR_WIDTH_DP) + valueSlotGap + sidePad).toInt(),
     )
     private val desiredHeightPx = maxOf(
         context.dp(HEIGHT_DP),
-        ceil(valuePaint.fontMetrics.descent - valuePaint.fontMetrics.ascent + dpF(Spacing.HUD_TEXT_V_BREATH.toFloat())).toInt(),
+        ceil(valuePaint.fontMetrics.descent - valuePaint.fontMetrics.ascent + context.dpF(Spacing.HUD_TEXT_V_BREATH.toFloat())).toInt(),
     )
 
     private val pill = RectF()
@@ -227,30 +223,17 @@ internal class LevelIndicator(context: Context) : View(context) {
         handler.removeCallbacks(hideRunnable)
         if (!showing || visibility != View.VISIBLE) {
             showing = true
-            animate().cancel()
-            if (visibility != View.VISIBLE) {
-                alpha = 0f
-                scaleX = ENTRY_SCALE
-                scaleY = ENTRY_SCALE
-                translationY = -dpF(Spacing.MOTION_FLOAT_SHIFT.toFloat())
-                visibility = View.VISIBLE
-            }
-            animate()
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .translationY(0f)
-                .setDuration(Motion.HUD_FADE_IN_MS)
-                .setInterpolator(Motion.FLUID_SPRING)
-                .start()
+            animateFloatReveal(
+                shiftY = -context.dpF(Spacing.MOTION_FLOAT_SHIFT.toFloat()),
+                durationMs = Motion.HUD_FADE_IN_MS,
+            )
         }
         invalidate()
     }
 
     /** 手指还在动时每帧续一次，停手后从这里开始计时淡出 */
     fun scheduleHide() {
-        handler.removeCallbacks(hideRunnable)
-        handler.postDelayed(hideRunnable, HIDE_DELAY_MS)
+        handler.reschedule(hideRunnable, HIDE_DELAY_MS)
     }
 
     /** 侧边栏展开等场景立即或快速收起，避免与停靠的顶部信息重叠 */
@@ -277,24 +260,22 @@ internal class LevelIndicator(context: Context) : View(context) {
 
     private fun fadeOut() {
         showing = false
-        animate().cancel()
-        if (visibility != View.VISIBLE) return
-        animate()
-            .alpha(0f)
-            .scaleX(EXIT_SCALE)
-            .scaleY(EXIT_SCALE)
-            .translationY(-dpF(Spacing.MOTION_HUD_EXIT_SHIFT.toFloat()))
-            .setDuration(Motion.HUD_FADE_OUT_MS)
-            .setInterpolator(Motion.FLUID_IN_OUT)
-            .withEndAction {
-                if (alpha == 0f) {
-                    visibility = View.GONE
-                    scaleX = 1f
-                    scaleY = 1f
-                    translationY = 0f
-                }
+        if (visibility != View.VISIBLE) {
+            animate().cancel()
+            return
+        }
+        animateFloatDismiss(
+            shiftY = -context.dpF(Spacing.MOTION_HUD_EXIT_SHIFT.toFloat()),
+            toScale = EXIT_SCALE,
+            durationMs = Motion.HUD_FADE_OUT_MS,
+        ) {
+            if (alpha == 0f) {
+                visibility = View.GONE
+                scaleX = 1f
+                scaleY = 1f
+                translationY = 0f
             }
-            .start()
+        }
     }
 
     private companion object {
@@ -306,7 +287,6 @@ internal class LevelIndicator(context: Context) : View(context) {
         const val VALUE_SLOT_WIDTH_DP = 28f
         const val MIN_BAR_WIDTH_DP = 84f
         const val HIDE_DELAY_MS = 900L
-        const val ENTRY_SCALE = 0.94f
         const val EXIT_SCALE = 0.96f
     }
 }

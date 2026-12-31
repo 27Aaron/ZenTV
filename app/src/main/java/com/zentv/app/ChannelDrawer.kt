@@ -15,7 +15,6 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
-import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -466,20 +465,14 @@ class ChannelDrawer(
         var downY = 0f
         var lastY = 0f
         var dragging = false
-        var wheelTracker: VelocityTracker? = null
-
-        fun recycleWheelTracker() {
-            wheelTracker?.recycle()
-            wheelTracker = null
-        }
+        val wheelTracker = RawVelocityTracker()
 
         fun beginWheelTouch(ev: MotionEvent, startDragging: Boolean) {
             stopWheelFling()
             downY = ev.y
             lastY = ev.y
             dragging = startDragging
-            recycleWheelTracker()
-            wheelTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+            wheelTracker.begin(ev)
         }
 
         return object : FrameLayout(context) {
@@ -508,6 +501,11 @@ class ChannelDrawer(
                 }
             }
 
+            override fun onDetachedFromWindow() {
+                wheelTracker.recycle()
+                super.onDetachedFromWindow()
+            }
+
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
                 if (isSettingsTab || activeChannels.size <= 1) return false
                 when (ev.actionMasked) {
@@ -521,7 +519,7 @@ class ChannelDrawer(
                     }
 
                     MotionEvent.ACTION_MOVE -> {
-                        wheelTracker?.addMovement(ev)
+                        wheelTracker.add(ev)
                         if (abs(ev.y - downY) > touchSlop) {
                             dragging = true
                             lastY = ev.y
@@ -531,7 +529,7 @@ class ChannelDrawer(
                     }
 
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (!dragging) recycleWheelTracker()
+                        if (!dragging) wheelTracker.recycle()
                     }
                 }
                 return false
@@ -550,7 +548,7 @@ class ChannelDrawer(
                     }
 
                     MotionEvent.ACTION_MOVE -> {
-                        wheelTracker?.addMovement(ev)
+                        wheelTracker.add(ev)
                         val dy = ev.y - lastY
                         lastY = ev.y
                         if (!dragging && abs(ev.y - downY) > touchSlop) dragging = true
@@ -560,10 +558,9 @@ class ChannelDrawer(
 
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         if (dragging) {
-                            wheelTracker?.addMovement(ev)
+                            wheelTracker.add(ev)
                             val flingStarted = if (ev.actionMasked == MotionEvent.ACTION_UP) {
-                                wheelTracker?.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
-                                startWheelFling(wheelTracker?.yVelocity ?: 0f)
+                                startWheelFling(wheelTracker.yVelocity(maxVelocity = maxFlingVelocity.toFloat()))
                             } else {
                                 false
                             }
@@ -591,7 +588,7 @@ class ChannelDrawer(
                                 prefetchAroundCurrentWheel(direction = lastWheelScrollDir, includeAdjacentGroups = false)
                             }
                         }
-                        recycleWheelTracker()
+                        wheelTracker.recycle()
                         dragging = false
                         return true
                     }
@@ -878,36 +875,8 @@ class ChannelDrawer(
     fun handleKeyEvent(event: KeyEvent): Boolean {
         if (!isOpen) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_MENU,
-                KeyEvent.KEYCODE_ESCAPE,
-                -> {
-                    if (event.repeatCount == 0) {
-                        root.playTvSound(SoundEffectConstants.CLICK)
-                        close()
-                    }
-                    return true
-                }
-
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    cancelCenterLongPress()
-                    if (event.repeatCount == 0) {
-                        root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
-                        moveSideways(-1)
-                    }
-                    return true
-                }
-
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    cancelCenterLongPress()
-                    if (event.repeatCount == 0) {
-                        root.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
-                        moveSideways(1)
-                    }
-                    return true
-                }
-
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+            when {
+                event.isUpNavKey() -> {
                     cancelCenterLongPress()
                     root.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                     if (isSettingsTab) {
@@ -918,7 +887,7 @@ class ChannelDrawer(
                     return true
                 }
 
-                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                event.isDownNavKey() -> {
                     cancelCenterLongPress()
                     root.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                     if (isSettingsTab) {
@@ -929,10 +898,7 @@ class ChannelDrawer(
                     return true
                 }
 
-                KeyEvent.KEYCODE_DPAD_CENTER,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER,
-                -> {
+                event.isConfirmKey() -> {
                     if (event.repeatCount == 0) {
                         if (isSettingsTab) {
                             centerPress = CENTER_IDLE
@@ -940,29 +906,51 @@ class ChannelDrawer(
                             confirmCurrentSelection()
                         } else {
                             centerPress = CENTER_DOWN
-                            handler.removeCallbacks(centerLongPressRunnable)
-                            handler.postDelayed(centerLongPressRunnable, LONG_PRESS_FAVORITE_MS)
+                            handler.reschedule(centerLongPressRunnable, LONG_PRESS_FAVORITE_MS)
                         }
                     }
                     return true
                 }
-            }
-        } else if (event.action == KeyEvent.ACTION_UP) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_CENTER,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER,
-                -> {
-                    handler.removeCallbacks(centerLongPressRunnable)
-                    val wasDown = centerPress == CENTER_DOWN
-                    centerPress = CENTER_IDLE
-                    if (wasDown && !isSettingsTab) {
-                        root.playTvSound(SoundEffectConstants.CLICK)
-                        confirmCurrentSelection()
+
+                else -> when (event.keyCode) {
+                    KeyEvent.KEYCODE_MENU,
+                    KeyEvent.KEYCODE_ESCAPE,
+                    -> {
+                        if (event.repeatCount == 0) {
+                            root.playTvSound(SoundEffectConstants.CLICK)
+                            close()
+                        }
+                        return true
                     }
-                    return true
+
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        cancelCenterLongPress()
+                        if (event.repeatCount == 0) {
+                            root.playTvSound(SoundEffectConstants.NAVIGATION_LEFT)
+                            moveSideways(-1)
+                        }
+                        return true
+                    }
+
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        cancelCenterLongPress()
+                        if (event.repeatCount == 0) {
+                            root.playTvSound(SoundEffectConstants.NAVIGATION_RIGHT)
+                            moveSideways(1)
+                        }
+                        return true
+                    }
                 }
             }
+        } else if (event.action == KeyEvent.ACTION_UP && event.isConfirmKey()) {
+            handler.removeCallbacks(centerLongPressRunnable)
+            val wasDown = centerPress == CENTER_DOWN
+            centerPress = CENTER_IDLE
+            if (wasDown && !isSettingsTab) {
+                root.playTvSound(SoundEffectConstants.CLICK)
+                confirmCurrentSelection()
+            }
+            return true
         }
         return false
     }
@@ -1086,35 +1074,8 @@ class ChannelDrawer(
     /** 非环形小收藏列表按到首尾尽头时的轻阻尼回弹，与设置页边界反馈统一物理语言 */
     private fun bumpWheelEdge(delta: Int) {
         val bumpPx = -delta * context.dp(Spacing.MOTION_BOUNDARY_BUMP).toFloat()
-        wheelTrack.animate().setUpdateListener(null).cancel()
-        wheelTrack.animate()
-            .translationY(bumpPx)
-            .setDuration(WHEEL_EDGE_OUT_MS)
-            .setInterpolator(Motion.FLUID_OUT)
-            .withEndAction {
-                wheelTrack.animate()
-                    .translationY(0f)
-                    .setDuration(WHEEL_EDGE_BACK_MS)
-                    .setInterpolator(Motion.FLUID_SPRING)
-                    .start()
-            }
-            .start()
-        centerFocusFrame?.let { frame ->
-            val restY = focusSlotOffset * rowHeightPx().toFloat()
-            frame.animate().setUpdateListener(null).cancel()
-            frame.animate()
-                .translationY(restY + bumpPx)
-                .setDuration(WHEEL_EDGE_OUT_MS)
-                .setInterpolator(Motion.FLUID_OUT)
-                .withEndAction {
-                    frame.animate()
-                        .translationY(restY)
-                        .setDuration(WHEEL_EDGE_BACK_MS)
-                        .setInterpolator(Motion.FLUID_SPRING)
-                        .start()
-                }
-                .start()
-        }
+        wheelTrack.nudgeBoundary(dyPx = bumpPx)
+        centerFocusFrame?.nudgeBoundary(dyPx = bumpPx, restY = focusSlotOffset * rowHeightPx().toFloat())
     }
 
     private fun shiftCenterChannel(
@@ -1480,21 +1441,17 @@ class ChannelDrawer(
         wheelViewport.invalidate()
 
         if (transitionDirection != 0) {
-            enteringView.translationX = transitionDirection * context.dp(Spacing.MOTION_PAGE_SHIFT).toFloat()
-            enteringView.alpha = 0f
-            enteringView.animate()
-                .translationX(0f)
-                .alpha(1f)
-                .setDuration(Motion.GROUP_SWITCH_MS)
-                .setInterpolator(Motion.FLUID_OUT)
-                .withLayer()
-                .start()
+            enteringView.animateSlideInX(
+                fromShiftPx = transitionDirection * context.dp(Spacing.MOTION_PAGE_SHIFT).toFloat(),
+                fromAlpha = 0f,
+                durationMs = Motion.GROUP_SWITCH_MS,
+                withLayer = true,
+            )
         }
     }
 
     private fun startProgressTicker() {
-        handler.removeCallbacks(progressTicker)
-        handler.postDelayed(progressTicker, PROGRESS_TICK_MS)
+        handler.reschedule(progressTicker, PROGRESS_TICK_MS)
     }
 
     private fun stopProgressTicker() {
@@ -2067,7 +2024,6 @@ class ChannelDrawer(
 
     /** Kubai 线性圆润五角星：未收藏空心描边，已收藏品牌红实心，收藏时播放原版旋 72° 弹簧动效与扩散光环 */
     private class FavoriteStarView(context: Context) : KubaiIconView(context, KubaiIcons.STAR, strokeUnits = 2f) {
-        private val density = resources.displayMetrics.density
         private var starred = false
         private var starCenterX = 0f
         private var starCenterY = 0f
@@ -2077,7 +2033,7 @@ class ChannelDrawer(
         private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = OklchTheme.palette.brand
             style = Paint.Style.STROKE
-            strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
+            strokeWidth = context.dpF(1.5f).coerceAtLeast(1.5f)
         }
 
         init {
@@ -2107,15 +2063,14 @@ class ChannelDrawer(
                 if (value) {
                     play()
                     haloAnimator?.cancel()
-                    haloAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                        duration = STAR_HALO_MS
-                        interpolator = Motion.FLUID_OUT
-                        addUpdateListener { anim ->
-                            haloProgress = anim.animatedFraction
+                    haloAnimator = Motion.startFractionAnimator(
+                        durationMs = STAR_HALO_MS,
+                        interpolator = Motion.FLUID_OUT,
+                        onFraction = { f ->
+                            haloProgress = f
                             invalidate()
-                        }
-                        start()
-                    }
+                        },
+                    )
                 } else {
                     stopAnimation()
                     animate().cancel()
@@ -2140,7 +2095,8 @@ class ChannelDrawer(
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            val iconPx = (STAR_ICON_DP * density).roundToInt()
+            val iconSizePx = context.dpF(STAR_ICON_DP)
+            val iconPx = iconSizePx.roundToInt()
             val hPad = ((w - iconPx) / 2).coerceAtLeast(0)
             val vPad = ((h - iconPx) / 2).coerceAtLeast(0)
             if (paddingLeft != hPad || paddingTop != vPad || paddingRight != hPad || paddingBottom != vPad) {
@@ -2148,7 +2104,7 @@ class ChannelDrawer(
             }
             starCenterX = w / 2f
             starCenterY = h / 2f
-            starOuterR = (STAR_ICON_DP * density) / 2f
+            starOuterR = iconSizePx / 2f
         }
 
         override fun onDrawUnderlay(canvas: Canvas) {
@@ -2241,8 +2197,6 @@ class ChannelDrawer(
         private const val STAR_ICON_DP = 20f
         private const val STAR_HALO_MS = 280L
         private const val STAR_HALO_MAX_ALPHA = 0x73
-        private const val WHEEL_EDGE_OUT_MS = 65L
-        private const val WHEEL_EDGE_BACK_MS = 150L
 
         private const val TAB_TEXT_SP = 17f
         private const val COMPACT_TAB_TEXT_SP = 14.5f

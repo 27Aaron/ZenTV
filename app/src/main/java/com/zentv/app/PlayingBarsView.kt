@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
-import android.view.animation.LinearInterpolator
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -62,7 +61,7 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
             val anim = animator ?: ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = BARS_CYCLE_MS
                 repeatCount = ValueAnimator.INFINITE
-                interpolator = LINEAR_INTERPOLATOR
+                interpolator = Motion.LINEAR
                 addUpdateListener { a ->
                     phase = a.animatedFraction
                     invalidate()
@@ -101,6 +100,5 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
         private val BAR_PEAKS = floatArrayOf(0.80f, 1.0f, 0.85f)
         private val PHASE_1 = doubleArrayOf(0.0, 1.9, 3.8)
         private val PHASE_2 = doubleArrayOf(0.8, 3.1, 5.2)
-        private val LINEAR_INTERPOLATOR = LinearInterpolator()
     }
 }

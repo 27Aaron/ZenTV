@@ -2,9 +2,12 @@ package com.zentv.app
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.graphics.Color
 import android.view.View
+import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.TextView
 import kotlin.math.roundToInt
@@ -28,6 +31,9 @@ internal object Motion {
 
     /** 极克制的微弹性（约 2%~3% 余韵）：底杠滑行、按压回正、灵动胶囊浮现、撞墙回弹 */
     val FLUID_SPRING = PathInterpolator(0.34f, 1.26f, 0.64f, 1f)
+
+    /** 匀速插值：音浪波形、加载流光、矢量图标时间轴共用单例 */
+    val LINEAR = LinearInterpolator()
 
     /** 侧边栏展开 + 画面收缩 + 浮层停靠 */
     const val DRAWER_OPEN_MS = 300L
@@ -80,12 +86,52 @@ internal object Motion {
     /** 文字颜色平滑过渡 */
     const val COLOR_TRANSITION_MS = 180L
 
+    /** 加载呼吸脉冲（封面红杠、慢换台胶囊） */
+    const val PULSE_MS = 1200L
+
+    /** 列表/焦点撞墙轻阻尼回弹 */
+    const val BOUNDARY_OUT_MS = 65L
+    const val BOUNDARY_BACK_MS = 150L
+
+    /** 悬浮胶囊/卡片默认入场缩放起点 */
+    const val FLOAT_ENTRY_SCALE = 0.94f
+
     private val COLOR_ANIM_TAG_KEY = R.color.ic_launcher_background
 
     /** 按剩余位移比例缩放收尾时长：拖过 80% 再松手不再生硬跑满整段时长 */
     fun scaledDuration(baseMs: Long, remainingFraction: Float, minMs: Long = 100L): Long {
         val clamped = remainingFraction.coerceIn(0f, 1f)
         return (baseMs * clamped).roundToLong().coerceIn(minMs.coerceAtMost(baseMs), baseMs)
+    }
+
+    /** 启动 `0f..1f` 比例进度补间，可选结束回调（收到动画实例便于校验是否已被替换）。 */
+    fun startFractionAnimator(
+        durationMs: Long,
+        interpolator: TimeInterpolator = FLUID_OUT,
+        onFraction: (Float) -> Unit,
+        onEnd: ((Animator) -> Unit)? = null,
+    ): ValueAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = durationMs
+        this.interpolator = interpolator
+        addUpdateListener { anim -> onFraction(anim.animatedFraction) }
+        if (onEnd != null) {
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = onEnd(animation)
+            })
+        }
+        start()
+    }
+
+    /** 创建无限往返透明度呼吸动画（统一使用 [FLUID_IN_OUT] 曲线与 [PULSE_MS] 节拍）。 */
+    fun createAlphaPulse(
+        target: View,
+        minAlpha: Float,
+        durationMs: Long = PULSE_MS,
+    ): ObjectAnimator = ObjectAnimator.ofFloat(target, View.ALPHA, 1f, minAlpha).apply {
+        duration = durationMs
+        repeatCount = ValueAnimator.INFINITE
+        repeatMode = ValueAnimator.REVERSE
+        interpolator = FLUID_IN_OUT
     }
 
     /** 平滑过渡文字颜色，原始整型通道插值零装箱，视图卸载或结束后自动释放引用 */
@@ -106,15 +152,14 @@ internal object Motion {
         val dr = Color.red(targetColor) - r0
         val dg = Color.green(targetColor) - g0
         val db = Color.blue(targetColor) - b0
-        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = COLOR_TRANSITION_MS
-            interpolator = FLUID_IN_OUT
-            addUpdateListener {
+        val anim = startFractionAnimator(
+            durationMs = COLOR_TRANSITION_MS,
+            interpolator = FLUID_IN_OUT,
+            onFraction = { f ->
                 if (!view.isAttachedToWindow) {
-                    it.cancel()
-                    return@addUpdateListener
+                    (view.getTag(COLOR_ANIM_TAG_KEY) as? ValueAnimator)?.cancel()
+                    return@startFractionAnimator
                 }
-                val f = it.animatedFraction
                 view.setTextColor(
                     Color.argb(
                         (a0 + da * f).roundToInt(),
@@ -123,16 +168,99 @@ internal object Motion {
                         (b0 + db * f).roundToInt(),
                     ),
                 )
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (view.getTag(COLOR_ANIM_TAG_KEY) === animation) {
-                        view.setTag(COLOR_ANIM_TAG_KEY, null)
-                    }
+            },
+            onEnd = { animation ->
+                if (view.getTag(COLOR_ANIM_TAG_KEY) === animation) {
+                    view.setTag(COLOR_ANIM_TAG_KEY, null)
                 }
-            })
-        }
+            },
+        )
         view.setTag(COLOR_ANIM_TAG_KEY, anim)
-        anim.start()
     }
+}
+
+/** 悬浮药丸/提示卡片微弹性浮现：隐藏态从 [shiftY]/[fromScale] 起步，已在场时平滑接续。 */
+internal fun View.animateFloatReveal(
+    shiftY: Float = 0f,
+    fromScale: Float = Motion.FLOAT_ENTRY_SCALE,
+    durationMs: Long = Motion.CARD_FADE_IN_MS,
+) {
+    animate().cancel()
+    if (visibility != View.VISIBLE) {
+        alpha = 0f
+        scaleX = fromScale
+        scaleY = fromScale
+        if (shiftY != 0f) translationY = shiftY
+        visibility = View.VISIBLE
+    }
+    animate()
+        .alpha(1f)
+        .scaleX(1f)
+        .scaleY(1f)
+        .translationY(0f)
+        .setDuration(durationMs)
+        .setInterpolator(Motion.FLUID_SPRING)
+        .start()
+}
+
+/** 悬浮药丸/提示卡片柔和退场：淡出并微缩回位后执行 [onEnd]。 */
+internal fun View.animateFloatDismiss(
+    shiftY: Float = 0f,
+    toScale: Float = Motion.FLOAT_ENTRY_SCALE,
+    durationMs: Long = Motion.CARD_FADE_OUT_MS,
+    onEnd: () -> Unit,
+) {
+    animate().cancel()
+    val anim = animate()
+        .alpha(0f)
+        .scaleX(toScale)
+        .scaleY(toScale)
+        .setDuration(durationMs)
+        .setInterpolator(Motion.FLUID_IN_OUT)
+        .withEndAction(onEnd)
+    if (shiftY != 0f) anim.translationY(shiftY)
+    anim.start()
+}
+
+/** 到达列表/焦点边界时的轻阻尼撞墙回弹，再弹性归位到 ([restX], [restY])。 */
+internal fun View.nudgeBoundary(
+    dxPx: Float = 0f,
+    dyPx: Float = 0f,
+    restX: Float = 0f,
+    restY: Float = 0f,
+) {
+    animate().setUpdateListener(null).cancel()
+    animate()
+        .translationX(restX + dxPx)
+        .translationY(restY + dyPx)
+        .setDuration(Motion.BOUNDARY_OUT_MS)
+        .setInterpolator(Motion.FLUID_OUT)
+        .withEndAction {
+            animate()
+                .translationX(restX)
+                .translationY(restY)
+                .setDuration(Motion.BOUNDARY_BACK_MS)
+                .setInterpolator(Motion.FLUID_SPRING)
+                .start()
+        }
+        .start()
+}
+
+/** 切换分组或翻天时的方向性水平滑入 + 淡入过渡。 */
+internal fun View.animateSlideInX(
+    fromShiftPx: Float,
+    fromAlpha: Float = 0f,
+    durationMs: Long = Motion.GROUP_SWITCH_MS,
+    withLayer: Boolean = false,
+) {
+    animate().cancel()
+    translationX = fromShiftPx
+    alpha = fromAlpha
+    val anim = animate()
+        .translationX(0f)
+        .alpha(1f)
+        .setDuration(durationMs)
+        .setInterpolator(Motion.FLUID_OUT)
+    if (withLayer) anim.withLayer()
+    anim.start()
 }

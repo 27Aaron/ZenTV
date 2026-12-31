@@ -3,7 +3,6 @@ package com.zentv.app
 import android.annotation.SuppressLint
 import android.annotation.TargetApi
 import android.animation.ObjectAnimator
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.ComponentCallbacks2
@@ -31,7 +30,6 @@ import android.view.SoundEffectConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -465,8 +463,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 首帧出来 8 秒后再静默查一次更新，避免冷启动时与首路流争抢网络和 APK 扫描 CPU */
     private fun scheduleStartUpdateCheck() {
         if (updateStartCheckDone) return
-        handler.removeCallbacks(startUpdateCheckRunnable)
-        handler.postDelayed(startUpdateCheckRunnable, UPDATE_CHECK_DELAY_MS)
+        handler.reschedule(startUpdateCheckRunnable, UPDATE_CHECK_DELAY_MS)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -854,43 +851,25 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             )
             touchGuide = it
         }
-        guide.animate().cancel()
-        guide.alpha = 0f
-        guide.scaleX = CARD_ENTRY_SCALE
-        guide.scaleY = CARD_ENTRY_SCALE
-        guide.visibility = View.VISIBLE
-        guide.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(Motion.CARD_FADE_IN_MS)
-            .setInterpolator(Motion.FLUID_SPRING)
-            .start()
-        handler.postDelayed(hideTouchGuideRunnable, TOUCH_GUIDE_DURATION_MS)
+        guide.animateFloatReveal(durationMs = Motion.CARD_FADE_IN_MS)
+        handler.reschedule(hideTouchGuideRunnable, TOUCH_GUIDE_DURATION_MS)
     }
 
     private fun hideTouchGuide(immediate: Boolean = false) {
         handler.removeCallbacks(hideTouchGuideRunnable)
         val guide = touchGuide ?: return
-        guide.animate().cancel()
         if (immediate || guide.visibility != View.VISIBLE) {
+            guide.animate().cancel()
             rootView.removeView(guide)
             touchGuide = null
             return
         }
-        guide.animate()
-            .alpha(0f)
-            .scaleX(CARD_ENTRY_SCALE)
-            .scaleY(CARD_ENTRY_SCALE)
-            .setDuration(Motion.CARD_FADE_OUT_MS)
-            .setInterpolator(Motion.FLUID_IN_OUT)
-            .withEndAction {
-                if (touchGuide === guide && guide.alpha == 0f) {
-                    rootView.removeView(guide)
-                    touchGuide = null
-                }
+        guide.animateFloatDismiss(durationMs = Motion.CARD_FADE_OUT_MS) {
+            if (touchGuide === guide && guide.alpha == 0f) {
+                rootView.removeView(guide)
+                touchGuide = null
             }
-            .start()
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -915,136 +894,20 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
 
         if (event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+            when {
+                event.isUpNavKey() -> {
                     rootView.playTvSound(SoundEffectConstants.NAVIGATION_UP)
                     cancelSeekMode()
                     return consumeChannelKey(event, -1)
                 }
 
-                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                event.isDownNavKey() -> {
                     rootView.playTvSound(SoundEffectConstants.NAVIGATION_DOWN)
                     cancelSeekMode()
                     return consumeChannelKey(event, 1)
                 }
 
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
-                    val navSound = if (direction < 0) {
-                        SoundEffectConstants.NAVIGATION_LEFT
-                    } else {
-                        SoundEffectConstants.NAVIGATION_RIGHT
-                    }
-                    if (seekActive) {
-                        val nowMs = SystemClock.uptimeMillis()
-                        if (event.repeatCount == 0) {
-                            // 空闲回看态快速连按两下右键（≤480ms）：取消刚触发的 +10s 预览，直接展开右侧节目单
-                            if (direction > 0 &&
-                                seekEnteredByRightAtMs > 0L &&
-                                nowMs - seekEnteredByRightAtMs <= DOUBLE_TAP_KEY_MS
-                            ) {
-                                seekEnteredByRightAtMs = 0L
-                                rootView.playTvSound(SoundEffectConstants.CLICK)
-                                cancelSeekMode()
-                                openGuidePanel()
-                                return true
-                            }
-                            seekEnteredByRightAtMs = 0L
-                            rootView.playTvSound(navSound)
-                            seekHoldDirection = direction
-                            seekHoldStartMs = nowMs
-                            seekLastRepeatStepMs = nowMs
-                            moveSeek(direction, SeekSteps.TAP_STEP_SEC)
-                        } else {
-                            seekEnteredByRightAtMs = 0L
-                            if (seekHoldDirection != direction) {
-                                seekHoldDirection = direction
-                                seekHoldStartMs = nowMs
-                                seekLastRepeatStepMs = nowMs - SeekSteps.REPEAT_INTERVAL_MS
-                            }
-                            if (nowMs - seekLastRepeatStepMs >= SeekSteps.REPEAT_INTERVAL_MS) {
-                                seekLastRepeatStepMs = nowMs
-                                val progDurationSec = programOverlay.displayedProgram()?.durationSec ?: 0L
-                                val step = SeekSteps.holdStepSec(nowMs - seekHoldStartMs, progDurationSec)
-                                moveSeek(direction, step)
-                            } else {
-                                scheduleSeekAutoCommit()
-                            }
-                        }
-                        return true
-                    }
-                    // 按左直接进入回看并落到最近可回看点（落后 1 分钟）；回看中单按右快进、连按两下右开右侧节目单；
-                    // 直播态按右直接打开右侧节目单
-                    val wasOverlayShown = programOverlay.isShown
-                    val canStartSeek = isPlaying && !drawerOpen &&
-                        (direction < 0 || catchupStreamStartAtSec != null)
-                    if (canStartSeek) {
-                        if (!wasOverlayShown) {
-                            val channel = channels.getOrNull(channelIndex)
-                            if (channel != null) {
-                                showProgramOverlay(channel, ProgramOverlay.MANUAL_DURATION_MS)
-                            }
-                        }
-                        if (enterSeekMode(direction)) {
-                            val nowMs = SystemClock.uptimeMillis()
-                            seekHoldDirection = direction
-                            seekHoldStartMs = nowMs
-                            seekLastRepeatStepMs = nowMs
-                            seekEnteredByRightAtMs = if (
-                                seekActive &&
-                                direction > 0 &&
-                                event.repeatCount == 0 &&
-                                catchupStreamStartAtSec != null
-                            ) {
-                                nowMs
-                            } else {
-                                0L
-                            }
-                            if (event.repeatCount == 0) rootView.playTvSound(navSound)
-                            return true
-                        }
-                    }
-                    if (event.repeatCount == 0) {
-                        rootView.playTvSound(navSound)
-                        if (direction > 0) {
-                            openGuidePanel()
-                        } else if (wasOverlayShown || !canStartSeek) {
-                            // 刚为尝试进回看才把浮层打开时，回看进不去就保留刚打开的浮层，别立刻又关掉
-                            toggleProgramOverlay()
-                        }
-                    }
-                    return true
-                }
-
-                KeyEvent.KEYCODE_INFO -> {
-                    if (event.repeatCount == 0) {
-                        rootView.playTvSound(SoundEffectConstants.CLICK)
-                        toggleProgramOverlay()
-                    }
-                    return true
-                }
-
-                KeyEvent.KEYCODE_GUIDE -> {
-                    if (event.repeatCount == 0) {
-                        rootView.playTvSound(SoundEffectConstants.CLICK)
-                        openGuidePanel()
-                    }
-                    return true
-                }
-
-                KeyEvent.KEYCODE_MENU -> {
-                    if (event.repeatCount == 0) {
-                        cancelSeekMode()
-                        rootView.playTvSound(SoundEffectConstants.CLICK)
-                        ensureChannelDrawer().open(channels.getOrNull(channelIndex))
-                    }
-                    return true
-                }
-
-                KeyEvent.KEYCODE_DPAD_CENTER,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER,
-                -> {
+                event.isConfirmKey() -> {
                     // 进度模式里确定键 = 从圆球位置起播，不再顺手开侧边栏
                     if (seekActive) {
                         rootView.playTvSound(SoundEffectConstants.CLICK)
@@ -1056,6 +919,121 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         ensureChannelDrawer().open(channels.getOrNull(channelIndex))
                     }
                     return true
+                }
+
+                else -> when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                        val navSound = if (direction < 0) {
+                            SoundEffectConstants.NAVIGATION_LEFT
+                        } else {
+                            SoundEffectConstants.NAVIGATION_RIGHT
+                        }
+                        if (seekActive) {
+                            val nowMs = SystemClock.uptimeMillis()
+                            if (event.repeatCount == 0) {
+                                // 空闲回看态快速连按两下右键（≤480ms）：取消刚触发的 +10s 预览，直接展开右侧节目单
+                                if (direction > 0 &&
+                                    seekEnteredByRightAtMs > 0L &&
+                                    nowMs - seekEnteredByRightAtMs <= DOUBLE_TAP_KEY_MS
+                                ) {
+                                    seekEnteredByRightAtMs = 0L
+                                    rootView.playTvSound(SoundEffectConstants.CLICK)
+                                    cancelSeekMode()
+                                    openGuidePanel()
+                                    return true
+                                }
+                                seekEnteredByRightAtMs = 0L
+                                rootView.playTvSound(navSound)
+                                seekHoldDirection = direction
+                                seekHoldStartMs = nowMs
+                                seekLastRepeatStepMs = nowMs
+                                moveSeek(direction, SeekSteps.TAP_STEP_SEC)
+                            } else {
+                                seekEnteredByRightAtMs = 0L
+                                if (seekHoldDirection != direction) {
+                                    seekHoldDirection = direction
+                                    seekHoldStartMs = nowMs
+                                    seekLastRepeatStepMs = nowMs - SeekSteps.REPEAT_INTERVAL_MS
+                                }
+                                if (nowMs - seekLastRepeatStepMs >= SeekSteps.REPEAT_INTERVAL_MS) {
+                                    seekLastRepeatStepMs = nowMs
+                                    val progDurationSec = programOverlay.displayedProgram()?.durationSec ?: 0L
+                                    val step = SeekSteps.holdStepSec(nowMs - seekHoldStartMs, progDurationSec)
+                                    moveSeek(direction, step)
+                                } else {
+                                    scheduleSeekAutoCommit()
+                                }
+                            }
+                            return true
+                        }
+                        // 按左直接进入回看并落到最近可回看点（落后 1 分钟）；回看中单按右快进、连按两下右开右侧节目单；
+                        // 直播态按右直接打开右侧节目单
+                        val wasOverlayShown = programOverlay.isShown
+                        val canStartSeek = isPlaying && !drawerOpen &&
+                            (direction < 0 || catchupStreamStartAtSec != null)
+                        if (canStartSeek) {
+                            if (!wasOverlayShown) {
+                                val channel = channels.getOrNull(channelIndex)
+                                if (channel != null) {
+                                    showProgramOverlay(channel, ProgramOverlay.MANUAL_DURATION_MS)
+                                }
+                            }
+                            if (enterSeekMode(direction)) {
+                                val nowMs = SystemClock.uptimeMillis()
+                                seekHoldDirection = direction
+                                seekHoldStartMs = nowMs
+                                seekLastRepeatStepMs = nowMs
+                                seekEnteredByRightAtMs = if (
+                                    seekActive &&
+                                    direction > 0 &&
+                                    event.repeatCount == 0 &&
+                                    catchupStreamStartAtSec != null
+                                ) {
+                                    nowMs
+                                } else {
+                                    0L
+                                }
+                                if (event.repeatCount == 0) rootView.playTvSound(navSound)
+                                return true
+                            }
+                        }
+                        if (event.repeatCount == 0) {
+                            rootView.playTvSound(navSound)
+                            if (direction > 0) {
+                                openGuidePanel()
+                            } else if (wasOverlayShown || !canStartSeek) {
+                                // 刚为尝试进回看才把浮层打开时，回看进不去就保留刚打开的浮层，别立刻又关掉
+                                toggleProgramOverlay()
+                            }
+                        }
+                        return true
+                    }
+
+                    KeyEvent.KEYCODE_INFO -> {
+                        if (event.repeatCount == 0) {
+                            rootView.playTvSound(SoundEffectConstants.CLICK)
+                            toggleProgramOverlay()
+                        }
+                        return true
+                    }
+
+                    KeyEvent.KEYCODE_GUIDE -> {
+                        if (event.repeatCount == 0) {
+                            rootView.playTvSound(SoundEffectConstants.CLICK)
+                            openGuidePanel()
+                        }
+                        return true
+                    }
+
+                    KeyEvent.KEYCODE_MENU -> {
+                        if (event.repeatCount == 0) {
+                            cancelSeekMode()
+                            rootView.playTvSound(SoundEffectConstants.CLICK)
+                            ensureChannelDrawer().open(channels.getOrNull(channelIndex))
+                        }
+                        return true
+                    }
                 }
             }
         }
@@ -1086,8 +1064,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelIndex = targetIndex
         showProgramOverlay(channel)
         pendingDrawerSwitchChannel = channel
-        handler.removeCallbacks(drawerSwitchRunnable)
-        handler.postDelayed(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
+        handler.reschedule(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
     }
 
     private fun registerBackCallback() {
@@ -1177,8 +1154,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             dockOverlayToActivePanel(channel)
         }
         pendingDrawerSwitchChannel = channel
-        handler.removeCallbacks(drawerSwitchRunnable)
-        handler.postDelayed(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
+        handler.reschedule(drawerSwitchRunnable, DRAWER_SWITCH_DEBOUNCE_MS)
     }
 
     private fun selectQualityFromDrawer(definition: YspClient.Definition) {
@@ -1417,12 +1393,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 加载/重连时让顶部红杠呼吸；停播或报错时保持静止，两种状态一眼分得出来 */
     private fun startLoadingPulse() {
         statusAccent.alpha = 1f
-        val animator = accentPulse ?: ObjectAnimator.ofFloat(statusAccent, View.ALPHA, 1f, 0.35f).apply {
-            duration = PULSE_DURATION_MS
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            interpolator = AccelerateDecelerateInterpolator()
-        }.also { accentPulse = it }
+        val animator = accentPulse ?: Motion.createAlphaPulse(statusAccent, minAlpha = 0.35f)
+            .also { accentPulse = it }
         if (!animator.isRunning) animator.start()
     }
 
@@ -1743,8 +1715,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     }
 
     private fun scheduleSeekAutoCommit() {
-        handler.removeCallbacks(seekCommitRunnable)
-        handler.postDelayed(seekCommitRunnable, SEEK_AUTO_COMMIT_MS)
+        handler.reschedule(seekCommitRunnable, SEEK_AUTO_COMMIT_MS)
     }
 
     /** 确定键/停顿自动生效：从圆球位置起播 */
@@ -1834,21 +1805,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         channelCardText.text = Typography.format(text)
         updateChannelCardInset()
-        if (channelCard.visibility != View.VISIBLE) {
-            channelCard.alpha = 0f
-            channelCard.translationY = dp(Spacing.MOTION_FLOAT_SHIFT).toFloat()
-            channelCard.scaleX = CARD_ENTRY_SCALE
-            channelCard.scaleY = CARD_ENTRY_SCALE
-            channelCard.visibility = View.VISIBLE
-        }
-        channelCard.animate()
-            .alpha(1f)
-            .translationY(0f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(Motion.CARD_FADE_IN_MS)
-            .setInterpolator(Motion.FLUID_SPRING)
-            .start()
+        channelCard.animateFloatReveal(
+            shiftY = dp(Spacing.MOTION_FLOAT_SHIFT).toFloat(),
+            durationMs = Motion.CARD_FADE_IN_MS,
+        )
         if (durationMs > 0) handler.postDelayed(hideCardRunnable, durationMs)
     }
 
@@ -1905,8 +1865,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private fun hideChannelCard() {
         handler.removeCallbacks(hideCardRunnable)
         cardKind = CardKind.NONE
-        channelCard.animate().cancel()
         if (channelCard.visibility != View.VISIBLE) {
+            channelCard.animate().cancel()
             channelCardIcon.stopAnimation()
             channelCard.visibility = View.GONE
             channelCard.alpha = 1f
@@ -1915,22 +1875,18 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             channelCard.scaleY = 1f
             return
         }
-        channelCard.animate()
-            .alpha(0f)
-            .translationY(dp(Spacing.MOTION_FLOAT_SHIFT).toFloat())
-            .scaleX(CARD_ENTRY_SCALE)
-            .scaleY(CARD_ENTRY_SCALE)
-            .setDuration(Motion.CARD_FADE_OUT_MS)
-            .setInterpolator(Motion.FLUID_IN_OUT)
-            .withEndAction {
-                if (cardKind == CardKind.NONE) {
-                    channelCardIcon.stopAnimation()
-                    channelCard.visibility = View.GONE
-                    channelCard.scaleX = 1f
-                    channelCard.scaleY = 1f
-                }
+        channelCard.animateFloatDismiss(
+            shiftY = dp(Spacing.MOTION_FLOAT_SHIFT).toFloat(),
+            durationMs = Motion.CARD_FADE_OUT_MS,
+        ) {
+            if (cardKind == CardKind.NONE) {
+                channelCardIcon.stopAnimation()
+                channelCard.visibility = View.GONE
+                channelCard.scaleX = 1f
+                channelCard.scaleY = 1f
+                channelCard.translationY = 0f
             }
-            .start()
+        }
     }
 
     // ---------- 应用内更新 ----------
@@ -1975,8 +1931,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         switching = true
         switchHintLabel = label
         slowSwitchShown = false
-        handler.removeCallbacks(slowSwitchRunnable)
-        handler.postDelayed(slowSwitchRunnable, delayMs)
+        handler.reschedule(slowSwitchRunnable, delayMs)
     }
 
     private fun cancelSwitchHint() {
@@ -2074,8 +2029,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     /** 直播出画后延后 400 ms 低优预热选台缩略图（退后台返回时也能从本地磁盘秒热回内存） */
     private fun scheduleSnapshotWarmup() {
         if (isFinishing || isDestroyed || !isPlaying || drawerOpen) return
-        handler.removeCallbacks(snapshotWarmupRunnable)
-        handler.postDelayed(snapshotWarmupRunnable, SNAPSHOT_WARMUP_DELAY_MS)
+        handler.reschedule(snapshotWarmupRunnable, SNAPSHOT_WARMUP_DELAY_MS)
     }
 
     private fun warmInitialSnapshots() {
@@ -2099,9 +2053,11 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 电视全屏直播稳态后，按最近一次切台方向静默预取下一台纯地址（零分片流量，扫台秒切） */
     private fun scheduleNeighborPrefetch() {
-        handler.removeCallbacks(neighborPrefetchRunnable)
-        if (!isTelevision || catchupStreamStartAtSec != null || drawerOpen || guideOpen || channels.size < 2) return
-        handler.postDelayed(neighborPrefetchRunnable, NEIGHBOR_PREFETCH_DELAY_MS)
+        if (!isTelevision || catchupStreamStartAtSec != null || drawerOpen || guideOpen || channels.size < 2) {
+            handler.removeCallbacks(neighborPrefetchRunnable)
+            return
+        }
+        handler.reschedule(neighborPrefetchRunnable, NEIGHBOR_PREFETCH_DELAY_MS)
     }
 
     private fun prefetchNextNeighbor() {
@@ -2748,7 +2704,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
         private const val PILL_TEXT_SHADOW_RADIUS = 2.5f
         private const val PILL_TEXT_SHADOW_DY = 1f
-        private const val CARD_ENTRY_SCALE = 0.94f
         private const val TV_CARD_ICON_DP = 18
         private const val PHONE_CARD_ICON_DP = 15
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
@@ -2766,7 +2721,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val PIP_MAX_ASPECT = 2.38f
         private const val TOUCH_GUIDE_DURATION_MS = 5000L
         private const val TOUCH_GUIDE_TEXT = "轻点开关控制栏 · 右滑选台 · 左滑节目单 · 上下滑调亮度/音量"
-        private const val PULSE_DURATION_MS = 1200L
         private const val DRAWER_SWITCH_DEBOUNCE_MS = 140L
         /** 回看这档连着放不出来就回到直播，不在死节目上耗着（2 次立刻重试 + 1 轮退避之后） */
         private const val CATCHUP_FAILURE_FALLBACK = 3

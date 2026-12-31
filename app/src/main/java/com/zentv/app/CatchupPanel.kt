@@ -14,7 +14,6 @@ import android.text.SpannedString
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -149,14 +148,12 @@ internal class CatchupPanel(
         null
     }
 
-    private val mediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-
     private val dayLabelView = context.singleLineText(
         dayBarTextSp(),
         OklchTheme.palette.textOption,
         ellipsizeEnd = true,
     ).apply {
-        typeface = mediumTypeface
+        typeface = MEDIUM_TYPEFACE
         letterSpacing = 0.02f
         lockCjkSingleLineMinHeight()
     }
@@ -418,7 +415,7 @@ internal class CatchupPanel(
         private var swiping = false
         private var swipeDelta = 0
         private var canStepSwipe = false
-        private var tracker: VelocityTracker? = null
+        private val tracker = RawVelocityTracker()
 
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             if (!selectOnTap || !isVisible || dayBuckets.isEmpty() || listView.visibility != View.VISIBLE) {
@@ -432,18 +429,16 @@ internal class CatchupPanel(
                     swiping = false
                     swipeDelta = 0
                     canStepSwipe = false
-                    recycleTracker()
-                    tracker = VelocityTracker.obtain()
-                    track(ev)
+                    tracker.begin(ev)
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    track(ev)
+                    tracker.add(ev)
                     if (maybeStartSwipe(ev)) return true
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    recycleTracker()
+                    tracker.recycle()
                 }
             }
             return false
@@ -461,7 +456,7 @@ internal class CatchupPanel(
                 val canStep = findAdjacentPlayableDayIndex(delta) >= 0
                 // 右滑且已到最早一天：不拦截，交还外层 EdgeDrawerPanel 跟手右滑收起面板
                 if (dx > 0f && !canStep) {
-                    recycleTracker()
+                    tracker.recycle()
                     return false
                 }
                 swiping = true
@@ -485,14 +480,14 @@ internal class CatchupPanel(
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> return true
                     MotionEvent.ACTION_MOVE -> {
-                        track(ev)
+                        tracker.add(ev)
                         if (maybeStartSwipe(ev)) return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endDrag()
                 }
                 return super.onTouchEvent(ev)
             }
-            track(ev)
+            tracker.add(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downX
@@ -506,9 +501,8 @@ internal class CatchupPanel(
 
                 MotionEvent.ACTION_UP -> {
                     val dx = ev.rawX - downX
-                    tracker?.computeCurrentVelocity(1000)
-                    val velocityX = tracker?.xVelocity ?: 0f
-                    val flingPx = DAY_SWIPE_FLING_VELOCITY_DP * resources.displayMetrics.density
+                    val velocityX = tracker.xVelocity()
+                    val flingPx = context.dpF(DAY_SWIPE_FLING_VELOCITY_DP)
                     val commit = canStepSwipe &&
                         shouldCommitDaySwipe(dxPx = dx, velocityXPx = velocityX, widthPx = width, flingThresholdPx = flingPx)
                     endDrag()
@@ -552,22 +546,10 @@ internal class CatchupPanel(
             }
         }
 
-        private fun track(ev: MotionEvent) {
-            val copy = MotionEvent.obtain(ev)
-            copy.setLocation(ev.rawX, ev.rawY)
-            tracker?.addMovement(copy)
-            copy.recycle()
-        }
-
         private fun endDrag() {
             swiping = false
             decided = false
-            recycleTracker()
-        }
-
-        private fun recycleTracker() {
-            tracker?.recycle()
-            tracker = null
+            tracker.recycle()
         }
     }.apply {
         orientation = LinearLayout.VERTICAL
@@ -1016,31 +998,15 @@ internal class CatchupPanel(
     }
 
     private fun animateDayBar(delta: Int) {
-        dayLabelView.animate().cancel()
         val shift = (if (delta > 0) 1 else -1) * context.dp(Spacing.MOTION_FLOAT_SHIFT).toFloat()
-        dayLabelView.translationX = shift
-        dayLabelView.alpha = DAY_FLIP_START_ALPHA
-        dayLabelView.animate()
-            .translationX(0f)
-            .alpha(1f)
-            .setDuration(DAY_FLIP_MS)
-            .setInterpolator(Motion.FLUID_OUT)
-            .start()
+        dayLabelView.animateSlideInX(fromShiftPx = shift, fromAlpha = DAY_FLIP_START_ALPHA, durationMs = DAY_FLIP_MS)
         val arrow = if (delta < 0) dayPrevArrow else dayNextArrow
         arrow.play()
     }
 
     private fun animateDayFlip(delta: Int) {
-        listView.animate().cancel()
         val shift = (if (delta > 0) 1 else -1) * context.dp(Spacing.MOTION_PAGE_SHIFT).toFloat()
-        listView.translationX = shift
-        listView.alpha = DAY_FLIP_START_ALPHA
-        listView.animate()
-            .translationX(0f)
-            .alpha(1f)
-            .setDuration(DAY_FLIP_MS)
-            .setInterpolator(Motion.FLUID_OUT)
-            .start()
+        listView.animateSlideInX(fromShiftPx = shift, fromAlpha = DAY_FLIP_START_ALPHA, durationMs = DAY_FLIP_MS)
     }
 
     /** 确定键/点击：直播行回到直播，节目行从片头开始回看；不可选行没有反应 */
@@ -1302,11 +1268,7 @@ internal class CatchupPanel(
 
     /** 兼容系统大字号（sp）：常规字号保持既定列宽，调大字号时按实际数字宽度自动拓宽防止裁切 */
     private fun timeColWidthPx(): Int {
-        measurePaint.textSize = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP,
-            timeTextSp(),
-            context.resources.displayMetrics,
-        )
+        measurePaint.textSize = context.spPx(timeTextSp())
         val measured = ceil(maxOf(measurePaint.measureText("00:00"), measurePaint.measureText("现在"))).toInt()
         return maxOf(context.dp(timeColWidthDp()), measured + context.dp(Spacing.GUIDE_TIME_SAFETY_PAD))
     }

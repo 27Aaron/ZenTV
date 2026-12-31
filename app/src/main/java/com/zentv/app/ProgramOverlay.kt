@@ -1,7 +1,5 @@
 package com.zentv.app
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
@@ -24,7 +22,6 @@ import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -544,7 +541,7 @@ class ProgramOverlay(private val context: Context) {
         programTimeView = context.singleLineText(timeTextSp, FULLSCREEN_SECONDARY).apply {
             fontFeatureSettings = "tnum"
             // 纯数字时间段无下伸部，微调 +1dp 视觉下沉与左侧中文节目名光学居中齐平
-            translationY = context.resources.displayMetrics.density
+            translationY = context.dpF(1f)
             setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
         }
 
@@ -1001,8 +998,7 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun armSeekIdleTimer() {
-        handler.removeCallbacks(seekIdleRunnable)
-        handler.postDelayed(seekIdleRunnable, SEEK_IDLE_TIMEOUT_MS)
+        handler.reschedule(seekIdleRunnable, SEEK_IDLE_TIMEOUT_MS)
     }
 
     private fun applySeek(targetSec: Long, animate: Boolean = false) {
@@ -1448,8 +1444,7 @@ class ProgramOverlay(private val context: Context) {
             animateBars(enter = true)
         }
         handler.removeCallbacks(clockTickRunnable)
-        handler.removeCallbacks(tickRunnable)
-        handler.postDelayed(tickRunnable, TICK_INTERVAL_MS)
+        handler.reschedule(tickRunnable, TICK_INTERVAL_MS)
         startSpeedSampling()
     }
 
@@ -1492,9 +1487,10 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun scheduleAutoHide(durationMs: Long) {
-        handler.removeCallbacks(autoHideRunnable)
         if (durationMs > 0L) {
-            handler.postDelayed(autoHideRunnable, durationMs)
+            handler.reschedule(autoHideRunnable, durationMs)
+        } else {
+            handler.removeCallbacks(autoHideRunnable)
         }
     }
 
@@ -1559,13 +1555,11 @@ class ProgramOverlay(private val context: Context) {
         }
         val from = infoAlpha
         val entering = target > from
-        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = if (entering) Motion.OVERLAY_FADE_IN_MS else Motion.OVERLAY_FADE_OUT_MS
-            interpolator = if (entering) Motion.FLUID_OUT else Motion.FLUID_IN_OUT
-            addUpdateListener { applyInfoAlpha(from + (target - from) * it.animatedFraction) }
-        }
-        animator.start()
-        infoAnimator = animator
+        infoAnimator = Motion.startFractionAnimator(
+            durationMs = if (entering) Motion.OVERLAY_FADE_IN_MS else Motion.OVERLAY_FADE_OUT_MS,
+            interpolator = if (entering) Motion.FLUID_OUT else Motion.FLUID_IN_OUT,
+            onFraction = { f -> applyInfoAlpha(from + (target - from) * f) },
+        )
     }
 
     private fun cancelInfoAnimation() {
@@ -1575,11 +1569,13 @@ class ProgramOverlay(private val context: Context) {
 
     /** 浮层收起后每分钟整点对一次表（用服务器时间），不用一直跑 15 秒的整层刷新 */
     private fun scheduleMinuteClock() {
-        handler.removeCallbacks(clockTickRunnable)
-        if (!clockPersistent) return
+        if (!clockPersistent) {
+            handler.removeCallbacks(clockTickRunnable)
+            return
+        }
         val nowSec = ProgramGuide.nowSec()
         val toNextMinute = MINUTE_MS - nowSec * 1000L % MINUTE_MS + CLOCK_TICK_SLACK_MS
-        handler.postDelayed(clockTickRunnable, toNextMinute)
+        handler.reschedule(clockTickRunnable, toNextMinute)
     }
 
     private fun hasRoomWhenDocked(insetPx: Int = dockedInset): Boolean {
@@ -1614,26 +1610,22 @@ class ProgramOverlay(private val context: Context) {
             return 0L
         }
         val scaledMs = Motion.scaledDuration(durationMs, abs(targetFraction - startFraction))
-        dockAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = scaledMs
-            interpolator = Motion.FLUID_OUT
-            addUpdateListener { anim ->
-                val t = anim.animatedFraction
+        dockAnimator = Motion.startFractionAnimator(
+            durationMs = scaledMs,
+            interpolator = Motion.FLUID_OUT,
+            onFraction = { t ->
                 setDockLayout(
                     (startInset + (targetInset - startInset) * t).roundToInt(),
                     startFraction + (targetFraction - startFraction) * t,
                 )
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (dockAnimator === animation) {
-                        dockAnimator = null
-                        applyDockingLayout()
-                    }
+            },
+            onEnd = { animation ->
+                if (dockAnimator === animation) {
+                    dockAnimator = null
+                    applyDockingLayout()
                 }
-            })
-            start()
-        }
+            },
+        )
         return scaledMs
     }
 
@@ -1914,12 +1906,8 @@ class ProgramOverlay(private val context: Context) {
     /** 与加载封面红杠同节拍的轻量呼吸，并同步在底部进度条扫过柔光流光 */
     private fun startStatusPulse() {
         progressBar.setLoadingShimmer(true)
-        val animator = statusPulse ?: ObjectAnimator.ofFloat(statusBadgeView, View.ALPHA, 1f, 0.45f).apply {
-            duration = STATUS_PULSE_MS
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            interpolator = AccelerateDecelerateInterpolator()
-        }.also { statusPulse = it }
+        val animator = statusPulse ?: Motion.createAlphaPulse(statusBadgeView, minAlpha = 0.45f)
+            .also { statusPulse = it }
         if (!animator.isRunning) {
             statusBadgeView.alpha = 1f
             animator.start()
@@ -1950,8 +1938,7 @@ class ProgramOverlay(private val context: Context) {
     private fun startSpeedSampling() {
         if (!shouldSampleSpeed()) return
         renderSpeed()
-        handler.removeCallbacks(speedTickRunnable)
-        handler.postDelayed(speedTickRunnable, speedMeter.nextDelayMs())
+        handler.reschedule(speedTickRunnable, speedMeter.nextDelayMs())
     }
 
     private fun stopSpeedSampling(resetBaseline: Boolean = false) {
@@ -2215,9 +2202,8 @@ class ProgramOverlay(private val context: Context) {
         context: Context,
         sizeSp: Float,
     ) : TextView(context) {
-        private val density = context.resources.displayMetrics.density
-        private val strokeWidthPx = CLOCK_OUTLINE_STROKE_DP * density
-        val outlinePadPx: Int = ceil(strokeWidthPx * 0.5f + density * 0.5f).toInt()
+        private val strokeWidthPx = context.dpF(CLOCK_OUTLINE_STROKE_DP)
+        val outlinePadPx: Int = ceil(strokeWidthPx * 0.5f + context.dpF(0.5f)).toInt()
         private var outlineColor: Int = HEADER_OUTLINE_COLOR
 
         init {
@@ -2277,15 +2263,13 @@ class ProgramOverlay(private val context: Context) {
         clockSp: Float,
         speedSp: Float,
     ) : View(context) {
-        private val dm = context.resources.displayMetrics
-        private val speedTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        private val speedTextSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, speedSp, dm)
-        private val textOutlineStrokePx = SPEED_OUTLINE_STROKE_DP * dm.density
-        val outlinePadPx: Int = ceil(textOutlineStrokePx * 0.5f + dm.density * 0.5f).toInt()
+        private val speedTextSizePx = context.spPx(speedSp)
+        private val textOutlineStrokePx = context.dpF(SPEED_OUTLINE_STROKE_DP)
+        val outlinePadPx: Int = ceil(textOutlineStrokePx * 0.5f + context.dpF(0.5f)).toInt()
 
         private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = speedTextSizePx
-            typeface = speedTypeface
+            typeface = MEDIUM_TYPEFACE
             fontFeatureSettings = "tnum"
             textAlign = Paint.Align.RIGHT
             style = Paint.Style.STROKE
@@ -2296,7 +2280,7 @@ class ProgramOverlay(private val context: Context) {
         }
         private val textFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = speedTextSizePx
-            typeface = speedTypeface
+            typeface = MEDIUM_TYPEFACE
             fontFeatureSettings = "tnum"
             textAlign = Paint.Align.RIGHT
             style = Paint.Style.FILL
@@ -2332,7 +2316,7 @@ class ProgramOverlay(private val context: Context) {
 
         init {
             val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, clockSp, dm)
+                textSize = context.spPx(clockSp)
             }
             val clockFm = clockPaint.fontMetrics
             val bounds = Rect()
@@ -2345,24 +2329,20 @@ class ProgramOverlay(private val context: Context) {
             textFillPaint.getTextBounds("88", 0, 2, bounds)
             rowCapH = bounds.height().toFloat()
             val rowTopOffset = -bounds.top.toFloat()
-            val minGapPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, SPEED_MIN_ROW_GAP_DP, dm)
+            val minGapPx = context.dpF(SPEED_MIN_ROW_GAP_DP)
             val span = maxOf(clockCapH, rowCapH * 2f + minGapPx)
             val centerY = (clockInkTop + clockInkBottom) / 2f
             txBaselineY = (centerY - span / 2f) + rowTopOffset
             rxBaselineY = centerY + span / 2f
 
-            val strokeW = maxOf(dm.density * 1.05f, rowCapH * 0.145f)
+            val strokeW = maxOf(context.dpF(1.05f), rowCapH * 0.145f)
             arrowFillPaint.strokeWidth = strokeW
             arrowOutlinePaint.strokeWidth = strokeW + textOutlineStrokePx
             arrowHalfH = rowCapH * 0.38f
             arrowWing = arrowHalfH * 0.68f
             val arrowHalfW = arrowWing + strokeW * 0.5f
             arrowCenterX = outlinePadPx + arrowHalfW
-            val arrowGapPx = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP,
-                Spacing.SPEED_ARROW_GAP.toFloat(),
-                dm,
-            )
+            val arrowGapPx = context.dpF(Spacing.SPEED_ARROW_GAP.toFloat())
             arrowBlockWidth = outlinePadPx + arrowHalfW * 2f + arrowGapPx
             reservedValueWidth = maxOf(
                 textFillPaint.measureText("888 KB/s"),
@@ -2473,7 +2453,6 @@ class ProgramOverlay(private val context: Context) {
 
         private const val CLOCK_TEXT_SP = 19f
         private const val PHONE_CLOCK_TEXT_SP = 16.5f
-        private const val STATUS_PULSE_MS = 1200L
         private const val TV_SPEED_TEXT_SP = 9.2f
         private const val PHONE_SPEED_TEXT_SP = 8.4f
         private const val SPEED_MIN_ROW_GAP_DP = 2.4f

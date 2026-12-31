@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
+import android.os.Handler
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -24,8 +25,10 @@ import android.text.style.UpdateAppearance
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
+import android.view.VelocityTracker
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -50,6 +53,73 @@ internal class DynamicColorSpan(var color: Int) : CharacterStyle(), UpdateAppear
 
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
+
+internal fun Context.dpF(value: Float): Float =
+    value * resources.displayMetrics.density
+
+internal fun Context.spPx(value: Float): Float =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+
+/** 全应用共享的 `sans-serif-medium` 字重单例，避免多处重复创建。 */
+internal val MEDIUM_TYPEFACE: Typeface by lazy {
+    Typeface.create("sans-serif-medium", Typeface.NORMAL)
+}
+
+internal fun Handler.reschedule(runnable: Runnable, delayMs: Long) {
+    removeCallbacks(runnable)
+    postDelayed(runnable, delayMs)
+}
+
+internal fun KeyEvent.isConfirmKey(): Boolean =
+    keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+        keyCode == KeyEvent.KEYCODE_ENTER ||
+        keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+internal fun KeyEvent.isUpNavKey(): Boolean =
+    keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_UP
+
+internal fun KeyEvent.isDownNavKey(): Boolean =
+    keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN
+
+/**
+ * 按屏幕绝对坐标（rawX/rawY）采样的轻量 [VelocityTracker] 包装：
+ * 复用原 [MotionEvent] 就地 `offsetLocation` 零对象分配，避免移动中的面板用相对坐标算错甩动速度。
+ */
+internal class RawVelocityTracker {
+    private var tracker: VelocityTracker? = null
+
+    fun begin(ev: MotionEvent) {
+        recycle()
+        tracker = VelocityTracker.obtain()
+        add(ev)
+    }
+
+    fun add(ev: MotionEvent) {
+        val t = tracker ?: return
+        val dx = ev.rawX - ev.x
+        val dy = ev.rawY - ev.y
+        if (dx != 0f || dy != 0f) ev.offsetLocation(dx, dy)
+        t.addMovement(ev)
+        if (dx != 0f || dy != 0f) ev.offsetLocation(-dx, -dy)
+    }
+
+    fun xVelocity(units: Int = 1000, maxVelocity: Float = Float.MAX_VALUE): Float {
+        val t = tracker ?: return 0f
+        t.computeCurrentVelocity(units, maxVelocity)
+        return t.xVelocity
+    }
+
+    fun yVelocity(units: Int = 1000, maxVelocity: Float = Float.MAX_VALUE): Float {
+        val t = tracker ?: return 0f
+        t.computeCurrentVelocity(units, maxVelocity)
+        return t.yVelocity
+    }
+
+    fun recycle() {
+        tracker?.recycle()
+        tracker = null
+    }
+}
 
 /** 硬件特性在进程生命周期内不变，缓存一次避免按键音效/浮层刷新热路径反复走 PackageManager Binder IPC */
 @Volatile
@@ -172,33 +242,63 @@ internal fun Context.singleLineText(
     if (ellipsizeEnd) ellipsize = TextUtils.TruncateAt.END
 }
 
-private fun TextView.buildSampleLayout(sample: CharSequence): StaticLayout =
+/** 兼容 API 21–35 的单行样本 [StaticLayout] 构建器（`UiExt` 与 [Typography] 共用）。 */
+internal fun buildSingleLineStaticLayout(
+    text: CharSequence,
+    paint: TextPaint,
+    includePad: Boolean = false,
+    lineSpacingExtra: Float = 0f,
+    lineSpacingMultiplier: Float = 1f,
+    useFallbackLineSpacing: Boolean = true,
+    minimumFontMetrics: Paint.FontMetrics? = null,
+    useBoundsForWidth: Boolean = false,
+): StaticLayout =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        StaticLayout.Builder.obtain(sample, 0, sample.length, paint, Int.MAX_VALUE / 2)
-            .setIncludePad(includeFontPadding)
+        StaticLayout.Builder.obtain(text, 0, text.length, paint, Int.MAX_VALUE / 2)
+            .setIncludePad(includePad)
             .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
             .apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    setUseLineSpacingFromFallbacks(isFallbackLineSpacing)
+                    setUseLineSpacingFromFallbacks(useFallbackLineSpacing)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                    setMinimumFontMetrics(minimumFontMetrics)
-                    setUseBoundsForWidth(useBoundsForWidth)
+                    if (minimumFontMetrics != null) setMinimumFontMetrics(minimumFontMetrics)
+                    if (useBoundsForWidth) setUseBoundsForWidth(true)
                 }
             }
             .build()
     } else {
         @Suppress("DEPRECATION")
         StaticLayout(
-            sample,
+            text,
             paint,
             Int.MAX_VALUE / 2,
             Layout.Alignment.ALIGN_NORMAL,
             lineSpacingMultiplier,
             lineSpacingExtra,
-            includeFontPadding,
+            includePad,
         )
     }
+
+private fun TextView.buildSampleLayout(sample: CharSequence): StaticLayout =
+    buildSingleLineStaticLayout(
+        text = sample,
+        paint = paint,
+        includePad = includeFontPadding,
+        lineSpacingExtra = lineSpacingExtra,
+        lineSpacingMultiplier = lineSpacingMultiplier,
+        useFallbackLineSpacing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isFallbackLineSpacing else true,
+        minimumFontMetrics = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            minimumFontMetrics
+        } else {
+            null
+        },
+        useBoundsForWidth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            useBoundsForWidth
+        } else {
+            false
+        },
+    )
 
 /**
  * 测量当前画笔与内边距下单行中日韩混排真实行高（与系统 TextView StaticLayout 排版完全一致）；

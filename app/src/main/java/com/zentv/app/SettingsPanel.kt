@@ -197,7 +197,6 @@ internal class SettingsPanel(
 
     /** 光标这会儿停在顶上的「设置」标签上，还没进选项格 */
     private var cursorOnTab = false
-    private val mediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private var isVisible = false
     private var dirty = true
     /** 电视端重绘后等下一次布局完成再对齐焦点分组，避免布局尚未测量完时按旧坐标算错滚动位置 */
@@ -390,26 +389,8 @@ internal class SettingsPanel(
     /** 光标走到行头/行尾或最底行再按方向键时，轻弹一下再回位，告知用户已到边界 */
     private fun nudgeFocusedCell(dx: Float, dy: Float) {
         val target = cells.getOrNull(focusedIndex)?.root ?: return
-        nudgeView(target, dx, dy)
-        tvFocusPill?.let { nudgeView(it, dx, dy) }
-    }
-
-    private fun nudgeView(view: View, dx: Float, dy: Float) {
-        view.animate().cancel()
-        view.animate()
-            .translationX(dx)
-            .translationY(dy)
-            .setDuration(BOUNDARY_OUT_MS)
-            .setInterpolator(Motion.FLUID_OUT)
-            .withEndAction {
-                view.animate()
-                    .translationX(0f)
-                    .translationY(0f)
-                    .setDuration(BOUNDARY_BACK_MS)
-                    .setInterpolator(Motion.FLUID_SPRING)
-                    .start()
-            }
-            .start()
+        target.nudgeBoundary(dxPx = dx, dyPx = dy)
+        tvFocusPill?.nudgeBoundary(dxPx = dx, dyPx = dy)
     }
 
     /**
@@ -734,7 +715,7 @@ internal class SettingsPanel(
             cell.detail?.let { Motion.animateTextColor(it, detailColor, animate = animateCursor) }
             when {
                 focused -> cell.label.setTypeface(null, Typeface.BOLD)
-                active -> cell.label.typeface = mediumTypeface
+                active -> cell.label.typeface = MEDIUM_TYPEFACE
                 else -> cell.label.setTypeface(null, Typeface.NORMAL)
             }
         }
@@ -1150,19 +1131,17 @@ internal class SettingsPanel(
             val dr = target.right - r0
             val db = target.bottom - b0
             if (dl == 0f && dt == 0f && dr == 0f && db == 0f) return
-            moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = FOCUS_GLIDE_MS
-                interpolator = Motion.FLUID_SPRING
-                addUpdateListener { anim ->
-                    val f = anim.animatedFraction
+            moveAnimator = Motion.startFractionAnimator(
+                durationMs = FOCUS_GLIDE_MS,
+                interpolator = Motion.FLUID_SPRING,
+                onFraction = { f ->
                     curLeft = l0 + dl * f
                     curTop = t0 + dt * f
                     curRight = r0 + dr * f
                     curBottom = b0 + db * f
                     invalidate()
-                }
-                start()
-            }
+                },
+            )
         }
 
         fun setPillVisible(visible: Boolean, animate: Boolean) {
@@ -1179,36 +1158,32 @@ internal class SettingsPanel(
             }
             val a0 = visibilityAlpha
             val s0 = visibilityScale
-            visibilityAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = Motion.INDICATOR_FADE_MS
-                interpolator = Motion.FLUID_OUT
-                addUpdateListener { anim ->
-                    val f = anim.animatedFraction
+            visibilityAnimator = Motion.startFractionAnimator(
+                durationMs = Motion.INDICATOR_FADE_MS,
+                interpolator = Motion.FLUID_OUT,
+                onFraction = { f ->
                     visibilityAlpha = a0 + (targetAlpha - a0) * f
                     visibilityScale = s0 + (targetScale - s0) * f
                     invalidate()
-                }
-                start()
-            }
+                },
+            )
         }
 
         fun pulseConfirm() {
             if (!positioned || !pillVisible) return
             pulseAnimator?.cancel()
-            pulseAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = FOCUS_CONFIRM_PULSE_MS
-                interpolator = Motion.FLUID_IN_OUT
-                addUpdateListener { anim ->
-                    val f = anim.animatedFraction
+            pulseAnimator = Motion.startFractionAnimator(
+                durationMs = FOCUS_CONFIRM_PULSE_MS,
+                interpolator = Motion.FLUID_IN_OUT,
+                onFraction = { f ->
                     pulseScale = when {
                         f < 0.35f -> 1f - 0.028f * (f / 0.35f)
                         f < 0.72f -> 0.972f + 0.044f * ((f - 0.35f) / 0.37f)
                         else -> 1.016f - 0.016f * ((f - 0.72f) / 0.28f)
                     }
                     invalidate()
-                }
-                start()
-            }
+                },
+            )
         }
 
         fun reset() {
@@ -1332,8 +1307,6 @@ internal class SettingsPanel(
         private const val PHONE_UPDATE_DETAIL_TEXT_SP = 12f
         private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11.5f
         private const val COMPACT_COLUMN_WIDTH_DP = 80
-        private const val BOUNDARY_OUT_MS = 65L
-        private const val BOUNDARY_BACK_MS = 150L
         private const val TV_VERSION_TEXT_SP = 12.5f
         private const val PHONE_VERSION_TEXT_SP = 11.5f
 

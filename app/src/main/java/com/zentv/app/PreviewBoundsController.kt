@@ -1,7 +1,5 @@
 package com.zentv.app
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
@@ -235,33 +233,29 @@ internal class PreviewBoundsController(
         previewTargetRect = rect
         previewTargetShrunk = shrunk
         previewOnEnd = onComplete
-        previewAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = durationMs
-            interpolator = Motion.FLUID_OUT
-            addUpdateListener {
-                val fraction = it.animatedFraction
+        previewAnimator = Motion.startFractionAnimator(
+            durationMs = durationMs,
+            interpolator = Motion.FLUID_OUT,
+            onFraction = { fraction ->
                 applyInterpolatedPreviewRect(from, rect, fraction)
                 setPreviewStage(fromStage + (toStage - fromStage) * fraction)
                 if (cover.visibility == View.VISIBLE && cover.background === shrunkCoverBackground) {
                     shrunkCoverBackground.cornerRadius = previewCornerRadiusPx
                 }
                 setCoverContentScale(fromScale + (toScale - fromScale) * fraction)
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (previewAnimator === animation) {
-                        applyCoverBackground(shrunk)
-                        previewTargetRect = null
-                        previewTargetShrunk = null
-                        previewAnimator = null
-                        val endAction = previewOnEnd
-                        previewOnEnd = null
-                        endAction?.invoke()
-                    }
+            },
+            onEnd = { animation ->
+                if (previewAnimator === animation) {
+                    applyCoverBackground(shrunk)
+                    previewTargetRect = null
+                    previewTargetShrunk = null
+                    previewAnimator = null
+                    val endAction = previewOnEnd
+                    previewOnEnd = null
+                    endAction?.invoke()
                 }
-            })
-            start()
-        }
+            },
+        )
     }
 
     /** 按指定面板宽与停靠方向计算缩小预览矩形，供停靠信息浮层同步对齐视频左右边缘。 */

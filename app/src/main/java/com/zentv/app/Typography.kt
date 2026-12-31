@@ -2,12 +2,9 @@ package com.zentv.app
 
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.os.Build
-import android.text.Layout
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.SpannedString
-import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
@@ -218,27 +215,12 @@ internal object Typography {
                 }
                 measurePaint.textSize = baseSize
                 measurePaint.typeface = typeface
-                val layout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    StaticLayout.Builder.obtain("国", 0, 1, measurePaint, Int.MAX_VALUE / 2)
-                        .setIncludePad(false)
-                        .apply {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                setUseLineSpacingFromFallbacks(true)
-                            }
-                        }
-                        .build()
-                } else {
-                    @Suppress("DEPRECATION")
-                    StaticLayout(
-                        "国",
-                        measurePaint,
-                        Int.MAX_VALUE / 2,
-                        Layout.Alignment.ALIGN_NORMAL,
-                        1f,
-                        0f,
-                        false,
-                    )
-                }
+                val layout = buildSingleLineStaticLayout(
+                    text = "国",
+                    paint = measurePaint,
+                    includePad = false,
+                    useFallbackLineSpacing = true,
+                )
                 val baseline = layout.getLineBaseline(0)
                 val cjkAscent = -baseline
                 val cjkDescent = layout.getLineBottom(0) - baseline
