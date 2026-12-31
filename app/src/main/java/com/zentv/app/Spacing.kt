@@ -34,8 +34,10 @@ internal object Spacing {
     const val S52 = 52
     const val S56 = 56
     const val S72 = 72
+    const val S76 = 76
     const val S80 = 80
     const val S84 = 84
+    const val S88 = 88
     const val S96 = 96
     const val S104 = 104
     const val S108 = 108
@@ -62,13 +64,13 @@ internal object Spacing {
     /** 焦点卡片与列表行统一水平内边距（左选台栏 / 设置页 / 右回看节目单共用，跨面板 12dp 阅读线齐平） */
     const val FOCUS_CARD_H_PAD = S12
 
-    /** 抽屉左右对称留白（手机 16dp，电视 20dp），与舞台内侧跨分隔线镜像对称；手机横屏较矮，顶底留白相应收紧 */
+    /** 抽屉左右对称留白（手机 16dp，电视四边对称 20dp），与舞台内侧跨分隔线镜像对称；手机横屏较矮，顶底留白相应收紧 */
     const val PANEL_H_PHONE = S16
     const val PANEL_H_TV = S20
     const val PANEL_TOP_PHONE = S12
     const val PANEL_TOP_TV = S20
     const val PANEL_BOTTOM_PHONE = S4
-    const val PANEL_BOTTOM_TV = S16
+    const val PANEL_BOTTOM_TV = S20
 
     /** 停靠态缩小视频与停靠浮层共用水平边距：外缘（贴屏幕边）严格大于内侧（贴面板 1px 分隔线） */
     const val STAGE_DOCKED_INNER_PHONE = S16
@@ -76,18 +78,18 @@ internal object Spacing {
     const val STAGE_DOCKED_OUTER_PHONE = S20
     const val STAGE_DOCKED_OUTER_TV = S24
 
-    /** 停靠浮层上下外边距：顶缘与抽屉顶缘对齐（手机 12dp / 电视 20dp），底缘与设置页版本号基线对齐（12 / 16dp） */
+    /** 停靠浮层上下外边距：双端顶底严格等距（手机 12/12dp，电视 20/20dp），并与抽屉顶底基线对齐 */
     const val OVERLAY_DOCKED_TOP_PHONE = S12
     const val OVERLAY_DOCKED_TOP_TV = S20
     const val OVERLAY_DOCKED_BOTTOM_PHONE = S12
-    const val OVERLAY_DOCKED_BOTTOM_TV = S16
+    const val OVERLAY_DOCKED_BOTTOM_TV = S20
     const val OVERLAY_DOCKED_SCRIM_EDGE = S4
 
-    /** 停靠缩小视频上下预留区：电视 56/96dp，手机横屏按矮屏紧凑字号收至 44/80dp 释放视频画面 */
+    /** 停靠缩小视频上下预留区：使视频在停靠顶栏与底栏之间像素级垂直居中（手机 44/76dp，电视 56/88dp） */
     const val STAGE_VIDEO_TOP_RESERVE_PHONE = S44
     const val STAGE_VIDEO_TOP_RESERVE_TV = S56
-    const val STAGE_VIDEO_BOTTOM_RESERVE_PHONE = S80
-    const val STAGE_VIDEO_BOTTOM_RESERVE_TV = S96
+    const val STAGE_VIDEO_BOTTOM_RESERVE_PHONE = S76
+    const val STAGE_VIDEO_BOTTOM_RESERVE_TV = S88
 
     // ---------- 信息浮层内部嵌套层级（ProgramOverlay / ProgramOverlayViews） ----------
 
@@ -102,13 +104,13 @@ internal object Spacing {
     const val RIGHT_HEADER_SPEED_GAP_TV = S12
     const val HEADER_REGIONS_GAP = S16
 
-    /** 底栏进度条：36dp 触控区居中绘 4dp 轨道（上下各 16dp），当前节目 ↔ 自身进度条 8dp < 进度条 ↔ 下一档预告 12dp */
+    /** 底栏进度条：36dp 触控区居中绘 4dp 轨道（上下各 16dp）；双端统一 4/4dp 布局间距，叠字框余白后呈紧凑黄金比 */
     const val PROGRESS_BAR_HEIGHT = S4
     const val PROGRESS_HALO_EXPAND = S4
     const val PROGRESS_ORIGIN_TICK_GAP = S4
     const val PROGRESS_TOUCH_HEIGHT = S36
-    const val PROGRAM_TO_PROGRESS_GAP = S8
-    const val PROGRESS_TO_NEXT_GAP = S12
+    const val PROGRAM_TO_PROGRESS_GAP = S4
+    const val PROGRESS_TO_NEXT_GAP = S4
 
     /** 手机端浮层触控热区扩展与拖动抓取容差 */
     const val TOP_TOUCH_EXPAND_H = S4

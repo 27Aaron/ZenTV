@@ -28,8 +28,10 @@ class SpacingTest {
             "S52" to Spacing.S52,
             "S56" to Spacing.S56,
             "S72" to Spacing.S72,
+            "S76" to Spacing.S76,
             "S80" to Spacing.S80,
             "S84" to Spacing.S84,
+            "S88" to Spacing.S88,
             "S96" to Spacing.S96,
             "S104" to Spacing.S104,
             "S108" to Spacing.S108,
@@ -212,11 +214,12 @@ class SpacingTest {
             Spacing.CHANNEL_TO_BADGES_GAP,
         )
 
-        // 底栏邻近性：当前节目↔自身进度条 < 进度条↔下一档预告 < 屏幕底边距
+        // 底栏邻近性：底栏内部紧凑间距（4dp） < 停靠底边距（12/20dp） < 全屏底边距（20/28dp）
+        assertEqualTokens("bottomBar symmetric progress gaps", Spacing.PROGRAM_TO_PROGRESS_GAP, Spacing.PROGRESS_TO_NEXT_GAP)
         assertStrictlyIncreasing(
             "overlay bottomBar proximity",
-            Spacing.PROGRAM_TO_PROGRESS_GAP,
             Spacing.PROGRESS_TO_NEXT_GAP,
+            Spacing.OVERLAY_DOCKED_BOTTOM_PHONE,
             Spacing.OVERLAY_FULL_V_PHONE,
             Spacing.OVERLAY_FULL_V_TV,
         )
@@ -284,7 +287,9 @@ class SpacingTest {
         assertStrictlyIncreasing("phone stage inner < outer", Spacing.STAGE_DOCKED_INNER_PHONE, Spacing.STAGE_DOCKED_OUTER_PHONE)
         assertStrictlyIncreasing("TV stage inner < outer", Spacing.STAGE_DOCKED_INNER_TV, Spacing.STAGE_DOCKED_OUTER_TV)
 
-        // 跨屏顶底基线对称对齐
+        // 跨屏顶底基线与浮层自身顶底对称对齐
+        assertEqualTokens("phone overlay top vs bottom", Spacing.OVERLAY_DOCKED_TOP_PHONE, Spacing.OVERLAY_DOCKED_BOTTOM_PHONE)
+        assertEqualTokens("TV overlay top vs bottom", Spacing.OVERLAY_DOCKED_TOP_TV, Spacing.OVERLAY_DOCKED_BOTTOM_TV)
         assertEqualTokens("phone docked top baseline", Spacing.PANEL_TOP_PHONE, Spacing.OVERLAY_DOCKED_TOP_PHONE)
         assertEqualTokens("TV docked top baseline", Spacing.PANEL_TOP_TV, Spacing.OVERLAY_DOCKED_TOP_TV)
         assertEqualTokens(

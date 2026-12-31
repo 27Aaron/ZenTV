@@ -2415,7 +2415,7 @@ class ProgramOverlay(private val context: Context) {
 
         private const val MIN_DOCKED_WIDTH_DP = 240
         private const val MIN_TITLE_WIDTH_DP = 40
-        /** 36dp 触控视图内 4dp 细条居中（上下各 16dp），用负边距还原 8dp / 12dp 格式塔间距 */
+        /** 36dp 触控视图内 4dp 细条居中（上下各 16dp），用负边距还原双端统一的 4dp / 4dp 紧凑底栏间距 */
         internal const val PROGRESS_TOUCH_INSET_DP =
             (Spacing.PROGRESS_TOUCH_HEIGHT - Spacing.PROGRESS_BAR_HEIGHT) / 2
         internal const val PROGRESS_TOP_MARGIN_DP =
