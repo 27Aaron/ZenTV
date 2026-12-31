@@ -1288,8 +1288,22 @@ class ChannelDrawer(
             )
             row.programView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 13f)
             row.programView.lockCjkSingleLineMinHeight()
-            row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
-            row.timeView.lockCjkSingleLineMinHeight()
+            val programTopGap = context.dp(if (compact) COMPACT_PROGRAM_TOP_GAP_DP else Spacing.CHANNEL_TEXT_STACK_GAP)
+            (row.programView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.topMargin != programTopGap) {
+                    lp.topMargin = programTopGap
+                    row.programView.layoutParams = lp
+                }
+            }
+            // 纯数字起止时间不锁汉字行高，避免多余上下字框留白把三行文字撑出缩略图顶底线
+            row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 10.5f else 11.5f)
+            val timeTopGap = context.dp(if (compact) COMPACT_TIME_TOP_GAP_DP else TIME_TOP_GAP_DP)
+            (row.timeView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.topMargin != timeTopGap) {
+                    lp.topMargin = timeTopGap
+                    row.timeView.layoutParams = lp
+                }
+            }
         }
     }
 
@@ -1816,9 +1830,8 @@ class ChannelDrawer(
         val programView = context.singleLineText(13f, palette.textSecondary, ellipsizeEnd = true).apply {
             lockCjkSingleLineMinHeight()
         }
-        val timeView = context.singleLineText(12f, palette.textMuted).apply {
+        val timeView = context.singleLineText(11.5f, palette.textMuted).apply {
             fontFeatureSettings = "tnum"
-            lockCjkSingleLineMinHeight()
         }
 
         val textColumn = LinearLayout(context).apply {
@@ -1833,7 +1846,7 @@ class ChannelDrawer(
             addView(
                 timeView,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = context.dp(Spacing.CHANNEL_TEXT_STACK_GAP)
+                    topMargin = context.dp(TIME_TOP_GAP_DP)
                 },
             )
         }
@@ -2165,14 +2178,18 @@ class ChannelDrawer(
         private const val TV_OUTER_ROW_ALPHA = 0.72f
 
         private const val ROW_H_DP = 88
-        private const val ROW_COMPACT_H_DP = 68
+        private const val ROW_COMPACT_H_DP = 72
         private const val THUMB_W_DP = 100
         private const val THUMB_H_DP = 56
-        private const val THUMB_COMPACT_W_DP = 84
-        private const val THUMB_COMPACT_H_DP = 47
+        private const val THUMB_COMPACT_W_DP = 88
+        private const val THUMB_COMPACT_H_DP = 50
         private const val THUMB_RADIUS_DP = 8
         private const val THUMB_COMPACT_RADIUS_DP = 6
-        private const val PHONE_ROW_CARD_V_INSET_DP = 2
+        private const val PHONE_ROW_CARD_V_INSET_DP = 3
+        /** 文字栈光学行距：频道名↔节目名形成主次分组，节目名↔纯数字时间紧贴成组并与缩略图顶底齐平 */
+        private const val COMPACT_PROGRAM_TOP_GAP_DP = 2
+        private const val TIME_TOP_GAP_DP = 2
+        private const val COMPACT_TIME_TOP_GAP_DP = 1
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x38FFFFFF
         private const val MINI_FILL_COLOR = 0xD9FFFFFF.toInt()
