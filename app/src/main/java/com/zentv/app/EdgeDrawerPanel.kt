@@ -69,7 +69,7 @@ internal class EdgeDrawerPanel(
     }
 
     private val panelView: PanelView = PanelView().apply {
-        setBackgroundColor(Color.BLACK)
+        setBackgroundColor(OklchTheme.palette.drawerBg)
         isClickable = true
         addView(
             contentView,
@@ -212,6 +212,10 @@ internal class EdgeDrawerPanel(
         isOpen = false
     }
 
+    fun applyTheme(palette: ThemePalette) {
+        panelView.applyTheme(palette)
+    }
+
     private fun remainingFractionTo(targetX: Float): Float {
         val w = panelWidth.toFloat()
         return if (w > 0f) (abs(targetX - panelView.translationX) / w).coerceIn(0f, 1f) else 1f
@@ -283,23 +287,38 @@ internal class EdgeDrawerPanel(
         private var crossedCloseThreshold = false
         private var tracker: VelocityTracker? = null
         private var dividerPulseAnimator: ValueAnimator? = null
-        private val edgeDividerPaint = Paint().apply { alpha = EDGE_DIVIDER_BASE_ALPHA }
+        private val edgeDividerPaint = Paint().apply { alpha = OklchTheme.palette.drawerDividerBaseAlpha }
 
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            super.onSizeChanged(w, h, oldw, oldh)
+        fun applyTheme(palette: ThemePalette) {
+            setBackgroundColor(palette.drawerBg)
+            rebuildDividerShader(height, palette)
+            if (dividerPulseAnimator?.isRunning != true) {
+                edgeDividerPaint.alpha = palette.drawerDividerBaseAlpha
+            }
+            invalidate()
+        }
+
+        private fun rebuildDividerShader(h: Int, palette: ThemePalette) {
             edgeDividerPaint.shader = if (h > 0) {
+                val transparent = palette.drawerDividerRgb and 0x00FFFFFF
+                val opaque = transparent or -0x1000000
                 LinearGradient(
                     0f,
                     0f,
                     0f,
                     h.toFloat(),
-                    EDGE_DIVIDER_COLORS,
+                    intArrayOf(transparent, opaque, opaque, transparent),
                     EDGE_DIVIDER_STOPS,
                     Shader.TileMode.CLAMP,
                 )
             } else {
                 null
             }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            rebuildDividerShader(h, OklchTheme.palette)
         }
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -449,11 +468,12 @@ internal class EdgeDrawerPanel(
 
         /** 拖过收起阈值线时让内侧 1px 羽化分隔线轻闪一次，与轻触觉同步给出松手即关的信号 */
         private fun pulseDividerGlow() {
+            val palette = OklchTheme.palette
             dividerPulseAnimator?.cancel()
             dividerPulseAnimator = ValueAnimator.ofInt(
-                EDGE_DIVIDER_BASE_ALPHA,
-                EDGE_DIVIDER_PEAK_ALPHA,
-                EDGE_DIVIDER_BASE_ALPHA,
+                palette.drawerDividerBaseAlpha,
+                palette.drawerDividerPeakAlpha,
+                palette.drawerDividerBaseAlpha,
             ).apply {
                 duration = DIVIDER_PULSE_MS
                 interpolator = Motion.FLUID_OUT
@@ -468,8 +488,9 @@ internal class EdgeDrawerPanel(
         private fun cancelDividerPulse() {
             dividerPulseAnimator?.cancel()
             dividerPulseAnimator = null
-            if (edgeDividerPaint.alpha != EDGE_DIVIDER_BASE_ALPHA) {
-                edgeDividerPaint.alpha = EDGE_DIVIDER_BASE_ALPHA
+            val baseAlpha = OklchTheme.palette.drawerDividerBaseAlpha
+            if (edgeDividerPaint.alpha != baseAlpha) {
+                edgeDividerPaint.alpha = baseAlpha
                 invalidate()
             }
         }
@@ -511,11 +532,8 @@ internal class EdgeDrawerPanel(
         private const val CLOSE_FLING_VELOCITY_DP = 280f
         /** 面板展开时内部内容的微视差拖尾时长 */
         private const val PARALLAX_TAIL_MS = 50L
-        /** 侧栏内侧 1px 纵向羽化分隔线：满白渐变 + 画笔 alpha 调亮，脉冲期零 Shader 重建 */
-        private const val EDGE_DIVIDER_BASE_ALPHA = 0x26
-        private const val EDGE_DIVIDER_PEAK_ALPHA = 0x78
+        /** 侧栏内侧 1px 纵向羽化分隔线脉冲时长与停靠点 */
         private const val DIVIDER_PULSE_MS = 180L
-        private val EDGE_DIVIDER_COLORS = intArrayOf(0x00FFFFFF, 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF)
         private val EDGE_DIVIDER_STOPS = floatArrayOf(0f, 0.12f, 0.88f, 1f)
     }
 }

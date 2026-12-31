@@ -3,7 +3,6 @@ package com.zentv.app
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -26,6 +25,7 @@ import com.zentv.app.data.AutoStartMode
 import com.zentv.app.data.ClockMode
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.NetSpeedMode
+import com.zentv.app.data.ThemeMode
 import com.zentv.app.data.YspClient
 
 /** 设置页里的一项（去掉 data 修饰符，避免 -keep 规则强留 ~35 个合成方法） */
@@ -38,6 +38,8 @@ internal sealed interface SettingsEntry {
     class Decoder(val mode: DecoderMode, val label: String) : SettingsEntry
 
     class Aspect(val mode: AspectMode, val label: String) : SettingsEntry
+
+    class Theme(val mode: ThemeMode, val label: String) : SettingsEntry
 
     class Clock(val mode: ClockMode, val label: String) : SettingsEntry
 
@@ -80,7 +82,7 @@ internal class SettingsPanel(
 
     private val isTvDevice = context.isTv()
     private val measurePaint = Paint()
-    private val edgeFade = BlackEdgeFadeHelper(context.dp(Spacing.SETTINGS_EDGE_FADE))
+    private val edgeFade = EdgeFadeHelper(context.dp(Spacing.SETTINGS_EDGE_FADE))
     /** TV 端浮游圆角胶囊焦点框：统一中性透白样式，跨格平滑滑行，按确定轻弹确认脉冲，零 requestLayout */
     private val tvFocusPill: FocusPillView? = if (isTvDevice) {
         FocusPillView(
@@ -161,9 +163,11 @@ internal class SettingsPanel(
 
     private val cells = ArrayList<OptionCell>()
     private val cellPool = ArrayList<OptionCell>()
-    private val rowHeaders = ArrayList<View?>()
+    private val rowHeaders = ArrayList<TextView?>()
+    private val tipViews = ArrayList<TextView>()
     private val rowContainers = ArrayList<View>()
     private var updateCell: OptionCell? = null
+    private val versionFooter: TextView = createVersionFooter()
 
     private var sections: List<Section> = emptyList()
     private var entries: List<SettingsEntry> = emptyList()
@@ -173,6 +177,7 @@ internal class SettingsPanel(
     private var currentFn: String = ""
     private var decoderMode: DecoderMode = DecoderMode.AUTO
     private var aspectMode: AspectMode = AspectMode.FIT
+    private var themeMode: ThemeMode = ThemeMode.DARK
     private var clockMode: ClockMode = ClockMode.OVERLAY
     private var netSpeedMode: NetSpeedMode = NetSpeedMode.OFF
     private var autoStartMode: AutoStartMode = AutoStartMode.OFF
@@ -201,7 +206,7 @@ internal class SettingsPanel(
 
     init {
         root.addView(
-            createVersionFooter(),
+            versionFooter,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -268,6 +273,8 @@ internal class SettingsPanel(
     fun setDecoderMode(mode: DecoderMode) = applySetting(decoderMode != mode) { decoderMode = mode }
 
     fun setAspectMode(mode: AspectMode) = applySetting(aspectMode != mode) { aspectMode = mode }
+
+    fun setThemeMode(mode: ThemeMode) = applySetting(themeMode != mode) { themeMode = mode }
 
     fun setClockMode(mode: ClockMode) = applySetting(clockMode != mode) { clockMode = mode }
 
@@ -478,6 +485,7 @@ internal class SettingsPanel(
             )
             add(Section("解码方式", DECODER_OPTIONS.map { (m, l) -> SettingsEntry.Decoder(m, l) }))
             add(Section("画面比例", ASPECT_OPTIONS.map { (m, l) -> SettingsEntry.Aspect(m, l) }))
+            add(Section("主题配色", THEME_OPTIONS.map { (m, l) -> SettingsEntry.Theme(m, l) }))
             add(Section("时间显示", CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
             add(Section("网速显示", NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
             if (showAutoStart) {
@@ -514,6 +522,7 @@ internal class SettingsPanel(
         is SettingsEntry.Quality -> entry.definition.fn == currentFn
         is SettingsEntry.Decoder -> entry.mode == decoderMode
         is SettingsEntry.Aspect -> entry.mode == aspectMode
+        is SettingsEntry.Theme -> entry.mode == themeMode
         is SettingsEntry.Clock -> entry.mode == clockMode
         is SettingsEntry.NetSpeed -> entry.mode == netSpeedMode
         is SettingsEntry.AutoStart -> entry.mode == autoStartMode
@@ -524,6 +533,7 @@ internal class SettingsPanel(
         a is SettingsEntry.Quality && b is SettingsEntry.Quality -> a.definition.fn == b.definition.fn
         a is SettingsEntry.Decoder && b is SettingsEntry.Decoder -> a.mode == b.mode
         a is SettingsEntry.Aspect && b is SettingsEntry.Aspect -> a.mode == b.mode
+        a is SettingsEntry.Theme && b is SettingsEntry.Theme -> a.mode == b.mode
         a is SettingsEntry.Clock && b is SettingsEntry.Clock -> a.mode == b.mode
         a is SettingsEntry.NetSpeed && b is SettingsEntry.NetSpeed -> a.mode == b.mode
         a is SettingsEntry.AutoStart && b is SettingsEntry.AutoStart -> a.mode == b.mode
@@ -535,6 +545,7 @@ internal class SettingsPanel(
             is SettingsEntry.Quality -> currentFn = entry.definition.fn
             is SettingsEntry.Decoder -> decoderMode = entry.mode
             is SettingsEntry.Aspect -> aspectMode = entry.mode
+            is SettingsEntry.Theme -> themeMode = entry.mode
             is SettingsEntry.Clock -> clockMode = entry.mode
             is SettingsEntry.NetSpeed -> netSpeedMode = entry.mode
             is SettingsEntry.AutoStart -> autoStartMode = entry.mode
@@ -563,20 +574,20 @@ internal class SettingsPanel(
             ).apply {
                 text = section.title
                 letterSpacing = SECTION_HEADER_LETTER_SPACING
-                setTextColor(SECTION_HEADER_COLOR)
+                setTextColor(OklchTheme.palette.textSection)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTvDevice) TV_SECTION_TEXT_SP else PHONE_SECTION_TEXT_SP)
             }
             content.addView(headerView)
             if (section.entries.isEmpty()) {
                 section.emptyText?.let { tip ->
-                    content.addView(
-                        context.panelTipText(
-                            headerHPadDp,
-                            Spacing.SETTINGS_TIP_TOP_PAD,
-                            Spacing.SETTINGS_TIP_BOTTOM_PAD,
-                            includePad = false,
-                        ).apply { text = tip },
-                    )
+                    val tipView = context.panelTipText(
+                        headerHPadDp,
+                        Spacing.SETTINGS_TIP_TOP_PAD,
+                        Spacing.SETTINGS_TIP_BOTTOM_PAD,
+                        includePad = false,
+                    ).apply { text = tip }
+                    tipViews.add(tipView)
+                    content.addView(tipView)
                 }
                 continue
             }
@@ -649,21 +660,22 @@ internal class SettingsPanel(
     }
 
     private fun updateCellStates(animateCursor: Boolean = false) {
+        val palette = OklchTheme.palette
         val nextIndex = if (cursorOnTab || !isTvDevice) -1 else focusedIndex
         for ((index, cell) in cells.withIndex()) {
             val entry = entries.getOrNull(index) ?: continue
-            // 纯黑极简两色语义：品牌红中粗体专用于当前生效项，电视焦点由柔和微玻璃浮游胶囊 + 粗体清晰标出
+            // 语义两色秩序：品牌红中粗体专用于当前生效项，电视焦点由浮游胶囊 + 粗体清晰标出
             val focused = index == nextIndex
             val active = isActive(entry)
             val color = when {
-                active -> BRAND_RED
-                focused -> Color.WHITE
-                else -> OPTION_TEXT_COLOR
+                active -> palette.brand
+                focused -> palette.textFocused
+                else -> palette.textOption
             }
             val detailColor = when {
-                active -> BRAND_RED_SUB
-                focused -> DETAIL_FOCUSED_COLOR
-                else -> GRAY_MUTED
+                active -> palette.brandSub
+                focused -> palette.textSecondary
+                else -> palette.textMuted
             }
             Motion.animateTextColor(cell.label, color, animate = animateCursor)
             cell.detail?.let { Motion.animateTextColor(it, detailColor, animate = animateCursor) }
@@ -676,6 +688,24 @@ internal class SettingsPanel(
         if (isTvDevice) {
             syncFocusPill(animate = animateCursor)
         }
+    }
+
+    fun applyTheme(palette: ThemePalette) {
+        tvFocusPill?.applyTheme(palette)
+        for (header in rowHeaders) {
+            header?.setTextColor(palette.textSection)
+        }
+        for (tip in tipViews) {
+            tip.setTextColor(palette.textMuted)
+        }
+        if (!isTvDevice) {
+            for (cell in cells) cell.root.background = pressFeedbackDrawable(context, palette)
+            for (cell in cellPool) cell.root.background = pressFeedbackDrawable(context, palette)
+            updateCell?.let { it.root.background = pressFeedbackDrawable(context, palette) }
+        }
+        versionFooter.setTextColor(palette.textDisabled)
+        updateCellStates(animateCursor = false)
+        scrollView.invalidate()
     }
 
     private fun syncFocusPill(animate: Boolean) {
@@ -719,6 +749,7 @@ internal class SettingsPanel(
         is SettingsEntry.Quality -> Typography.format(entry.title)
         is SettingsEntry.Decoder -> entry.label
         is SettingsEntry.Aspect -> entry.label
+        is SettingsEntry.Theme -> entry.label
         is SettingsEntry.Clock -> entry.label
         is SettingsEntry.NetSpeed -> entry.label
         is SettingsEntry.AutoStart -> entry.label
@@ -755,6 +786,7 @@ internal class SettingsPanel(
     private fun recycleCells() {
         tvFocusPill?.reset()
         rowHeaders.clear()
+        tipViews.clear()
         rowContainers.clear()
         for (cell in cells) {
             cancelCellAnimations(cell)
@@ -776,7 +808,8 @@ internal class SettingsPanel(
         updateCell ?: createUpdateCell().also { updateCell = it }
 
     private fun createCell(): OptionCell {
-        val label = context.singleLineText(mainTextSp, OPTION_TEXT_COLOR, ellipsizeEnd = true, includePad = false).apply {
+        val palette = OklchTheme.palette
+        val label = context.singleLineText(mainTextSp, palette.textOption, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.CENTER
             lockCjkSingleLineMinHeight(reserveBold = true)
         }
@@ -792,7 +825,7 @@ internal class SettingsPanel(
                 context.dp(Spacing.SETTINGS_CELL_H_PAD),
                 context.dp(Spacing.SETTINGS_CELL_V_PAD),
             )
-            if (!isTvDevice) background = context.getDrawable(R.drawable.channel_bg)
+            if (!isTvDevice) background = pressFeedbackDrawable(context, palette)
             attachTouchPressScale(0.95f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -802,11 +835,12 @@ internal class SettingsPanel(
 
     /** 「检查更新」命令项：两段文字在同一行内垂直居中对齐，左右两端在 onMeasure 同步对齐上方三列外缘 */
     private fun createUpdateCell(): OptionCell {
-        val label = context.singleLineText(actionLabelSp(), OPTION_TEXT_COLOR, ellipsizeEnd = true, includePad = false).apply {
+        val palette = OklchTheme.palette
+        val label = context.singleLineText(actionLabelSp(), palette.textOption, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             lockCjkSingleLineMinHeight(reserveBold = true)
         }
-        val detail = context.singleLineText(actionDetailSp(), GRAY_MUTED, ellipsizeEnd = true, includePad = false).apply {
+        val detail = context.singleLineText(actionDetailSp(), palette.textMuted, ellipsizeEnd = true, includePad = false).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             lockCjkSingleLineMinHeight()
         }
@@ -863,7 +897,7 @@ internal class SettingsPanel(
             clipChildren = false
             isClickable = true
             isFocusable = false
-            if (!isTvDevice) background = context.getDrawable(R.drawable.channel_bg)
+            if (!isTvDevice) background = pressFeedbackDrawable(context, palette)
             attachTouchPressScale(0.95f)
             setPadding(minHPad, vPad, minHPad, vPad)
             addView(
@@ -888,7 +922,7 @@ internal class SettingsPanel(
     private fun createVersionFooter(): TextView =
         context.singleLineText(
             if (isTvDevice) TV_VERSION_TEXT_SP else PHONE_VERSION_TEXT_SP,
-            VERSION_TEXT_COLOR,
+            OklchTheme.palette.textDisabled,
             includePad = false,
         ).apply {
             text = "${context.getString(R.string.app_name)} v${BuildConfig.VERSION_NAME}"
@@ -971,15 +1005,16 @@ internal class SettingsPanel(
         private val cornerRadiusPx: Float,
         private val strokeWidthPx: Float,
     ) : View(context) {
-        private val fillShader = LinearGradient(
+        private var fillShader = LinearGradient(
             0f,
             0f,
             0f,
             1f,
-            TV_FOCUS_TOP,
-            TV_FOCUS_BOTTOM,
+            OklchTheme.palette.tvFocusTop,
+            OklchTheme.palette.tvFocusBottom,
             Shader.TileMode.CLAMP,
         )
+        private var strokeColor = OklchTheme.palette.tvFocusStroke
         private val shaderMatrix = Matrix()
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -1005,6 +1040,21 @@ internal class SettingsPanel(
 
         val isPillVisible: Boolean get() = pillVisible
         val isMoving: Boolean get() = moveAnimator?.isRunning == true
+
+        fun applyTheme(palette: ThemePalette) {
+            fillShader = LinearGradient(
+                0f,
+                0f,
+                0f,
+                1f,
+                palette.tvFocusTop,
+                palette.tvFocusBottom,
+                Shader.TileMode.CLAMP,
+            )
+            fillPaint.shader = fillShader
+            strokeColor = palette.tvFocusStroke
+            invalidate()
+        }
 
         fun moveTo(target: RectF, animate: Boolean) {
             moveAnimator?.cancel()
@@ -1136,7 +1186,7 @@ internal class SettingsPanel(
             fillShader.setLocalMatrix(shaderMatrix)
             fillPaint.alpha = (visibilityAlpha * 255f).roundToInt().coerceIn(0, 255)
             canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, fillPaint)
-            strokePaint.color = scaleAlpha(TV_FOCUS_STROKE, visibilityAlpha)
+            strokePaint.color = Oklch.scaleAlpha(strokeColor, visibilityAlpha)
             canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, strokePaint)
         }
     }
@@ -1197,17 +1247,8 @@ internal class SettingsPanel(
             return minOf(alignedInsetPx, fitInset).coerceAtLeast(minInsetPx)
         }
 
-        private fun scaleAlpha(color: Int, factor: Float): Int =
-            Color.argb(
-                (Color.alpha(color) * factor).roundToInt().coerceIn(0, 255),
-                Color.red(color),
-                Color.green(color),
-                Color.blue(color),
-            )
         private const val COLUMNS_PER_ROW = 3
-        private const val SECTION_HEADER_COLOR = 0xFF7D7D7D.toInt()
         private const val SECTION_HEADER_LETTER_SPACING = 0.06f
-        private const val OPTION_TEXT_COLOR = 0xFFEBEBEB.toInt()
         private const val TV_SECTION_TEXT_SP = 13f
         private const val PHONE_SECTION_TEXT_SP = 12f
         private const val TV_OPTION_TEXT_SP = 17.5f
@@ -1220,12 +1261,10 @@ internal class SettingsPanel(
         private const val PHONE_UPDATE_DETAIL_TEXT_SP = 12f
         private const val UPDATE_COMPACT_DETAIL_TEXT_SP = 11.5f
         private const val COMPACT_COLUMN_WIDTH_DP = 80
-        private const val DETAIL_FOCUSED_COLOR = 0xFFD9D9D9.toInt()
         private const val BOUNDARY_OUT_MS = 65L
         private const val BOUNDARY_BACK_MS = 150L
         private const val TV_VERSION_TEXT_SP = 12.5f
         private const val PHONE_VERSION_TEXT_SP = 11.5f
-        private const val VERSION_TEXT_COLOR = DISABLED_COLOR
 
         private val DECODER_OPTIONS = listOf(
             DecoderMode.AUTO to "自动",
@@ -1237,6 +1276,12 @@ internal class SettingsPanel(
             AspectMode.FIT to "适应",
             AspectMode.STRETCH to "拉伸",
             AspectMode.CROP to "铺满",
+        )
+
+        private val THEME_OPTIONS = listOf(
+            ThemeMode.DARK to "深色",
+            ThemeMode.LIGHT to "浅色",
+            ThemeMode.AUTO to "自动",
         )
 
         private val CLOCK_OPTIONS = listOf(

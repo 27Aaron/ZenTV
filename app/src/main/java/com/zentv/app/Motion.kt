@@ -80,7 +80,7 @@ internal object Motion {
     /** 文字颜色平滑过渡 */
     const val COLOR_TRANSITION_MS = 180L
 
-    private val COLOR_ANIM_TAG_KEY = R.drawable.channel_bg
+    private val COLOR_ANIM_TAG_KEY = R.color.ic_launcher_background
 
     /** 按剩余位移比例缩放收尾时长：拖过 80% 再松手不再生硬跑满整段时长 */
     fun scaledDuration(baseMs: Long, remainingFraction: Float, minMs: Long = 100L): Long {

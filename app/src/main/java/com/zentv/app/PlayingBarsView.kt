@@ -24,6 +24,12 @@ internal class PlayingBarsView(context: Context, color: Int) : View(context) {
     private var wantRunning: Boolean = false
     private var animator: ValueAnimator? = null
 
+    fun setColor(color: Int) {
+        if (paint.color == color) return
+        paint.color = color
+        invalidate()
+    }
+
     fun setRunning(running: Boolean) {
         if (wantRunning == running) return
         wantRunning = running

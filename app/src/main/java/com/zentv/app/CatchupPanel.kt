@@ -11,7 +11,6 @@ import android.graphics.drawable.GradientDrawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.SpannedString
-import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -50,8 +49,9 @@ internal class CatchupPanel(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val measurePaint = Paint()
     private val screenLocScratch = IntArray(2)
+    private val liveDotSpan = DynamicColorSpan(OklchTheme.palette.brand)
     private val liveRowTitle: CharSequence = SpannableStringBuilder("● 回到直播").apply {
-        setSpan(ForegroundColorSpan(BRAND_RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(liveDotSpan, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }.let(::SpannedString)
 
     private class ProgramRow(
@@ -110,11 +110,12 @@ internal class CatchupPanel(
         val statusView: TextView,
         var boundRow: ProgramRow? = null,
         var appliedCompact: Boolean = false,
+        var appliedIsLight: Boolean = OklchTheme.palette.isLight,
     )
 
     private val headerTitleView = context.singleLineText(
         if (selectOnTap) SECTION_TEXT_SP else TV_SECTION_TEXT_SP,
-        SECTION_TITLE_COLOR,
+        OklchTheme.palette.textSection,
         ellipsizeEnd = true,
     ).apply {
         letterSpacing = 0.04f
@@ -124,7 +125,7 @@ internal class CatchupPanel(
     private val headerLiveAction: TextView? = if (selectOnTap) {
         context.singleLineText(
             SECTION_TEXT_SP,
-            BRAND_RED,
+            OklchTheme.palette.brand,
             bold = true,
         ).apply {
             text = "回到直播"
@@ -142,7 +143,7 @@ internal class CatchupPanel(
 
     private val dayLabelView = context.singleLineText(
         dayBarTextSp(),
-        DAY_BAR_TEXT_COLOR,
+        OklchTheme.palette.textOption,
         ellipsizeEnd = true,
     ).apply {
         typeface = mediumTypeface
@@ -192,7 +193,7 @@ internal class CatchupPanel(
     }
 
     private fun createDayArrow(glyph: String, delta: Int): TextView =
-        context.singleLineText(DAY_ARROW_SP, DAY_ARROW_DISABLED_COLOR).apply {
+        context.singleLineText(DAY_ARROW_SP, OklchTheme.palette.dayArrowDisabled).apply {
             text = glyph
             isFocusable = false
             if (selectOnTap) {
@@ -318,7 +319,7 @@ internal class CatchupPanel(
         }
     }
 
-    private val edgeFade = BlackEdgeFadeHelper(context.dp(Spacing.GUIDE_EDGE_FADE))
+    private val edgeFade = EdgeFadeHelper(context.dp(Spacing.GUIDE_EDGE_FADE))
 
     private val bodyHost = object : FrameLayout(context) {
         override fun dispatchDraw(canvas: Canvas) {
@@ -556,6 +557,21 @@ internal class CatchupPanel(
             val holder = listView.getChildAt(i).tag as? RowHolder ?: continue
             applyHolderDensity(holder)
         }
+    }
+
+    fun applyTheme(palette: ThemePalette) {
+        liveDotSpan.color = palette.brand
+        headerTitleView.setTextColor(palette.textSection)
+        headerLiveAction?.setTextColor(palette.brand)
+        dayLabelView.setTextColor(palette.textOption)
+        tipView.setTextColor(palette.textMuted)
+        syncDayBar(animateDelta = 0)
+        for (i in 0 until listView.childCount) {
+            val holder = listView.getChildAt(i).tag as? RowHolder ?: continue
+            applyHolderTheme(holder, palette)
+        }
+        refreshVisibleRows()
+        bodyHost.invalidate()
     }
 
     fun destroy() {
@@ -901,10 +917,11 @@ internal class CatchupPanel(
         }
         dayBar.visibility = View.VISIBLE
         dayLabelView.text = bucket.label
+        val palette = OklchTheme.palette
         val hasPrev = findAdjacentPlayableDayIndex(-1) >= 0
         val hasNext = findAdjacentPlayableDayIndex(1) >= 0
-        dayPrevArrow.setTextColor(if (hasPrev) DAY_ARROW_ENABLED_COLOR else DAY_ARROW_DISABLED_COLOR)
-        dayNextArrow.setTextColor(if (hasNext) DAY_ARROW_ENABLED_COLOR else DAY_ARROW_DISABLED_COLOR)
+        dayPrevArrow.setTextColor(if (hasPrev) palette.dayArrowEnabled else palette.dayArrowDisabled)
+        dayNextArrow.setTextColor(if (hasNext) palette.dayArrowEnabled else palette.dayArrowDisabled)
         if (selectOnTap) {
             dayPrevArrow.isClickable = hasPrev
             dayNextArrow.isClickable = hasNext
@@ -1012,6 +1029,10 @@ internal class CatchupPanel(
 
     private fun bindProgramRowView(convertView: View?, row: ProgramRow, position: Int): View {
         val holder = (convertView?.tag as? RowHolder) ?: createRowView()
+        val palette = OklchTheme.palette
+        if (holder.appliedIsLight != palette.isLight) {
+            applyHolderTheme(holder, palette)
+        }
         if (holder.appliedCompact != compact) {
             applyHolderDensity(holder)
         }
@@ -1030,38 +1051,54 @@ internal class CatchupPanel(
         return holder.root
     }
 
+    private fun applyHolderTheme(holder: RowHolder, palette: ThemePalette) {
+        holder.appliedIsLight = palette.isLight
+        holder.playingBars.setColor(palette.brand)
+        val focusBg = holder.focusBg
+        if (focusBg != null) {
+            val prevAlpha = focusBg.alpha
+            focusBg.colors = intArrayOf(palette.tvFocusTop, palette.tvFocusBottom)
+            focusBg.setStroke(1, palette.tvFocusStroke)
+            focusBg.alpha = prevAlpha
+        } else {
+            holder.root.background = pressFeedbackDrawable(context, palette)
+        }
+    }
+
     /**
      * 清晰区分「遥控器当前焦点」与「正在播放/回看」两层状态：
-     * - 电视：焦点行统一使用中性透白圆角焦点框 + 粗体；正在播/回看行用品牌红文字 + 音浪，
-     *   与选台滚轮、设置页保持完全一致的两色语义；
-     * - 手机：没有遥控光标，正在看的行红字加粗 + 音浪，其余白字 / 暗灰。
+     * - 电视：焦点行统一使用圆角焦点框 + 粗体；正在播/回看行用品牌红文字 + 音浪，
+     *   与选台滚轮、设置页保持完全一致的语义秩序；
+     * - 手机：没有遥控光标，正在看的行红字加粗 + 音浪，其余主字 / 弱化灰。
      */
     private fun applyRowStyle(holder: RowHolder, row: ProgramRow, focused: Boolean) {
+        val palette = OklchTheme.palette
         holder.focusBg?.alpha = if (focused) 255 else 0
 
         val bold = if (selectOnTap) row.active || row.isLiveRow else focused || row.isLiveRow
         val titleColor = when {
-            !row.selectable -> DISABLED_COLOR
-            row.isLiveRow -> Color.WHITE
-            row.active -> BRAND_RED
-            focused -> TEXT_FOCUSED
-            else -> TEXT_MAIN
+            !row.selectable -> palette.textDisabled
+            row.isLiveRow -> palette.textFocused
+            row.active -> palette.brand
+            focused -> palette.textFocused
+            else -> palette.textOption
         }
         val timeColor = when {
-            !row.selectable -> DISABLED_COLOR
-            row.active -> BRAND_RED_SUB
-            focused || row.isLiveRow -> TIME_FOCUSED
-            else -> GRAY_MUTED
+            !row.selectable -> palette.textDisabled
+            row.active -> palette.brandSub
+            focused || row.isLiveRow -> palette.textSecondary
+            else -> palette.textMuted
         }
         val statusColor = when {
-            !row.selectable -> DISABLED_COLOR
-            row.active -> BRAND_RED
-            else -> BRAND_RED_SUB
+            !row.selectable -> palette.textDisabled
+            row.active -> palette.brand
+            else -> palette.brandSub
         }
         holder.titleView.setTextColor(titleColor)
         holder.titleView.setTypeface(null, if (bold) Typeface.BOLD else Typeface.NORMAL)
         holder.timeView.setTextColor(timeColor)
         holder.statusView.setTextColor(statusColor)
+        if (row.isLiveRow) holder.titleView.invalidate()
 
         if (row.active) {
             holder.playingBars.visibility = View.VISIBLE
@@ -1198,22 +1235,23 @@ internal class CatchupPanel(
     }
 
     private fun createRowView(): RowHolder {
-        val timeView = context.singleLineText(timeTextSp(), GRAY_MUTED).apply {
+        val palette = OklchTheme.palette
+        val timeView = context.singleLineText(timeTextSp(), palette.textMuted).apply {
             fontFeatureSettings = "tnum"
             lockCjkSingleLineMinHeight()
         }
-        val titleView = context.singleLineText(titleTextSp(), TEXT_MAIN, ellipsizeEnd = true).apply {
+        val titleView = context.singleLineText(titleTextSp(), palette.textOption, ellipsizeEnd = true).apply {
             lockCjkSingleLineMinHeight(reserveBold = true)
         }
-        val playingBars = PlayingBarsView(context, BRAND_RED).apply {
+        val playingBars = PlayingBarsView(context, palette.brand).apply {
             visibility = View.GONE
         }
-        val statusView = context.singleLineText(statusTextSp(), BRAND_RED_SUB).apply {
+        val statusView = context.singleLineText(statusTextSp(), palette.brandSub).apply {
             lockCjkSingleLineMinHeight()
         }
         val vPad = context.dp(if (compact) Spacing.GUIDE_ROW_V_PAD_COMPACT else Spacing.GUIDE_ROW_V_PAD)
         val timeWidth = timeColWidthPx()
-        val focusBg = if (selectOnTap) null else tvFocusCardDrawable(context).apply { alpha = 0 }
+        val focusBg = if (selectOnTap) null else tvFocusCardDrawable(context, palette).apply { alpha = 0 }
         val rowRoot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1225,7 +1263,7 @@ internal class CatchupPanel(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
             setPadding(context.dp(Spacing.GUIDE_ROW_H_PAD), vPad, context.dp(Spacing.GUIDE_ROW_H_PAD), vPad)
-            background = focusBg ?: context.getDrawable(R.drawable.channel_bg)
+            background = focusBg ?: pressFeedbackDrawable(context, palette)
             attachTouchPressScale(0.97f)
             addView(timeView, LinearLayout.LayoutParams(timeWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(
@@ -1311,10 +1349,7 @@ internal class CatchupPanel(
         private const val TV_DAY_BAR_TEXT_SP = 15f
         private const val PHONE_DAY_BAR_TEXT_SP = 14f
         private const val COMPACT_DAY_BAR_TEXT_SP = 13f
-        private const val DAY_BAR_TEXT_COLOR = 0xFFEBEBEB.toInt()
         private const val DAY_ARROW_SP = 11.5f
-        private const val DAY_ARROW_ENABLED_COLOR = 0xCCFFFFFF.toInt()
-        private const val DAY_ARROW_DISABLED_COLOR = 0x2EFFFFFF
         private const val TIME_TEXT_SP = 13f
         private const val TV_TIME_TEXT_SP = 14f
         private const val COMPACT_TIME_TEXT_SP = 12f
@@ -1328,9 +1363,6 @@ internal class CatchupPanel(
         private const val TV_TIME_COL_WIDTH_DP = 48
         private const val COMPACT_TIME_COL_WIDTH_DP = 40
         private const val PLAYING_BARS_SIZE_DP = 12
-        private const val TIME_FOCUSED = 0xFFD9D9D9.toInt()
-        private const val TEXT_MAIN = 0xD9FFFFFF.toInt()
-        private const val TEXT_FOCUSED = Color.WHITE
         private val WEEK_DAY_NAMES = arrayOf("日", "一", "二", "三", "四", "五", "六")
 
         /** 手机端横滑切天提交判定：拖过宽度 20% 或同向甩动速度达标即切换 */

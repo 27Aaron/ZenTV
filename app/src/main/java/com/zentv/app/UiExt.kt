@@ -12,11 +12,16 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.CharacterStyle
+import android.text.style.UpdateAppearance
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -28,24 +33,15 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.TextView
 
-// 全应用共享四色体系：纯黑 #000000、品牌红 #FF4D4F、纯白 #FFFFFF、中性灰
-internal const val BRAND_RED = 0xFFFF4D4F.toInt()
-internal const val BRAND_RED_SUB = 0xCCFF4D4F.toInt()
-internal const val GRAY_SUB = 0xFFC9C9C9.toInt()
-internal const val GRAY_MUTED = 0xFF9A9A9A.toInt()
-internal const val SECTION_TITLE_COLOR = 0xFF8C8C8C.toInt()
-internal const val DISABLED_COLOR = 0xFF757575.toInt()
-
-/** 电视端统一暗场微玻璃焦点卡片（选台滚轮 / 设置页 / 节目单共用）：自上而下柔和微光渐变 + 1px 暗银细边 */
+/** 电视端统一焦点卡片圆角（选台滚轮 / 设置页 / 节目单共用） */
 internal const val TV_FOCUS_RADIUS_DP = 12
-internal const val TV_FOCUS_TOP = 0x24FFFFFF
-internal const val TV_FOCUS_BOTTOM = 0x14FFFFFF
-internal const val TV_FOCUS_STROKE = 0x26FFFFFF
 
-/** 全应用悬浮提示胶囊统一轻透烟熏微玻璃材质（底部提示卡 / 首次引导 / 亮度音量 HUD 共用） */
-internal const val HUD_PILL_TOP = 0x8A2A2A2E.toInt()
-internal const val HUD_PILL_BOTTOM = 0x991E1E22.toInt()
-internal const val HUD_PILL_STROKE = 0x30FFFFFF
+/** 可就地改色的局部文字 Span：切换主题或停靠插值时只改 [color] 并重绘，零 Spannable 重建开销。 */
+internal class DynamicColorSpan(var color: Int) : CharacterStyle(), UpdateAppearance {
+    override fun updateDrawState(tp: TextPaint) {
+        tp.color = color
+    }
+}
 
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
@@ -242,7 +238,7 @@ internal fun Context.panelSectionHeader(
     topPadDp: Int,
     bottomPadDp: Int,
     includePad: Boolean = false,
-): TextView = singleLineText(13f, SECTION_TITLE_COLOR, includePad = includePad).apply {
+): TextView = singleLineText(13f, OklchTheme.palette.textSection, includePad = includePad).apply {
     letterSpacing = 0.04f
     setPadding(dp(hPadDp), dp(topPadDp), dp(hPadDp), dp(bottomPadDp))
 }
@@ -254,7 +250,7 @@ internal fun Context.panelTipText(
     includePad: Boolean = false,
 ): TextView = TextView(this).apply {
     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-    setTextColor(GRAY_MUTED)
+    setTextColor(OklchTheme.palette.textMuted)
     if (!includePad) includeFontPadding = false
     setLineSpacing(0f, 1.35f)
     setPadding(dp(hPadDp), dp(topPadDp), dp(hPadDp), dp(bottomPadDp))
@@ -265,46 +261,76 @@ internal fun roundedFill(color: Int, radiusPx: Float): GradientDrawable = Gradie
     cornerRadius = radiusPx
 }
 
-internal fun tvFocusCardDrawable(context: Context, radiusDp: Int = TV_FOCUS_RADIUS_DP): GradientDrawable =
-    GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(TV_FOCUS_TOP, TV_FOCUS_BOTTOM),
-    ).apply {
-        cornerRadius = context.dp(radiusDp).toFloat()
-        setStroke(1, TV_FOCUS_STROKE)
-    }
+internal fun pressFeedbackDrawable(
+    context: Context,
+    palette: ThemePalette = OklchTheme.palette,
+): StateListDrawable = StateListDrawable().apply {
+    addState(
+        intArrayOf(android.R.attr.state_pressed),
+        roundedFill(palette.pressFill, context.dp(Spacing.S8).toFloat()),
+    )
+    addState(
+        intArrayOf(),
+        ColorDrawable(Color.TRANSPARENT),
+    )
+}
 
-internal fun hudPillDrawable(radiusPx: Float): GradientDrawable =
-    GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(HUD_PILL_TOP, HUD_PILL_BOTTOM),
-    ).apply {
-        cornerRadius = radiusPx
-        setStroke(1, HUD_PILL_STROKE)
-    }
+internal fun tvFocusCardDrawable(
+    context: Context,
+    palette: ThemePalette = OklchTheme.palette,
+    radiusDp: Int = TV_FOCUS_RADIUS_DP,
+): GradientDrawable = GradientDrawable(
+    GradientDrawable.Orientation.TOP_BOTTOM,
+    intArrayOf(palette.tvFocusTop, palette.tvFocusBottom),
+).apply {
+    cornerRadius = context.dp(radiusDp).toFloat()
+    setStroke(1, palette.tvFocusStroke)
+}
+
+internal fun hudPillDrawable(
+    radiusPx: Float,
+    palette: ThemePalette = OklchTheme.palette,
+): GradientDrawable = GradientDrawable(
+    GradientDrawable.Orientation.TOP_BOTTOM,
+    intArrayOf(palette.hudPillTop, palette.hudPillBottom),
+).apply {
+    cornerRadius = radiusPx
+    setStroke(1, palette.hudPillStroke)
+}
 
 /**
- * 纯黑面板上的上下渐隐遮罩绘制器：用 SRC_OVER 直绘两条渐变矩形替代系统 `isVerticalFadingEdgeEnabled`
+ * 抽屉面板上的上下渐隐遮罩绘制器：用 SRC_OVER 直绘两条渐变矩形替代系统 `isVerticalFadingEdgeEnabled`
  * 的 DST_OUT 离屏 FBO，避免音浪 60fps 局部刷新时老盒子每秒 60 次整面板离屏合成。
+ * 透明端使用同 RGB 零透明度（`fadeColor and 0x00FFFFFF`），防止浅色面板渐隐带中段发灰脏污。
  */
-internal class BlackEdgeFadeHelper(private val fadePx: Int) {
+internal class EdgeFadeHelper(private val fadePx: Int) {
     private val topPaint = Paint()
     private val bottomPaint = Paint()
     private var cachedHeight = -1
+    private var cachedColor = 0
 
-    fun draw(canvas: Canvas, width: Int, height: Int, showTop: Boolean, showBottom: Boolean) {
+    fun draw(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        showTop: Boolean,
+        showBottom: Boolean,
+        fadeColor: Int = OklchTheme.palette.drawerBg,
+    ) {
         if (width <= 0 || height <= 0 || fadePx <= 0 || (!showTop && !showBottom)) return
         val band = fadePx.coerceAtMost(height / 2)
         if (band <= 0) return
-        if (height != cachedHeight) {
+        if (height != cachedHeight || fadeColor != cachedColor) {
             cachedHeight = height
+            cachedColor = fadeColor
+            val transparentSameRgb = fadeColor and 0x00FFFFFF
             topPaint.shader = LinearGradient(
                 0f,
                 0f,
                 0f,
                 band.toFloat(),
-                Color.BLACK,
-                Color.TRANSPARENT,
+                fadeColor,
+                transparentSameRgb,
                 Shader.TileMode.CLAMP,
             )
             bottomPaint.shader = LinearGradient(
@@ -312,8 +338,8 @@ internal class BlackEdgeFadeHelper(private val fadePx: Int) {
                 (height - band).toFloat(),
                 0f,
                 height.toFloat(),
-                Color.TRANSPARENT,
-                Color.BLACK,
+                transparentSameRgb,
+                fadeColor,
                 Shader.TileMode.CLAMP,
             )
         }

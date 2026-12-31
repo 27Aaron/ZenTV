@@ -36,4 +36,15 @@ class PlaybackSettingsTest {
         // v0.8.0 旧值平滑迁移：旧 HIDDEN 映射为新默认「关闭」，ALWAYS 保持「常显」
         assertEquals(NetSpeedMode.OFF, PlaybackSettings.parseNetSpeedMode("HIDDEN"))
     }
+
+    @Test
+    fun parseThemeModeHandlesDefaultsAndAllModes() {
+        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode(null))
+        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode(""))
+        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode("UNKNOWN"))
+
+        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode("DARK"))
+        assertEquals(ThemeMode.LIGHT, PlaybackSettings.parseThemeMode("LIGHT"))
+        assertEquals(ThemeMode.AUTO, PlaybackSettings.parseThemeMode("AUTO"))
+    }
 }

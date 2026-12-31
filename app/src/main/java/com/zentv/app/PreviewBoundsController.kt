@@ -32,12 +32,12 @@ internal class PreviewBoundsController(
 ) {
     private val isTvDevice = context.isTv()
     private val shrunkRadiusPx = context.dp(SHRUNK_VIDEO_RADIUS_DP).toFloat()
-    private val shrunkCoverBackground = roundedFill(SHRUNK_COVER_COLOR, shrunkRadiusPx)
-    /** 缩小预览窗暗场微高光细边（API 23+ 挂在 videoContainer.foreground，全屏 alpha = 0 零感知） */
+    private val shrunkCoverBackground = roundedFill(OklchTheme.palette.shrunkCoverBg, shrunkRadiusPx)
+    /** 缩小预览窗微高光细边（API 23+ 挂在 videoContainer.foreground，全屏 alpha = 0 零感知） */
     private val previewBorderDrawable: GradientDrawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         GradientDrawable().apply {
             setColor(Color.TRANSPARENT)
-            setStroke(1, PREVIEW_BORDER_COLOR)
+            setStroke(1, OklchTheme.palette.previewBorder)
             alpha = 0
         }
     } else {
@@ -60,6 +60,8 @@ internal class PreviewBoundsController(
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
     private var previewCornerRadiusPx = 0f
+    private var stageFraction = 0f
+    private var lastRootBgColor = Color.BLACK
     private var coverContentScale = 1f
     private var dragShrunkRect: VideoRect? = null
     private var dragFullRect: VideoRect? = null
@@ -135,7 +137,10 @@ internal class PreviewBoundsController(
         val fraction = progress.coerceIn(0f, 1f)
         // Android 7 以前 SurfaceView 窗口位置异步更新，逐帧改尺寸会撕裂边缘；
         // 松手后再由 updateBounds 一步到位，这里返回 true 让面板和浮层继续正常跟手
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            applyStageFraction(1f - fraction)
+            return true
+        }
         val inset = panelInset()
         if (dragShrunkRect == null || dragFullRect == null || dragPanelInset != inset) {
             dragShrunkRect = computePreviewRect(shrunk = true)
@@ -180,6 +185,17 @@ internal class PreviewBoundsController(
         previewTargetRect = null
         previewTargetShrunk = null
         pendingEnd?.invoke()
+    }
+
+    fun applyTheme(palette: ThemePalette) {
+        shrunkCoverBackground.setColor(palette.shrunkCoverBg)
+        previewBorderDrawable?.let { border ->
+            border.setStroke(1, palette.previewBorder)
+            border.alpha = (stageFraction * 255f).roundToInt().coerceIn(0, 255)
+        }
+        lastRootBgColor = Int.MIN_VALUE
+        applyStageFraction(stageFraction)
+        if (cover.visibility == View.VISIBLE) cover.invalidate()
     }
 
     private fun clearDragRectCache() {
@@ -277,8 +293,21 @@ internal class PreviewBoundsController(
 
     private fun applyPreviewStyle(shrunk: Boolean) {
         setPreviewCornerRadius(if (shrunk) shrunkRadiusPx else 0f)
+        applyStageFraction(if (shrunk) 1f else 0f)
         applyCoverBackground(shrunk)
         setCoverContentScale(if (shrunk) COVER_SHRUNK_SCALE else 1f)
+    }
+
+    /** 面板开合/跟手拖动时，停靠舞台底色在全屏纯黑与主题舞台色间同步插值，避免全屏看片泛白边 */
+    private fun applyStageFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        stageFraction = clamped
+        val palette = OklchTheme.palette
+        val bg = Oklch.lerp(palette.fullscreenBg, palette.stageBg, clamped)
+        if (bg != lastRootBgColor) {
+            lastRootBgColor = bg
+            rootView.setBackgroundColor(bg)
+        }
     }
 
     private fun applyCoverBackground(shrunk: Boolean) {
@@ -301,13 +330,11 @@ internal class PreviewBoundsController(
     private fun setPreviewCornerRadius(radiusPx: Float) {
         previewCornerRadiusPx = radiusPx
         player.setVideoCornerRadius(radiusPx)
+        val stageFrac = if (shrunkRadiusPx > 0f) (radiusPx / shrunkRadiusPx).coerceIn(0f, 1f) else 0f
+        applyStageFraction(stageFrac)
         previewBorderDrawable?.let { border ->
             border.cornerRadius = radiusPx
-            val a = if (shrunkRadiusPx > 0f) {
-                ((radiusPx / shrunkRadiusPx).coerceIn(0f, 1f) * 255f).roundToInt()
-            } else {
-                0
-            }
+            val a = (stageFrac * 255f).roundToInt()
             if (border.alpha != a) border.alpha = a
         }
     }
@@ -355,8 +382,6 @@ internal class PreviewBoundsController(
     }
 
     private companion object {
-        const val SHRUNK_COVER_COLOR = 0xFF121212.toInt()
-        const val PREVIEW_BORDER_COLOR = 0x22FFFFFF
         const val SHRUNK_VIDEO_RADIUS_DP = 10
         const val COVER_SHRUNK_SCALE = 0.80f
     }

@@ -161,6 +161,8 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     private var targetIdleThumbPresence: Float = 0f
     private var idleThumbAnimator: ValueAnimator? = null
     private var trackColor: Int = TRACK_COLOR
+    private var fillColor: Int = OklchTheme.palette.onDarkMediaBrand
+    private var ghostFillColor: Int = OklchTheme.palette.brandGhostFullscreen
     private val rect = RectF()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -176,6 +178,13 @@ internal class ProgramProgressBar(context: Context) : View(context) {
     fun setTrackColor(color: Int) {
         if (trackColor == color) return
         trackColor = color
+        invalidate()
+    }
+
+    fun setAccentColors(fill: Int, ghost: Int) {
+        if (fillColor == fill && ghostFillColor == ghost) return
+        fillColor = fill
+        ghostFillColor = ghost
         invalidate()
     }
 
@@ -497,13 +506,13 @@ internal class ProgramProgressBar(context: Context) : View(context) {
         if (reference != null && w * (reference - activeFill) > curR) {
             val refWidth = (w * reference).coerceAtLeast(minFill).coerceAtMost(w)
             rect.set(0f, barTop, refWidth, barBottom)
-            fillPaint.color = GHOST_FILL_COLOR
+            fillPaint.color = ghostFillColor
             canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
         }
         if (activeFill > 0f) {
             val fillWidth = (w * activeFill).coerceAtLeast(minFill).coerceAtMost(w)
             rect.set(0f, barTop, fillWidth, barBottom)
-            fillPaint.color = BRAND_RED
+            fillPaint.color = fillColor
             canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
         }
         if (loadingShimmer && shimmerAnimator?.isRunning == true) {
@@ -551,11 +560,11 @@ internal class ProgramProgressBar(context: Context) : View(context) {
             val snapBoost = ((snapPulseScale - 1f) / (LIVE_SNAP_PEAK_SCALE - 1f)).coerceIn(0f, 1f)
             val haloStrength = maxOf(emphasis, snapBoost)
             if (haloStrength > 0.02f) {
-                fillPaint.color = BRAND_RED
+                fillPaint.color = fillColor
                 fillPaint.alpha = (HALO_MAX_ALPHA * haloStrength * thumbPresence).roundToInt()
                 canvas.drawCircle(cx, cy, drawR + haloExpandPx * haloStrength, fillPaint)
             }
-            fillPaint.color = BRAND_RED
+            fillPaint.color = fillColor
             fillPaint.alpha = (255f * thumbPresence).roundToInt()
             canvas.drawCircle(cx, cy, drawR, fillPaint)
             strokePaint.color = THUMB_RING_COLOR
@@ -571,7 +580,6 @@ internal class ProgramProgressBar(context: Context) : View(context) {
 
     private companion object {
         const val TRACK_COLOR = 0x4DFFFFFF
-        const val GHOST_FILL_COLOR = 0x59FF4D4F
         const val ORIGIN_TICK_COLOR = 0xCCFFFFFF.toInt()
         const val THUMB_RADIUS_DP = 5
         const val SEEK_THUMB_RADIUS_DP = 7.5f

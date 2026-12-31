@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -35,6 +36,7 @@ import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.NetSpeedMode
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
+import com.zentv.app.data.ThemeMode
 import com.zentv.app.data.YspClient
 import com.zentv.app.player.AudioCapability.isPlayable
 import java.util.TimeZone
@@ -65,6 +67,7 @@ class ChannelDrawer(
     private val onQualitySelected: (YspClient.Definition) -> Unit,
     private val onDecoderModeSelected: (DecoderMode) -> Unit,
     private val onAspectModeSelected: (AspectMode) -> Unit,
+    private val onThemeModeSelected: (ThemeMode) -> Unit = {},
     private val onClockModeSelected: (ClockMode) -> Unit,
     private val onNetSpeedModeSelected: (NetSpeedMode) -> Unit,
     private val onAutoStartModeSelected: (AutoStartMode) -> Unit = {},
@@ -103,6 +106,7 @@ class ChannelDrawer(
                 is SettingsEntry.Quality -> onQualitySelected(entry.definition)
                 is SettingsEntry.Decoder -> onDecoderModeSelected(entry.mode)
                 is SettingsEntry.Aspect -> onAspectModeSelected(entry.mode)
+                is SettingsEntry.Theme -> onThemeModeSelected(entry.mode)
                 is SettingsEntry.Clock -> onClockModeSelected(entry.mode)
                 is SettingsEntry.NetSpeed -> onNetSpeedModeSelected(entry.mode)
                 is SettingsEntry.AutoStart -> onAutoStartModeSelected(entry.mode)
@@ -144,7 +148,7 @@ class ChannelDrawer(
             "暂无收藏频道\n选中频道长按确定键即可添加"
         }
         setTextSize(TypedValue.COMPLEX_UNIT_SP, EMPTY_FAV_TEXT_SP)
-        setTextColor(GRAY_MUTED)
+        setTextColor(OklchTheme.palette.textMuted)
         setLineSpacing(0f, 1.35f)
         gravity = Gravity.CENTER
         setPadding(context.dp(Spacing.EMPTY_STATE_H_PAD), 0, context.dp(Spacing.EMPTY_STATE_H_PAD), 0)
@@ -154,7 +158,7 @@ class ChannelDrawer(
         clipChildren = false
         clipToPadding = false
     }
-    private val edgeFade = BlackEdgeFadeHelper(context.dp(Spacing.WHEEL_EDGE_FADE))
+    private val edgeFade = EdgeFadeHelper(context.dp(Spacing.WHEEL_EDGE_FADE))
     private val tabRow: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -790,6 +794,35 @@ class ChannelDrawer(
         settingsPanel.setAspectMode(mode)
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        settingsPanel.setThemeMode(mode)
+    }
+
+    internal fun applyTheme(palette: ThemePalette) {
+        edgePanel.applyTheme(palette)
+        (tabIndicator.background as? GradientDrawable)?.setColor(palette.brand)
+        updateGroupTabStyles(animateColor = false)
+        centerFocusFrame?.background = tvFocusCardDrawable(context, palette)
+        emptyFavoritesView.setTextColor(palette.textMuted)
+        for ((slotIndex, slot) in wheelSlots.withIndex()) {
+            if (selectOnTap) slot.root.background = pressFeedbackDrawable(context, palette)
+            slot.thumbContainer.setBackgroundColor(palette.thumbPlaceholder)
+            slot.thumbBorderDrawable?.setStroke(1, palette.thumbBorder)
+            slot.playingBars.setColor(palette.brand)
+            slot.starView.applyTheme(palette)
+            slot.appliedStyleBits = -1
+            if (slot.boundChannel != null) {
+                applyChannelRowStyle(
+                    slot,
+                    isPlaying = slot.boundPid == playingPid,
+                    isFocused = !selectOnTap && slotIndex == focusedSlotIndex,
+                )
+            }
+        }
+        settingsPanel.applyTheme(palette)
+        wheelViewport.invalidate()
+    }
+
     fun setClockMode(mode: ClockMode) {
         settingsPanel.setClockMode(mode)
     }
@@ -1288,10 +1321,11 @@ class ChannelDrawer(
     }
 
     private fun updateGroupTabStyles(animateColor: Boolean) {
+        val palette = OklchTheme.palette
         groupTabs.forEachIndexed { index, tab ->
             // 选中的分组红字加粗；短底杠由共享的 tabIndicator 弹性滑行指示
             val marked = index == activeGroupIndex
-            Motion.animateTextColor(tab.label, if (marked) BRAND_RED else Color.WHITE, animate = animateColor)
+            Motion.animateTextColor(tab.label, if (marked) palette.brand else palette.textPrimary, animate = animateColor)
             tab.label.setTypeface(null, if (marked) Typeface.BOLD else Typeface.NORMAL)
         }
     }
@@ -1614,19 +1648,27 @@ class ChannelDrawer(
         }
     }
 
-    /** 清晰分离「正在播放」与「遥控焦点」：仅在播台名/进度条用品牌红，高亮行节目名与时间采用高对比中性浅色 */
+    /** 清晰分离「正在播放」与「遥控焦点」：仅在播台名/进度条用品牌红，高亮行节目名与时间采用高对比层级色 */
     private fun applyChannelRowStyle(row: ChannelRow, isPlaying: Boolean, isFocused: Boolean) {
         val styleBits = (if (isPlaying) 1 else 0) or (if (isFocused) 2 else 0)
         if (row.appliedStyleBits == styleBits) return
         row.appliedStyleBits = styleBits
+        val palette = OklchTheme.palette
         val highlighted = isPlaying || isFocused
-        row.nameView.setTextColor(if (isPlaying) BRAND_RED else Color.WHITE)
-        row.programView.setTextColor(if (highlighted) SELECTED_PROGRAM_COLOR else GRAY_SUB)
-        row.timeView.setTextColor(if (highlighted) SELECTED_TIME_COLOR else GRAY_MUTED)
-        row.progressBar.setFillColor(if (isPlaying) BRAND_RED else MINI_FILL_COLOR)
+        row.nameView.setTextColor(
+            when {
+                isPlaying -> palette.brand
+                isFocused -> palette.textFocused
+                else -> palette.textPrimary
+            },
+        )
+        row.programView.setTextColor(if (highlighted) palette.textOption else palette.textSecondary)
+        row.timeView.setTextColor(if (highlighted) palette.textSecondary else palette.textMuted)
+        row.progressBar.setFillColor(if (isPlaying) palette.onDarkMediaBrand else MINI_FILL_COLOR)
     }
 
     private fun createChannelRow(): ChannelRow {
+        val palette = OklchTheme.palette
         // 子视图（缩略图 / 文案列 / 收藏星）水平并排无重叠：关掉离屏 saveLayer 合成，
         // 避免电视端外围 6 行设 alpha = 0.72f 时每帧申请 6 个 FBO
         val rowRoot = object : LinearLayout(context) {
@@ -1639,7 +1681,7 @@ class ChannelDrawer(
             isClickable = true
             isFocusable = false
             setPadding(rowPaddingStartPx(), 0, rowPaddingEndPx(), 0)
-            if (selectOnTap) background = context.getDrawable(R.drawable.channel_bg)
+            if (selectOnTap) background = pressFeedbackDrawable(context, palette)
         }
 
         val thumbView = ImageView(context).apply {
@@ -1654,10 +1696,22 @@ class ChannelDrawer(
         val progressBar = MiniProgressBar(context).apply {
             visibility = View.GONE
         }
+        val thumbBorderDrawable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                cornerRadius = context.dp(THUMB_RADIUS_DP).toFloat()
+                setStroke(1, palette.thumbBorder)
+            }
+        } else {
+            null
+        }
         val thumbContainer = FrameLayout(context).apply {
-            setBackgroundColor(THUMB_PLACEHOLDER_COLOR)
+            setBackgroundColor(palette.thumbPlaceholder)
             outlineProvider = thumbOutlineProvider
             clipToOutline = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                foreground = thumbBorderDrawable
+            }
             addView(
                 thumbView,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -1680,10 +1734,10 @@ class ChannelDrawer(
             )
         }
 
-        val nameView = context.singleLineText(17.5f, Color.WHITE, bold = true, ellipsizeEnd = true).apply {
+        val nameView = context.singleLineText(17.5f, palette.textPrimary, bold = true, ellipsizeEnd = true).apply {
             lockCjkSingleLineMinHeight()
         }
-        val playingBars = PlayingBarsView(context, BRAND_RED).apply {
+        val playingBars = PlayingBarsView(context, palette.brand).apply {
             visibility = View.GONE
         }
         val titleRow = LinearLayout(context).apply {
@@ -1707,10 +1761,10 @@ class ChannelDrawer(
             )
         }
 
-        val programView = context.singleLineText(13f, GRAY_SUB, ellipsizeEnd = true).apply {
+        val programView = context.singleLineText(13f, palette.textSecondary, ellipsizeEnd = true).apply {
             lockCjkSingleLineMinHeight()
         }
-        val timeView = context.singleLineText(12f, GRAY_MUTED).apply {
+        val timeView = context.singleLineText(12f, palette.textMuted).apply {
             fontFeatureSettings = "tnum"
             lockCjkSingleLineMinHeight()
         }
@@ -1758,6 +1812,7 @@ class ChannelDrawer(
         val row = ChannelRow(
             rowRoot,
             thumbContainer,
+            thumbBorderDrawable,
             thumbView,
             progressBar,
             nameView,
@@ -1859,7 +1914,7 @@ class ChannelDrawer(
     }
 
     private fun createGroupTab(title: String, index: Int): GroupTab {
-        val label = context.singleLineText(TAB_TEXT_SP, Color.WHITE).apply {
+        val label = context.singleLineText(TAB_TEXT_SP, OklchTheme.palette.textPrimary).apply {
             text = title
             gravity = Gravity.CENTER
             lockCjkSingleLineMinHeight(reserveBold = true)
@@ -1892,6 +1947,7 @@ class ChannelDrawer(
     private class ChannelRow(
         val root: LinearLayout,
         val thumbContainer: FrameLayout,
+        val thumbBorderDrawable: GradientDrawable?,
         val thumbView: ImageView,
         val progressBar: MiniProgressBar,
         val nameView: TextView,
@@ -1916,20 +1972,27 @@ class ChannelDrawer(
         private var haloProgress = 0f
         private var haloAnimator: ValueAnimator? = null
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = STAR_OUTLINE_COLOR
+            color = OklchTheme.palette.starOutline
             style = Paint.Style.STROKE
             strokeWidth = (1.6f * density).coerceAtLeast(1.8f)
             strokeJoin = Paint.Join.ROUND
             strokeCap = Paint.Cap.ROUND
         }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = BRAND_RED
+            color = OklchTheme.palette.brand
             style = Paint.Style.FILL
         }
         private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = BRAND_RED
+            color = OklchTheme.palette.brand
             style = Paint.Style.STROKE
             strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
+        }
+
+        fun applyTheme(palette: ThemePalette) {
+            strokePaint.color = palette.starOutline
+            fillPaint.color = palette.brand
+            haloPaint.color = palette.brand
+            invalidate()
         }
 
         fun setStarred(value: Boolean, animate: Boolean) {
@@ -2062,7 +2125,6 @@ class ChannelDrawer(
         private const val MIN_FLOATING_FOCUS_ROWS = 4
         /** 电视端景深层级：非聚焦行轻降透明度，随焦点与滚动连续插值，同时保持缩略图左缘严格齐平 */
         private const val TV_OUTER_ROW_ALPHA = 0.72f
-        private const val THUMB_PLACEHOLDER_COLOR = 0xFF181818.toInt()
 
         private const val ROW_H_DP = 84
         private const val ROW_COMPACT_H_DP = 66
@@ -2074,9 +2136,6 @@ class ChannelDrawer(
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x38FFFFFF
         private const val MINI_FILL_COLOR = 0xD9FFFFFF.toInt()
-        private const val SELECTED_PROGRAM_COLOR = 0xFFF0F0F0.toInt()
-        private const val SELECTED_TIME_COLOR = 0xFFB5B5B5.toInt()
-        private const val STAR_OUTLINE_COLOR = 0xFF7A7A7A.toInt()
         private const val EMPTY_FAV_TEXT_SP = 15f
 
         private const val FAVORITE_GROUP = "收藏"
@@ -2100,7 +2159,7 @@ class ChannelDrawer(
         /** 顶部分组标签短底杠（14×2dp、圆头、品牌红），默认隐藏。 */
         private fun cursorBar(context: Context): View =
             View(context).apply {
-                background = roundedFill(BRAND_RED, context.dp(2).toFloat())
+                background = roundedFill(OklchTheme.palette.brand, context.dp(2).toFloat())
                 visibility = View.INVISIBLE
             }
 

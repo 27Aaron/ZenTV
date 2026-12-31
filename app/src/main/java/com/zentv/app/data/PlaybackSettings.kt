@@ -59,6 +59,19 @@ enum class NetSpeedMode {
 }
 
 /**
+ * 主题配色（基于 OKLCH 感知均匀色空间生成深色与浅色两套语义调色板）。
+ *
+ * - [DARK]：默认，曜石暗场深色主题，兼顾暗室电视观影与低眩光阅读；
+ * - [LIGHT]：宣纸白抽屉 + 暖灰石停靠舞台的白色主题（全屏观影黑边仍保持纯黑）；
+ * - [AUTO]：手机/平板优先跟随系统深浅模式，电视端或旧系统按校准后的本地时间日浅夜深（07:00–19:00 浅色）。
+ */
+enum class ThemeMode {
+    DARK,
+    LIGHT,
+    AUTO,
+}
+
+/**
  * 开机自启（仅电视端展示，默认关闭）。
  *
  * - [OFF]：默认，开机不自动拉起；
@@ -74,6 +87,7 @@ object PlaybackSettings {
 
     private const val KEY_DECODER_MODE = "decoder_mode"
     private const val KEY_ASPECT_MODE = "aspect_mode"
+    private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_CLOCK_MODE = "clock_mode"
     private const val KEY_NET_SPEED_MODE = "net_speed_mode"
     private const val KEY_AUTO_START_MODE = "auto_start_mode"
@@ -91,6 +105,22 @@ object PlaybackSettings {
 
     fun saveAspectMode(context: Context, mode: AspectMode) =
         writeEnum(context, KEY_ASPECT_MODE, AspectMode.entries, AspectMode.FIT, mode)
+
+    fun themeMode(context: Context): ThemeMode =
+        parseThemeMode(appPrefs(context).getString(KEY_THEME_MODE, null))
+
+    fun saveThemeMode(context: Context, mode: ThemeMode) {
+        val prefs = appPrefs(context)
+        if (mode == parseThemeMode(prefs.getString(KEY_THEME_MODE, null))) return
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+    }
+
+    internal fun parseThemeMode(raw: String?): ThemeMode = when (raw) {
+        ThemeMode.DARK.name -> ThemeMode.DARK
+        ThemeMode.LIGHT.name -> ThemeMode.LIGHT
+        ThemeMode.AUTO.name -> ThemeMode.AUTO
+        else -> ThemeMode.DARK
+    }
 
     fun clockMode(context: Context): ClockMode =
         parseClockMode(appPrefs(context).getString(KEY_CLOCK_MODE, null))

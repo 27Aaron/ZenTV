@@ -117,6 +117,11 @@ internal class GuidePanel(
         catchupPanel.destroy()
     }
 
+    fun applyTheme(palette: ThemePalette) {
+        edgePanel.applyTheme(palette)
+        catchupPanel.applyTheme(palette)
+    }
+
     /**
      * 播放页真的换到别的台了（出画、外部拉起等）：面板开着就换成这个台的节目单。
      * 手机上点选回看时频道不变，这里自然什么都不做，列表状态由 [setWatchingCatchup] 更新。

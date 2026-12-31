@@ -2,7 +2,6 @@ package com.zentv.app
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -40,7 +39,7 @@ internal class LevelIndicator(context: Context) : View(context) {
     private fun dpF(value: Float): Float = value * density
 
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = OklchTheme.palette.hudText
         textAlign = Paint.Align.RIGHT
         textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.5f, resources.displayMetrics)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -108,19 +107,7 @@ internal class LevelIndicator(context: Context) : View(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         pill.set(pillStrokeW, pillStrokeW, w - pillStrokeW, h - pillStrokeW)
         pillRadius = pill.height() / 2f
-        pillFillPaint.shader = if (h > 0) {
-            LinearGradient(
-                0f,
-                pill.top,
-                0f,
-                pill.bottom,
-                HUD_PILL_TOP,
-                HUD_PILL_BOTTOM,
-                Shader.TileMode.CLAMP,
-            )
-        } else {
-            null
-        }
+        rebuildPillShader(h, OklchTheme.palette)
         cy = h / 2f
         valueRight = w - sidePad
         val barRight = valueRight - valueSlotGap
@@ -128,29 +115,51 @@ internal class LevelIndicator(context: Context) : View(context) {
         barTrack.set(barLeft, cy - barRadius, barRight, cy + barRadius)
     }
 
+    fun applyTheme(palette: ThemePalette) {
+        rebuildPillShader(height, palette)
+        invalidate()
+    }
+
+    private fun rebuildPillShader(h: Int, palette: ThemePalette) {
+        pillFillPaint.shader = if (h > 0) {
+            LinearGradient(
+                0f,
+                pill.top,
+                0f,
+                pill.bottom,
+                palette.hudPillTop,
+                palette.hudPillBottom,
+                Shader.TileMode.CLAMP,
+            )
+        } else {
+            null
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
+        val palette = OklchTheme.palette
         canvas.drawRoundRect(pill, pillRadius, pillRadius, pillFillPaint)
-        strokePaint.color = HUD_PILL_STROKE
+        strokePaint.color = palette.hudPillStroke
         strokePaint.strokeWidth = pillStrokeW
         canvas.drawRoundRect(pill, pillRadius, pillRadius, strokePaint)
 
-        drawIcon(canvas, sidePad + iconR, cy, iconR)
+        drawIcon(canvas, sidePad + iconR, cy, iconR, palette)
 
-        fillPaint.color = TRACK_COLOR
+        fillPaint.color = palette.hudTrack
         canvas.drawRoundRect(barTrack, barRadius, barRadius, fillPaint)
         if (displayFraction > 0.001f && barWidth > 0f) {
             val fillWidth = (barWidth * displayFraction).coerceIn(barH, barWidth)
             barFill.set(barLeft, barTrack.top, barLeft + fillWidth, barTrack.bottom)
-            fillPaint.color = BRAND_RED
+            fillPaint.color = palette.brand
             canvas.drawRoundRect(barFill, barRadius, barRadius, fillPaint)
         }
 
-        valuePaint.color = if (kind == Kind.MUTED) MUTED_TEXT_COLOR else Color.WHITE
+        valuePaint.color = if (kind == Kind.MUTED) palette.hudMutedText else palette.hudText
         canvas.drawText(value, valueRight, cy - valueBaselineOffset, valuePaint)
     }
 
-    private fun drawIcon(canvas: Canvas, cx: Float, cy: Float, r: Float) {
-        fillPaint.color = Color.WHITE
+    private fun drawIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, palette: ThemePalette) {
+        fillPaint.color = palette.hudText
         when (kind) {
             Kind.BRIGHTNESS -> {
                 // 中心圆与 8 道光芒随亮度微微旋转并舒展，手感更灵动
@@ -159,7 +168,7 @@ internal class LevelIndicator(context: Context) : View(context) {
                 val inner = r * 0.60f
                 val outer = r * (0.76f + 0.22f * displayFraction)
                 val spinRad = displayFraction * (PI / 3.0)
-                strokePaint.color = Color.WHITE
+                strokePaint.color = palette.hudText
                 strokePaint.strokeWidth = iconStrokeW
                 strokePaint.alpha = (185 + (70 * displayFraction).roundToInt()).coerceIn(0, 255)
                 for (i in 0 until 8) {
@@ -188,13 +197,13 @@ internal class LevelIndicator(context: Context) : View(context) {
                     val xLeft = cx + r * 0.30f
                     val xRight = cx + r * 0.84f
                     val xHalf = r * 0.27f
-                    strokePaint.color = BRAND_RED
+                    strokePaint.color = palette.brand
                     strokePaint.strokeWidth = mutedCrossW
                     canvas.drawLine(xLeft, cy - xHalf, xRight, cy + xHalf, strokePaint)
                     canvas.drawLine(xRight, cy - xHalf, xLeft, cy + xHalf, strokePaint)
                 } else {
                     val wave1 = r * 0.42f
-                    strokePaint.color = Color.WHITE
+                    strokePaint.color = palette.hudText
                     strokePaint.strokeWidth = iconStrokeW
                     waveArc.set(coneRight - wave1 * 0.48f, cy - wave1, coneRight + wave1 * 1.12f, cy + wave1)
                     canvas.drawArc(waveArc, -46f, 92f, false, strokePaint)
@@ -300,7 +309,5 @@ internal class LevelIndicator(context: Context) : View(context) {
         const val HIDE_DELAY_MS = 900L
         const val ENTRY_SCALE = 0.94f
         const val EXIT_SCALE = 0.96f
-        const val TRACK_COLOR = 0x2EFFFFFF
-        const val MUTED_TEXT_COLOR = 0xFFB0B0B0.toInt()
     }
 }

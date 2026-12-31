@@ -53,6 +53,7 @@ import com.zentv.app.data.NetSpeedMode
 import com.zentv.app.data.PlaybackSettings
 import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
+import com.zentv.app.data.ThemeMode
 import com.zentv.app.data.YspClient
 import com.zentv.app.player.AudioCapability
 import com.zentv.app.player.CardKind
@@ -91,6 +92,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var clockMode = ClockMode.OVERLAY
     private var netSpeedMode = NetSpeedMode.OFF
     private var autoStartMode = AutoStartMode.OFF
+    private var themeMode = ThemeMode.DARK
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
     private lateinit var coverContent: LinearLayout
@@ -152,6 +154,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 节目单到了刷新侧边栏和播放页浮层。存成变量，销毁时只清掉自己挂的那个 */
     private val guideListener: () -> Unit = {
+        if (themeMode == ThemeMode.AUTO) refreshThemeIfNeeded()
         channelDrawer?.refreshPrograms()
         guidePanel?.refresh()
         programOverlay.refresh()
@@ -290,6 +293,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         player.setDecoderMode(decoderMode)
         aspectMode = PlaybackSettings.aspectMode(this)
         player.setVideoScalingMode(aspectMode.scalingMode())
+        themeMode = PlaybackSettings.themeMode(this)
+        OklchTheme.sync(this, themeMode)
         clockMode = PlaybackSettings.clockMode(this)
         netSpeedMode = PlaybackSettings.netSpeedMode(this)
         autoStartMode = PlaybackSettings.autoStartMode(this)
@@ -385,6 +390,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onQualitySelected = { selectQualityFromDrawer(it) },
             onDecoderModeSelected = { selectDecoderMode(it) },
             onAspectModeSelected = { selectAspectMode(it) },
+            onThemeModeSelected = { selectThemeMode(it) },
             onClockModeSelected = { selectClockMode(it) },
             onNetSpeedModeSelected = { selectNetSpeedMode(it) },
             onAutoStartModeSelected = { selectAutoStartMode(it) },
@@ -402,6 +408,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         created.setDefinitions(lastDefinitions, lastActualFn)
         created.setDecoderMode(decoderMode)
         created.setAspectMode(aspectMode)
+        created.setThemeMode(themeMode)
         created.setClockMode(clockMode)
         created.setNetSpeedMode(netSpeedMode)
         created.setAutoStartMode(autoStartMode)
@@ -570,7 +577,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
         statusAccent = View(this).apply {
             background = GradientDrawable().apply {
-                setColor(BRAND_RED)
+                setColor(OklchTheme.palette.onDarkMediaBrand)
                 cornerRadius = dp(2).toFloat()
             }
         }
@@ -759,18 +766,19 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         return root
     }
 
-    private fun createToastPillDrawable(): GradientDrawable =
-        hudPillDrawable(dp(Spacing.PILL_RADIUS).toFloat())
+    private fun applyPillStyle(view: TextView, palette: ThemePalette) {
+        view.setTextColor(palette.hudText)
+        view.setShadowLayer(PILL_TEXT_SHADOW_RADIUS, 0f, PILL_TEXT_SHADOW_DY, palette.hudTextShadow)
+        view.background = hudPillDrawable(dp(Spacing.PILL_RADIUS).toFloat(), palette)
+    }
 
     private fun createPillTextView(textSizeSp: Float, hPadDp: Int, vPadDp: Int): TextView =
         TextView(this).apply {
-            setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
             includeFontPadding = false
             gravity = Gravity.CENTER
-            setShadowLayer(PILL_TEXT_SHADOW_RADIUS, 0f, PILL_TEXT_SHADOW_DY, PILL_TEXT_SHADOW_COLOR)
             setPadding(dp(hPadDp), dp(vPadDp), dp(hPadDp), dp(vPadDp))
-            background = createToastPillDrawable()
+            applyPillStyle(this, OklchTheme.palette)
             visibility = View.GONE
         }
 
@@ -1155,6 +1163,33 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         loadChannel(channel, title = "正在切换解码方式", subtitle = "请稍候…")
     }
 
+    /** 设置页「主题配色」：深色 / 浅色 / 自动，即时热切换全应用配色，不断流不重建页面 */
+    private fun selectThemeMode(mode: ThemeMode) {
+        if (mode == themeMode) return
+        themeMode = mode
+        PlaybackSettings.saveThemeMode(this, mode)
+        channelDrawer?.setThemeMode(mode)
+        Log.d(TAG, "theme mode -> $mode")
+        refreshThemeIfNeeded()
+    }
+
+    private fun refreshThemeIfNeeded() {
+        if (!OklchTheme.sync(this, themeMode)) return
+        val palette = OklchTheme.palette
+        previewBounds.applyTheme(palette)
+        programOverlay.applyTheme(palette)
+        levelIndicator.applyTheme(palette)
+        applyPillStyle(channelCard, palette)
+        touchGuide?.let { applyPillStyle(it, palette) }
+        channelDrawer?.applyTheme(palette)
+        guidePanel?.applyTheme(palette)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (themeMode == ThemeMode.AUTO) refreshThemeIfNeeded()
+    }
+
     /**
      * 设置页的「时间显示」：关闭 / 显示（仅浮层）/ 常显（浮层收起后右上角时钟继续留着）。
      * 和画质/解码方式一样按设备记住，切换即时生效，不用重播。
@@ -1440,6 +1475,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(channelIndex)
         updateChannelCardInset()
         if (open && channel != null) {
+            if (themeMode == ThemeMode.AUTO) refreshThemeIfNeeded()
             handler.removeCallbacks(neighborPrefetchRunnable)
             levelIndicator.hide()
             hideCardIf(CardKind.TRANSIENT)
@@ -2486,6 +2522,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (themeMode == ThemeMode.AUTO) refreshThemeIfNeeded()
         if (!resumeIfPaused() && isPlaying && !player.playWhenReady) {
             setPauseScrimVisible(true)
             showChannelCard(pausedText(), CardKind.PAUSED, 0)
@@ -2605,7 +2642,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val PAUSE_SCRIM_COLOR = 0x4D000000
         private const val PILL_TEXT_SHADOW_RADIUS = 2.5f
         private const val PILL_TEXT_SHADOW_DY = 1f
-        private const val PILL_TEXT_SHADOW_COLOR = 0x59000000
         private const val CARD_ENTRY_SCALE = 0.94f
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
         private const val SNAPSHOT_WARMUP_DELAY_MS = 400L
