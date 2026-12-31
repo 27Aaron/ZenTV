@@ -8,7 +8,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
-import java.io.ByteArrayOutputStream
+import com.zentv.app.data.Http
 import java.io.IOException
 
 /**
@@ -71,18 +71,17 @@ class CatchupDataSource(
         memoryBytes = EMPTY
         memoryHeaders = emptyMap()
         readPos = 0
-        val contentLength = http.open(dataSpec)
-        // CDN 可能 302 跳转到边缘节点：关闭前取重定向后的最终地址与响应头，避免相对分片路径拼错域名
-        val effectiveUri = http.uri ?: dataSpec.uri
-        val headers = http.responseHeaders
-        val upstream = try {
-            readAllUpstream(contentLength)
-        } finally {
-            http.close()
-        }
-        openedUri = effectiveUri
-        memoryHeaders = headers
-        val result = session.rewriter.rewrite(upstream, effectiveUri.toString())
+        val payload = readDataSourceToMemory(
+            dataSource = http,
+            dataSpec = dataSpec,
+            maxBytes = MAX_PLAYLIST_BYTES,
+            initialCapacity = DEFAULT_PLAYLIST_CAPACITY,
+            chunkBytes = READ_BUFFER_BYTES,
+            onOverflow = { throw IOException("catchup playlist exceeds $MAX_PLAYLIST_BYTES bytes") },
+        ) ?: throw IOException("catchup playlist read canceled")
+        openedUri = payload.effectiveUri
+        memoryHeaders = payload.headers
+        val result = session.rewriter.rewrite(payload.bytes, payload.effectiveUri.toString())
         Log.d(
             TAG,
             "catchup playlist rewritten: firstSeq=${result.firstSequence} " +
@@ -100,27 +99,6 @@ class CatchupDataSource(
         val length = http.open(dataSpec)
         upstreamOpen = true
         return length
-    }
-
-    private fun readAllUpstream(contentLength: Long): ByteArray {
-        val initialCapacity = if (contentLength in 1L..MAX_PLAYLIST_BYTES) {
-            contentLength.toInt()
-        } else {
-            DEFAULT_PLAYLIST_CAPACITY
-        }
-        val out = ByteArrayOutputStream(initialCapacity)
-        val buf = ByteArray(READ_BUFFER_BYTES)
-        var total = 0
-        while (true) {
-            val n = http.read(buf, 0, buf.size)
-            if (n == C.RESULT_END_OF_INPUT) break
-            total += n
-            if (total > MAX_PLAYLIST_BYTES) {
-                throw IOException("catchup playlist exceeds $MAX_PLAYLIST_BYTES bytes")
-            }
-            out.write(buf, 0, n)
-        }
-        return out.toByteArray()
     }
 
     override fun read(target: ByteArray, offset: Int, length: Int): Int {
@@ -194,4 +172,61 @@ class CatchupDataSourceFactory(
 
     override fun createDataSource(): DataSource =
         CatchupDataSource(httpFactory, ::sessionForUri, prefetchCache)
+}
+
+internal class DataSourcePayload(
+    val effectiveUri: Uri,
+    val headers: Map<String, List<String>>,
+    val bytes: ByteArray,
+)
+
+/**
+ * 一次性把 Media3 [DataSource] 完整读入内存（关闭前取 302 跳转后的最终 URI 与响应头）。
+ * 底层用 [Http.ExactBaos]，已知精确长度时 `takeBytes()` 零拷贝交出数组，避免大块分片二次分配。
+ */
+@UnstableApi
+internal fun readDataSourceToMemory(
+    dataSource: DataSource,
+    dataSpec: DataSpec,
+    maxBytes: Int,
+    initialCapacity: Int,
+    chunkBytes: Int,
+    isCanceled: () -> Boolean = { false },
+    swallowCloseError: Boolean = false,
+    allowEmpty: Boolean = true,
+    onOverflow: (() -> Nothing)? = null,
+): DataSourcePayload? {
+    return try {
+        val contentLength = dataSource.open(dataSpec)
+        if (isCanceled()) return null
+        if (contentLength > maxBytes.toLong()) {
+            onOverflow?.invoke()
+            return null
+        }
+        // CDN 可能 302 跳转到边缘节点：关闭前取重定向后的最终地址与响应头，避免相对分片路径拼错域名
+        val effectiveUri = dataSource.uri ?: dataSpec.uri
+        val headers = dataSource.responseHeaders
+        val cap = if (contentLength in 1L..maxBytes.toLong()) contentLength.toInt() else initialCapacity
+        val out = Http.ExactBaos(cap)
+        val buf = ByteArray(chunkBytes)
+        var total = 0
+        while (!isCanceled()) {
+            val n = dataSource.read(buf, 0, buf.size)
+            if (n == C.RESULT_END_OF_INPUT) break
+            total += n
+            if (total > maxBytes) {
+                onOverflow?.invoke()
+                return null
+            }
+            out.write(buf, 0, n)
+        }
+        if (isCanceled() || (!allowEmpty && total == 0)) return null
+        DataSourcePayload(effectiveUri, headers, out.takeBytes())
+    } finally {
+        if (swallowCloseError) {
+            runCatching { dataSource.close() }
+        } else {
+            dataSource.close()
+        }
+    }
 }

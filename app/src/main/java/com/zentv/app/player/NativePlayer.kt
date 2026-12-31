@@ -53,7 +53,6 @@ import com.zentv.app.data.Channel
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.Http
 import com.zentv.app.data.YspClient
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -854,11 +853,12 @@ class NativePlayer(
             chunkBytes = 4096,
             isCanceled = isCanceled,
         ) ?: return
-        val parsed = HlsPrefetchParser.parseStartSegment(playlistResp.bytes, playlistResp.effectiveUri)
+        val playlistEffectiveUri = playlistResp.effectiveUri.toString()
+        val parsed = HlsPrefetchParser.parseStartSegment(playlistResp.bytes, playlistEffectiveUri)
         if (isCanceled()) return
         prefetchMediaCache.putPlaylist(
             requestUrl = url,
-            effectiveUri = playlistResp.effectiveUri,
+            effectiveUri = playlistEffectiveUri,
             responseHeaders = playlistResp.headers,
             bytes = playlistResp.bytes,
             targetDurationSec = parsed?.targetDurationSec ?: 0,
@@ -875,7 +875,7 @@ class NativePlayer(
         if (isCanceled()) return
         prefetchMediaCache.putSegment(
             requestUrl = startSegmentUrl,
-            effectiveUri = segResp.effectiveUri,
+            effectiveUri = segResp.effectiveUri.toString(),
             responseHeaders = segResp.headers,
             bytes = segResp.bytes,
         )
@@ -885,42 +885,22 @@ class NativePlayer(
         )
     }
 
-    private class DownloadedPayload(
-        val effectiveUri: String,
-        val headers: Map<String, List<String>>,
-        val bytes: ByteArray,
-    )
-
     private fun downloadToMemory(
         url: String,
         maxBytes: Int,
         initialCapacity: Int,
         chunkBytes: Int,
         isCanceled: () -> Boolean,
-    ): DownloadedPayload? {
-        val dataSource = httpFactory.createDataSource()
-        return try {
-            val contentLength = dataSource.open(DataSpec(Uri.parse(url)))
-            if (isCanceled() || contentLength > maxBytes.toLong()) return null
-            val effectiveUri = (dataSource.uri ?: Uri.parse(url)).toString()
-            val headers = dataSource.responseHeaders
-            val cap = if (contentLength in 1L..maxBytes.toLong()) contentLength.toInt() else initialCapacity
-            val out = ByteArrayOutputStream(cap)
-            val buf = ByteArray(chunkBytes)
-            var total = 0
-            while (!isCanceled()) {
-                val n = dataSource.read(buf, 0, buf.size)
-                if (n == C.RESULT_END_OF_INPUT) break
-                total += n
-                if (total > maxBytes) return null
-                out.write(buf, 0, n)
-            }
-            if (isCanceled() || total == 0) return null
-            DownloadedPayload(effectiveUri, headers, out.toByteArray())
-        } finally {
-            runCatching { dataSource.close() }
-        }
-    }
+    ): DataSourcePayload? = readDataSourceToMemory(
+        dataSource = httpFactory.createDataSource(),
+        dataSpec = DataSpec(Uri.parse(url)),
+        maxBytes = maxBytes,
+        initialCapacity = initialCapacity,
+        chunkBytes = chunkBytes,
+        isCanceled = isCanceled,
+        swallowCloseError = true,
+        allowEmpty = false,
+    )
 
     /** 一次预取。`running == false` 说明任务还在队列里没开始跑，换台不用等它，自己取更快。 */
     private class Prefetch(
