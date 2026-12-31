@@ -1,5 +1,6 @@
 package com.zentv.app.update
 
+import com.zentv.app.data.Http
 import com.zentv.app.data.optNonNullString
 import org.json.JSONObject
 
@@ -88,7 +89,7 @@ internal object UpdateReleaseParser {
     private fun assetOf(json: JSONObject): UpdateAsset {
         val name = json.optNonNullString("name")
         val url = json.optNonNullString("browser_download_url").trim()
-        if (name.isEmpty() || !(url.startsWith("https://") || url.startsWith("http://"))) {
+        if (name.isEmpty() || !Http.isHttpUrl(url)) {
             throw ReleaseException("安装包地址无效")
         }
         return UpdateAsset(name, url)

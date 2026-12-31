@@ -3,8 +3,6 @@ package com.zentv.app.data
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
-import java.io.IOException
 
 /**
  * 回看节目单仓库：按频道缓存（[CatchupClient] 自带 30 分钟有效期），
@@ -48,13 +46,7 @@ object CatchupGuides {
             key = pid,
             executor = BgIo.epg,
             notifyOnFailure = true,
-            onError = { t ->
-                if (t is IllegalStateException || t is IOException) {
-                    Log.w(TAG, "回看节目单取不到 pid=$pid: $t")
-                } else {
-                    Log.w(TAG, "回看节目单取不到 pid=$pid", t)
-                }
-            },
+            onError = { t -> logFetchError(TAG, "回看节目单取不到 pid=$pid", t) },
             onDone = { handler.post { onUpdated?.invoke() } },
         ) {
             c.load(pid)

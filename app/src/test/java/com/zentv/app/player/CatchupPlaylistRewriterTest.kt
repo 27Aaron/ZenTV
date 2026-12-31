@@ -141,19 +141,28 @@ class CatchupPlaylistRewriterTest {
     }
 
     @Test
-    fun sequenceRewriteKeepsQuery() {
-        val rewritten = CatchupPlaylistRewriter.rewriteSequence(
-            "83vod/path/0-47-1786988000.ts?timeshift=1&starttime=1",
-            1786987446L,
-        )
-        assertEquals("83vod/path/0-47-1786987446.ts?timeshift=1&starttime=1", rewritten)
-        // 路径前置含无数字的 .ts 时仍能命中后续 -<digits>.ts
-        assertEquals(
-            "foo.ts/0-47-200.ts?k=1",
-            CatchupPlaylistRewriter.rewriteSequence("foo.ts/0-47-100.ts?k=1", 200L),
-        )
-        assertEquals("-.ts", CatchupPlaylistRewriter.rewriteSequence("-.ts", 1L))
-        assertEquals("chunk.ts", CatchupPlaylistRewriter.rewriteSequence("chunk.ts", 1L))
+    fun sequenceRewriteKeepsQueryAndSkipsNonNumericTsSegments() {
+        fun singleSegmentPlaylist(segmentUri: String): ByteArray = buildList {
+            add("#EXTM3U")
+            add("#EXT-X-VERSION:3")
+            add("#EXT-X-TARGETDURATION:10")
+            add("#EXT-X-MEDIA-SEQUENCE:100")
+            add("#EXT-X-PROGRAM-DATE-TIME:2026-12-08T12:00:00+08:00")
+            add("#EXTINF:6.000,")
+            add(segmentUri)
+        }.joinToString("\n", postfix = "\n").toByteArray()
+
+        // 路径前置含无数字的 .ts 时仍能命中后续 -<digits>.ts，并完整保留查询串
+        val rewriter = CatchupPlaylistRewriter(ANCHOR_MS / 1000) { NOW_SEC }
+        val result = rewriter.rewrite(singleSegmentPlaylist("foo.ts/0-47-100.ts?k=1"), playlistUri)
+        assertFalse(result.atLiveEdge)
+        val text = String(result.bytes, Charsets.UTF_8)
+        assertTrue(text.contains("http://cdn.example/tcloud/abc/foo.ts/0-47-99.ts?k=1"))
+        assertTrue(text.contains("http://cdn.example/tcloud/abc/foo.ts/0-47-101.ts?k=1"))
+
+        // 缺少合法 -<digits>.ts 模板时原样透传
+        assertTrue(rewriter.rewrite(singleSegmentPlaylist("-.ts"), playlistUri).atLiveEdge)
+        assertTrue(rewriter.rewrite(singleSegmentPlaylist("chunk.ts"), playlistUri).atLiveEdge)
     }
 
     @Test

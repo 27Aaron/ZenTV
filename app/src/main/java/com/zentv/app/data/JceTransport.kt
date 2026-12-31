@@ -130,6 +130,26 @@ internal class JceTransport(private val guid: String) {
         headers = mapOf("JceGodId" to cmd.toString()),
     )
 
+    /** 打包信封 → POST → 拆外层帧 → 交由 [parse] 解码；解析失败时先回调 [onParseError] 再抛出。 */
+    internal fun <T> execute(
+        req: JceWritable,
+        cmd: Int,
+        onParseError: ((plain: ByteArray, offset: Int, length: Int) -> Unit)? = null,
+        parse: (bytes: ByteArray, offset: Int, length: Int) -> T,
+    ): T {
+        val raw = post(envelope(req, cmd), cmd)
+        // unpackFrame 返回完整 0x26 框（16 字节框头 + JCE 报文 + 0x28 尾），按区间直接解码免整份拷贝
+        val plain = unpackFrame(raw, cmd)
+        val offset = JCE_OFFSET
+        val length = plain.size - 1 - offset
+        return try {
+            parse(plain, offset, length)
+        } catch (t: Throwable) {
+            onParseError?.invoke(plain, offset, length)
+            throw t
+        }
+    }
+
     /** 拆信封：校验 → 取 gzip 段 → 解压 → 校验外层 0x26 框，返回解压后的完整帧（避免再次拷贝） */
     internal fun unpackFrame(resp: ByteArray, cmd: Int): ByteArray {
         if (resp.size <= OFFSET_GZIP || resp[0] != 0x13.toByte()) {

@@ -92,8 +92,6 @@ object PlaybackSettings {
     private const val KEY_CLOCK_MODE = "clock_mode"
     private const val KEY_NET_SPEED_MODE = "net_speed_mode"
     private const val KEY_AUTO_START_MODE = "auto_start_mode"
-    /** v0.8.0 及以前两档开关落盘的旧值：升级后时间平滑映射为「显示」，网速映射为「关闭」 */
-    private const val LEGACY_HIDDEN = "HIDDEN"
 
     fun decoderMode(context: Context): DecoderMode =
         readEnum(context, KEY_DECODER_MODE, DecoderMode.entries, DecoderMode.AUTO)
@@ -108,52 +106,33 @@ object PlaybackSettings {
         writeEnum(context, KEY_ASPECT_MODE, AspectMode.entries, AspectMode.FIT, mode)
 
     fun themeMode(context: Context): ThemeMode =
-        parseThemeMode(appPrefs(context).getString(KEY_THEME_MODE, null))
+        readEnum(context, KEY_THEME_MODE, ThemeMode.entries, ThemeMode.AUTO)
 
-    fun saveThemeMode(context: Context, mode: ThemeMode) {
-        val prefs = appPrefs(context)
-        if (mode == parseThemeMode(prefs.getString(KEY_THEME_MODE, null))) return
-        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
-    }
+    fun saveThemeMode(context: Context, mode: ThemeMode) =
+        writeEnum(context, KEY_THEME_MODE, ThemeMode.entries, ThemeMode.AUTO, mode)
 
-    internal fun parseThemeMode(raw: String?): ThemeMode = when (raw) {
-        ThemeMode.AUTO.name -> ThemeMode.AUTO
-        ThemeMode.LIGHT.name -> ThemeMode.LIGHT
-        ThemeMode.DARK.name -> ThemeMode.DARK
-        else -> ThemeMode.AUTO
-    }
+    internal fun parseThemeMode(raw: String?): ThemeMode =
+        parseEnum(raw, ThemeMode.entries, ThemeMode.AUTO)
 
     fun clockMode(context: Context): ClockMode =
-        parseClockMode(appPrefs(context).getString(KEY_CLOCK_MODE, null))
+        readEnum(context, KEY_CLOCK_MODE, ClockMode.entries, ClockMode.OVERLAY)
 
-    fun saveClockMode(context: Context, mode: ClockMode) {
-        val prefs = appPrefs(context)
-        if (mode == parseClockMode(prefs.getString(KEY_CLOCK_MODE, null))) return
-        prefs.edit().putString(KEY_CLOCK_MODE, mode.name).apply()
-    }
+    fun saveClockMode(context: Context, mode: ClockMode) =
+        writeEnum(context, KEY_CLOCK_MODE, ClockMode.entries, ClockMode.OVERLAY, mode)
 
     fun netSpeedMode(context: Context): NetSpeedMode =
-        parseNetSpeedMode(appPrefs(context).getString(KEY_NET_SPEED_MODE, null))
+        readEnum(context, KEY_NET_SPEED_MODE, NetSpeedMode.entries, NetSpeedMode.OFF)
 
-    fun saveNetSpeedMode(context: Context, mode: NetSpeedMode) {
-        val prefs = appPrefs(context)
-        if (mode == parseNetSpeedMode(prefs.getString(KEY_NET_SPEED_MODE, null))) return
-        prefs.edit().putString(KEY_NET_SPEED_MODE, mode.name).apply()
-    }
+    fun saveNetSpeedMode(context: Context, mode: NetSpeedMode) =
+        writeEnum(context, KEY_NET_SPEED_MODE, NetSpeedMode.entries, NetSpeedMode.OFF, mode)
 
-    internal fun parseClockMode(raw: String?): ClockMode = when (raw) {
-        ClockMode.OFF.name -> ClockMode.OFF
-        ClockMode.OVERLAY.name, LEGACY_HIDDEN -> ClockMode.OVERLAY
-        ClockMode.ALWAYS.name -> ClockMode.ALWAYS
-        else -> ClockMode.OVERLAY
-    }
+    /** v0.8.0 旧值 `HIDDEN` 不在枚举里，自然回落到默认档 [ClockMode.OVERLAY] */
+    internal fun parseClockMode(raw: String?): ClockMode =
+        parseEnum(raw, ClockMode.entries, ClockMode.OVERLAY)
 
-    internal fun parseNetSpeedMode(raw: String?): NetSpeedMode = when (raw) {
-        NetSpeedMode.OFF.name, LEGACY_HIDDEN -> NetSpeedMode.OFF
-        NetSpeedMode.OVERLAY.name -> NetSpeedMode.OVERLAY
-        NetSpeedMode.ALWAYS.name -> NetSpeedMode.ALWAYS
-        else -> NetSpeedMode.OFF
-    }
+    /** v0.8.0 旧值 `HIDDEN` 不在枚举里，自然回落到默认档 [NetSpeedMode.OFF] */
+    internal fun parseNetSpeedMode(raw: String?): NetSpeedMode =
+        parseEnum(raw, NetSpeedMode.entries, NetSpeedMode.OFF)
 
     fun autoStartMode(context: Context): AutoStartMode =
         readEnum(context, KEY_AUTO_START_MODE, AutoStartMode.entries, AutoStartMode.OFF)
@@ -207,8 +186,14 @@ object PlaybackSettings {
         key: String,
         entries: List<E>,
         default: E,
+    ): E = parseEnum(prefs.getString(key, null), entries, default)
+
+    private fun <E : Enum<E>> parseEnum(
+        raw: String?,
+        entries: List<E>,
+        default: E,
     ): E {
-        val raw = prefs.getString(key, null) ?: return default
+        if (raw == null) return default
         return entries.firstOrNull { it.name == raw } ?: default
     }
 }

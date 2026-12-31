@@ -2,6 +2,9 @@ package com.zentv.app.data
 
 import android.os.Process
 import android.os.SystemClock
+import android.util.Log
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -31,6 +34,44 @@ internal object BgIo {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
             task.run()
         }, name).apply { isDaemon = true }
+}
+
+/**
+ * 节目单/回看类请求的统一失败日志：可预期协议/网络异常只打一行摘要，未预期异常附带完整堆栈。
+ */
+internal fun logFetchError(tag: String, label: String, t: Throwable) {
+    if (t is IllegalStateException || t is IOException) {
+        Log.w(tag, "$label: $t")
+    } else {
+        Log.w(tag, label, t)
+    }
+}
+
+/**
+ * 轮询式等待 [CountDownLatch]，周期性检查 [shouldCancel] 以便被更新请求顶掉时及时退出。
+ * 返回 true 表示在超时和取消前等到了 countDown；[handleInterrupt] 为 true 时捕获
+ * [InterruptedException]、恢复中断标记并返回 false，否则向上抛出。
+ */
+internal fun CountDownLatch.awaitUntil(
+    timeoutMs: Long,
+    pollMs: Long = 100L,
+    clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    handleInterrupt: Boolean = true,
+    shouldCancel: () -> Boolean,
+): Boolean {
+    val deadline = clockMs() + timeoutMs
+    while (!shouldCancel()) {
+        val left = deadline - clockMs()
+        if (left <= 0L) return false
+        try {
+            if (await(minOf(left, pollMs), TimeUnit.MILLISECONDS)) return true
+        } catch (e: InterruptedException) {
+            if (!handleInterrupt) throw e
+            Thread.currentThread().interrupt()
+            return false
+        }
+    }
+    return false
 }
 
 /**

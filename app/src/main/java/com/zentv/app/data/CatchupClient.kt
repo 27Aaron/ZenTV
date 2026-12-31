@@ -26,7 +26,13 @@ class CatchupGuide(
 
     /** 频道级 timeShiftFlag，false = 整个频道不支持回看 */
     val channelPlayable: Boolean,
-)
+) {
+    /** 查找覆盖时刻 [t]（服务器时间，秒）的最后一档节目 */
+    fun findCovering(t: Long): CatchupProgram? = programs.lastOrNull { it.covers(t) }
+
+    /** 查找覆盖时刻 [t]（服务器时间，秒）的最后一档节目下标；找不到返回 -1 */
+    fun indexOfCovering(t: Long): Int = programs.indexOfLast { it.covers(t) }
+}
 
 /**
  * 回看节目单：央视频 JCE 接口 `TVTimeShiftProgram`，一次一个频道，只填 pid。
@@ -104,26 +110,21 @@ class CatchupClient(
         synchronized(cache) { cache[pid] = CacheEntry(guide, clockMs()) }
     }
 
-    private fun fetch(pid: String): CatchupGuide {
-        val req = TVTimeShiftProgramRequest().apply { this.pid = pid }
-        val raw = transport.post(transport.envelope(req, CMD), CMD)
-        // unpackFrame 返回完整 0x26 框（16 字节框头 + JCE 报文 + 0x28 尾），按区间直接解码免整份拷贝
-        val plain = transport.unpackFrame(raw, CMD)
-        val offset = JceTransport.JCE_OFFSET
-        val length = plain.size - 1 - offset
-        return try {
-            parse(plain, offset, length).also {
-                Log.i(TAG, "回看节目单 pid=$pid：${it.programs.size} 档，频道开关=${it.channelPlayable}")
-            }
-        } catch (t: Throwable) {
-            val headLen = minOf(8, length.coerceAtLeast(0))
-            val head = (0 until headLen).joinToString(" ") {
-                String.format(Locale.US, "%02x", plain[offset + it])
-            }
-            Log.w(TAG, "回看节目单解析失败（$length 字节，头 $head）")
-            throw t
+    private fun fetch(pid: String): CatchupGuide =
+        transport.execute(
+            req = TVTimeShiftProgramRequest().apply { this.pid = pid },
+            cmd = CMD,
+            onParseError = { plain, offset, length ->
+                val headLen = minOf(8, length.coerceAtLeast(0))
+                val head = (0 until headLen).joinToString(" ") {
+                    String.format(Locale.US, "%02x", plain[offset + it])
+                }
+                Log.w(TAG, "回看节目单解析失败（$length 字节，头 $head）")
+            },
+            parse = ::parse,
+        ).also {
+            Log.i(TAG, "回看节目单 pid=$pid：${it.programs.size} 档，频道开关=${it.channelPlayable}")
         }
-    }
 
     internal fun parse(
         bytes: ByteArray,
@@ -140,8 +141,7 @@ class CatchupClient(
         for (item in response.programs) {
             val name = item.name?.trim().orEmpty()
             val durationSec = item.duration.toLong()
-            if (name.isEmpty() || item.startTimestamp <= 0 || durationSec <= 0) continue
-            if (item.startTimestamp > Long.MAX_VALUE - durationSec) continue
+            if (!ProgramClient.isValidTimeRange(name, item.startTimestamp, durationSec)) continue
             programs.add(
                 CatchupProgram(
                     title = name,

@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
@@ -49,10 +48,12 @@ import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
+import com.zentv.app.data.BgIo
 import com.zentv.app.data.Channel
 import com.zentv.app.data.DecoderMode
 import com.zentv.app.data.Http
 import com.zentv.app.data.YspClient
+import com.zentv.app.data.awaitUntil
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -193,12 +194,7 @@ class NativePlayer(
         30L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue(),
-    ) { r ->
-        Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            r.run()
-        }, "ysp-prefetch").apply { isDaemon = true }
-    }.apply { allowCoreThreadTimeOut(true) }
+    ) { r -> BgIo.newThread("ysp-prefetch", r) }.apply { allowCoreThreadTimeOut(true) }
 
     private val prefetchLock = Any()
 
@@ -898,20 +894,12 @@ class NativePlayer(
 
         /** 等结果；超时、被取消或 [isStale] 变真就返回 null */
         fun await(timeoutMs: Long, isStale: () -> Boolean): YspClient.PlayInfo? {
-            val deadline = SystemClock.elapsedRealtime() + timeoutMs
-            while (true) {
-                if (isStale() || canceled) return null
-                val left = deadline - SystemClock.elapsedRealtime()
-                if (left <= 0L) return null
-                if (latch.await(minOf(left, POLL_MS), TimeUnit.MILLISECONDS)) {
-                    return if (canceled) null else info
-                }
-            }
-        }
-
-        private companion object {
-            /** 等待时多久看一眼代际，换台被顶掉后及时放手 */
-            const val POLL_MS = 100L
+            val ready = latch.awaitUntil(
+                timeoutMs = timeoutMs,
+                handleInterrupt = false,
+                shouldCancel = { isStale() || canceled },
+            )
+            return if (ready && !canceled) info else null
         }
     }
 

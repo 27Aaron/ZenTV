@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.zentv.app.BuildConfig
+import com.zentv.app.data.BgIo
 import com.zentv.app.data.Http
 import com.zentv.app.data.appPrefs
 import java.io.File
@@ -165,7 +166,7 @@ internal object UpdateManager {
         if (isBusyWithInstall()) return
         if (!checking.compareAndSet(false, true)) return
         postState(State.Checking)
-        Thread({
+        BgIo.newThread("update-check") {
             var nextState: State
             var found: UpdateRelease? = null
             try {
@@ -209,7 +210,7 @@ internal object UpdateManager {
                 }
                 setState(nextState)
             }
-        }, "update-check").start()
+        }.start()
     }
 
     // ---------- 下载与安装 ----------
@@ -240,7 +241,7 @@ internal object UpdateManager {
         if (checking.get() || installing.get()) return
         if (!downloading.compareAndSet(false, true)) return
         postState(State.Downloading(0))
-        Thread({
+        BgIo.newThread("update-download") {
             val dir = File(context.cacheDir, UPDATE_DIR).apply { mkdirs() }
             val part = File(dir, "ZenTV-${target.version}.apk.part")
             val apk = File(dir, "ZenTV-${target.version}.apk")
@@ -291,7 +292,7 @@ internal object UpdateManager {
                     install(context, apk)
                 }
             }
-        }, "update-download").start()
+        }.start()
     }
 
     /** 从系统设置授权页回来时调用：权限给上了就接着装；缓存包被清理则自动重下 */
@@ -333,7 +334,7 @@ internal object UpdateManager {
             return
         }
         if (!installing.compareAndSet(false, true)) return
-        Thread({
+        BgIo.newThread("update-install") {
             val installer = context.packageManager.packageInstaller
             var sessionId = INVALID_SESSION_ID
             var committed = false
@@ -388,7 +389,7 @@ internal object UpdateManager {
             } finally {
                 installing.set(false)
             }
-        }, "update-install").start()
+        }.start()
     }
 
     private fun abandonMySessions(installer: PackageInstaller) {

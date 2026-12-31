@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -87,7 +86,7 @@ object ProgramGuide {
         val first = main.firstOrNull()
         if (first != null && nowSec < first.startAt) {
             val carry = midnightCarry[pid]
-            if (carry != null && nowSec >= carry.startAt && nowSec < safeAdd(carry.startAt, carry.durationSec)) {
+            if (carry != null && carry.covers(nowSec)) {
                 return carry
             }
             ensureMidnightCarry(pid, first.startAt, nowSec)
@@ -126,7 +125,7 @@ object ProgramGuide {
         }
         // 跨日补出来的那档过了就扔；它只在下一档开始前有用
         midnightCarry.entries.removeAll { (_, carry) ->
-            nowSec >= safeAdd(carry.startAt, carry.durationSec)
+            nowSec >= carry.endAt
         }
         // 跨日补拉的键记的是「昨天」，进 0 点后要留到第二天才能清，否则当晚又会重新一遍遍重试
         dailyGate.retainBackoffs { key ->
@@ -187,7 +186,7 @@ object ProgramGuide {
     private fun ensureMidnightCarry(pid: String, nextStartAt: Long, nowSec: Long) {
         val yesterday = DailyProgramClient.previousDateYmd(nowSec)
         val key = "$pid:$yesterday"
-        if (midnightCarry[pid]?.let { safeAdd(it.startAt, it.durationSec) == nextStartAt } == true) return
+        if (midnightCarry[pid]?.endAt == nextStartAt) return
         synchronized(midnightNoCarry) {
             if (key in midnightNoCarry) return
         }
@@ -226,8 +225,7 @@ object ProgramGuide {
      */
     internal fun carryProgram(lastYesterday: Program?, nextStartAt: Long, midnightSec: Long): Program? {
         val last = lastYesterday ?: return null
-        val lastEnd = safeAdd(last.startAt, last.durationSec)
-        if (last.startAt <= 0L || lastEnd < midnightSec - ENDED_GRACE_SEC) return null
+        if (last.startAt <= 0L || last.endAt < midnightSec - ENDED_GRACE_SEC) return null
         val duration = nextStartAt - last.startAt
         if (duration !in 1..MAX_CARRY_SEC) return null
         return Program(last.title, last.startAt, duration)
@@ -236,23 +234,15 @@ object ProgramGuide {
     internal fun clampTtl(intervalSec: Long): Long =
         intervalSec.takeIf { it in MIN_TTL_SEC..MAX_TTL_SEC } ?: DEFAULT_TTL_SEC
 
-    internal fun shouldSkipRefresh(
-        nowMs: Long,
-        fetchedAtMs: Long,
-        ttlSec: Long,
-        failedAtMs: Long,
-    ): Boolean {
-        if (fetchedAtMs >= 0L && nowMs - fetchedAtMs < ttlSec * 1000L) return true
-        if (failedAtMs >= 0L && nowMs - failedAtMs < RETRY_BACKOFF_MS) return true
-        return false
-    }
+    internal fun isCacheFresh(nowMs: Long, fetchedAtMs: Long, ttlSec: Long): Boolean =
+        fetchedAtMs >= 0L && (nowMs - fetchedAtMs) in 0L until ttlSec * 1000L
 
     internal fun pickCurrent(list: List<Program>, nowSec: Long): Program? {
         var bestGrace: Program? = null
         var bestGraceEnd = Long.MIN_VALUE
         for (item in list) {
-            val endAt = safeAdd(item.startAt, item.durationSec)
-            if (nowSec >= item.startAt && nowSec < endAt) return item
+            val endAt = item.endAt
+            if (item.covers(nowSec)) return item
             // 节目单和实际播出常有几分钟出入，没有正好落在区间里的，取最近结束的那档。
             // 结束太久的不算，那是这份节目单已经过期。
             if (item.startAt <= nowSec && nowSec < safeAdd(endAt, ENDED_GRACE_SEC) && endAt >= bestGraceEnd) {
@@ -270,9 +260,6 @@ object ProgramGuide {
         return null
     }
 
-    private fun safeAdd(a: Long, b: Long): Long =
-        if (b > 0L && a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
-
     /**
      * 缓存里还没有、或者已经过期，就重新取一份（后台线程，不阻塞界面）。
      * 取不到不动缓存里的旧数据，隔 [RETRY_BACKOFF_MS] 再试。
@@ -281,7 +268,7 @@ object ProgramGuide {
         if (pids.isEmpty()) return
         val now = SystemClock.elapsedRealtime()
         val fresh = synchronized(refreshLock) {
-            shouldSkipRefresh(now, fetchedAtMs, ttlSec, -1L)
+            isCacheFresh(now, fetchedAtMs, ttlSec)
         }
         if (fresh) return
         val appCtx = context.applicationContext
@@ -289,15 +276,7 @@ object ProgramGuide {
         mainGate.launch(
             key = KEY_MAIN,
             executor = BgIo.epg,
-            onError = { t ->
-                // 自己抛的（带说明的 IllegalStateException）和网络错误（IOException）一行就够看，
-                // 别的都是没料到的，带上堆栈才查得下去
-                if (t is IllegalStateException || t is IOException) {
-                    Log.w(TAG, "节目单取不到: $t")
-                } else {
-                    Log.w(TAG, "节目单取不到", t)
-                }
-            },
+            onError = { t -> logFetchError(TAG, "节目单取不到", t) },
             onDone = { handler.post { onUpdated?.invoke() } },
         ) {
             val guide = ProgramClient(guid(appCtx)).fetch(pidsSnapshot)

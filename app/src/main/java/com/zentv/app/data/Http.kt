@@ -52,6 +52,10 @@ internal object Http {
         fun toUtf8(): String = String(buf, 0, count, Charsets.UTF_8)
     }
 
+    /** 判断字符串是否为明文/加密 HTTP(S) 地址 */
+    fun isHttpUrl(url: String): Boolean =
+        url.startsWith("http://") || url.startsWith("https://")
+
     fun get(
         url: String,
         timeoutMs: Int = TIMEOUT_MS,

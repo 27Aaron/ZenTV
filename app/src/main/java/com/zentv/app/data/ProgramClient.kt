@@ -10,7 +10,14 @@ data class Program(
     val startAt: Long,
     val durationSec: Long,
     val snapshotUrl: String = "",
-)
+) {
+    /** 节目结束时刻（饱和加法，防逼近 Long.MAX_VALUE 回绕） */
+    val endAt: Long
+        get() = safeAdd(startAt, durationSec)
+
+    /** 时刻 [t]（服务器时间，秒）落不落在这档节目里 */
+    fun covers(t: Long): Boolean = t >= startAt && t < endAt
+}
 
 /** 节目单接口的一次应答 */
 class Guide(
@@ -34,6 +41,12 @@ class ProgramClient(guid: String) {
         /** TVProgramRecentList */
         internal const val CMD = 25801
 
+        internal fun isValidTimeRange(title: String, startAt: Long, durationSec: Long): Boolean =
+            title.isNotEmpty() &&
+                startAt > 0L &&
+                durationSec > 0L &&
+                startAt <= Long.MAX_VALUE - durationSec
+
         internal fun validProgram(
             title: String,
             startAt: Long,
@@ -41,8 +54,7 @@ class ProgramClient(guid: String) {
             snapshotUrl: String = "",
         ): Program? {
             val cleanTitle = title.trim()
-            if (cleanTitle.isEmpty() || startAt <= 0L || durationSec <= 0L) return null
-            if (startAt > Long.MAX_VALUE - durationSec) return null
+            if (!isValidTimeRange(cleanTitle, startAt, durationSec)) return null
             val cleanUrl = snapshotUrl.trim()
             val safeUrl = if (SnapshotLoader.isSafeImageUrl(cleanUrl)) cleanUrl else ""
             return Program(cleanTitle, startAt, durationSec, safeUrl)
@@ -52,12 +64,12 @@ class ProgramClient(guid: String) {
     private val t = JceTransport(guid)
 
     /** 取回「频道 pid → 节目列表」和服务端建议的刷新间隔 */
-    fun fetch(pids: List<String>): Guide {
-        val req = TVProgramRecentListRequest().apply { tvpids = pids }
-        val raw = t.post(t.envelope(req, CMD), CMD)
-        val plain = t.unpackFrame(raw, CMD)
-        return parsePrograms(plain, JceTransport.JCE_OFFSET, plain.size - JceTransport.JCE_OFFSET - 1)
-    }
+    fun fetch(pids: List<String>): Guide =
+        t.execute(
+            req = TVProgramRecentListRequest().apply { tvpids = pids },
+            cmd = CMD,
+            parse = ::parsePrograms,
+        )
 
     internal fun parsePrograms(jce: ByteArray, offset: Int = 0, length: Int = jce.size): Guide {
         val response = JceTransport.decodeResponse(jce, offset, length, allowBare = false) {

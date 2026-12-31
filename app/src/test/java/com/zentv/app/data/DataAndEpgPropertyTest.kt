@@ -118,9 +118,10 @@ class DataAndEpgPropertyTest {
         val huge = listOf(Program("Max", Long.MAX_VALUE - 10, 100))
         assertNotNull(ProgramGuide.pickCurrent(huge, Long.MAX_VALUE - 1))
 
-        // 失败退避在 elapsedRealtime == 0L 时也生效（修复 failedAtMs = 0L 哨兵 bug）
-        assertTrue(ProgramGuide.shouldSkipRefresh(nowMs = 0L, fetchedAtMs = -1L, ttlSec = 180L, failedAtMs = 0L))
-        assertFalse(ProgramGuide.shouldSkipRefresh(nowMs = 0L, fetchedAtMs = -1L, ttlSec = 180L, failedAtMs = -1L))
+        // 缓存新鲜期在 elapsedRealtime == 0L 时也生效
+        assertTrue(ProgramGuide.isCacheFresh(nowMs = 0L, fetchedAtMs = 0L, ttlSec = 180L))
+        assertFalse(ProgramGuide.isCacheFresh(nowMs = 180_000L, fetchedAtMs = 0L, ttlSec = 180L))
+        assertFalse(ProgramGuide.isCacheFresh(nowMs = 0L, fetchedAtMs = -1L, ttlSec = 180L))
 
         // TTL 夹紧属性
         assertEquals(ProgramGuide.DEFAULT_TTL_SEC, ProgramGuide.clampTtl(0))
@@ -503,6 +504,41 @@ class DataAndEpgPropertyTest {
         } finally {
             YspClient.resetCalibrationForTest()
         }
+    }
+
+    @Test
+    fun timeFormatAndProgramCoveringHelpersHandleEdgeCases() {
+        val utcPlus8 = 8 * 3600 * 1000
+        val utcMinus5 = -5 * 3600 * 1000
+        assertEquals("08:00", formatClock(0L, utcPlus8))
+        assertEquals("08:00:05", formatClock(5L, utcPlus8, includeSeconds = true))
+        assertEquals("19:00", formatClock(0L, utcMinus5))
+        assertEquals("23:59", formatClock(-1L, 0))
+        assertEquals("23:59:59", formatClock(-1L, 0, includeSeconds = true))
+        assertEquals("08:00 - 09:30", formatTimeRange(0L, 90 * 60L, utcPlus8))
+        assertEquals(Long.MAX_VALUE, safeAdd(Long.MAX_VALUE - 5L, 100L))
+
+        val p = Program("新闻", 1_000L, 600L)
+        assertEquals(1_600L, p.endAt)
+        assertTrue(p.covers(1_000L))
+        assertTrue(p.covers(1_599L))
+        assertFalse(p.covers(1_600L))
+
+        val guide = CatchupGuide(
+            programs = listOf(
+                CatchupProgram("A", 1_000L, 600L, true),
+                CatchupProgram("B", 1_500L, 600L, true),
+            ),
+            channelPlayable = true,
+        )
+        assertEquals("B", guide.findCovering(1_550L)?.title)
+        assertEquals(1, guide.indexOfCovering(1_550L))
+        assertNull(guide.findCovering(999L))
+        assertEquals(-1, guide.indexOfCovering(999L))
+
+        assertTrue(Http.isHttpUrl("http://example.com"))
+        assertTrue(Http.isHttpUrl("https://example.com"))
+        assertFalse(Http.isHttpUrl("file:///etc/passwd"))
     }
 
     private fun expectIllegalState(block: () -> Unit) {

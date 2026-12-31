@@ -7,6 +7,7 @@ import android.util.Log
 import com.tencent.qqlive.tvkplayer.vinfo.ckey.CKeyFacade
 import com.tencent.qqlive.tvkplayer.vinfo.ckey.CKeyGuard
 import com.zentv.app.BuildConfig
+import com.zentv.app.data.BgIo
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -309,7 +310,7 @@ object CKey {
             return
         }
         try {
-            Thread({
+            BgIo.newThread("ysp-est") {
                 try {
                     registerEst(ctx)
                 } finally {
@@ -318,10 +319,7 @@ object CKey {
                         estStarted.set(false)
                     }
                 }
-            }, "ysp-est").apply {
-                isDaemon = true
-                start()
-            }
+            }.start()
         } catch (t: Throwable) {
             estNextRetryAtMs = SystemClock.elapsedRealtime() + EST_RETRY_BACKOFF_MS
             estStarted.set(false)

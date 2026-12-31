@@ -1,6 +1,7 @@
 package com.zentv.app.player
 
 import android.util.Log
+import com.zentv.app.data.Http
 import java.util.Locale
 
 /**
@@ -316,22 +317,9 @@ class CatchupPlaylistRewriter(
             return -1L
         }
 
-        /** 把分片 URL 里的序号换成 [sequence]（模板是同一片源的路径，只有序号在变） */
-        internal fun rewriteSequence(template: String, sequence: Long): String {
-            val span = findSequenceSpan(template)
-            if (span < 0L) return template
-            val dash = (span ushr 32).toInt()
-            val dot = span.toInt()
-            return buildString(template.length + 8) {
-                append(template, 0, dash + 1)
-                append(sequence)
-                append(template, dot, template.length)
-            }
-        }
-
         /** 相对分片地址按播放列表地址补全成绝对地址，查询串原样保留 */
         internal fun absolutize(uri: String, playlistUri: String): String {
-            if (uri.startsWith("http://") || uri.startsWith("https://")) return uri
+            if (Http.isHttpUrl(uri)) return uri
             val base = playlistUri.substringBefore('#').substringBefore('?')
             if (uri.startsWith("/")) {
                 val schemeEnd = base.indexOf("://")

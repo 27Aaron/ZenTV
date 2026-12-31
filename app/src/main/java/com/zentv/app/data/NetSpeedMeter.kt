@@ -132,8 +132,5 @@ internal class NetSpeedMeter(
             val frac = tenthsMb % 10L
             return "$whole.$frac MB/s"
         }
-
-        internal fun formatDisplay(rxBytesPerSec: Long, txBytesPerSec: Long): String =
-            "↓ ${formatRate(rxBytesPerSec)}  ↑ ${formatRate(txBytesPerSec)}"
     }
 }

@@ -567,10 +567,8 @@ object SnapshotLoader {
     }
 
     /** 只接受合法的 http/https 图片地址，防异常字符串进入网络层 */
-    internal fun isSafeImageUrl(url: String): Boolean {
-        if (url.length > 512) return false
-        return url.startsWith("http://") || url.startsWith("https://")
-    }
+    internal fun isSafeImageUrl(url: String): Boolean =
+        url.length <= 512 && Http.isHttpUrl(url)
 
     /** 计算 2 的幂次降采样率，保证解码后的宽高都不超过上限（过大封面也不会 OOM） */
     internal fun computeSampleSize(rawW: Int, rawH: Int, maxW: Int, maxH: Int): Int {

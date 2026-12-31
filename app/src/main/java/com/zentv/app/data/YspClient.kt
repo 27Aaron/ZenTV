@@ -10,7 +10,6 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ThreadLocalRandom
-import java.util.concurrent.TimeUnit
 
 /**
  * 直播取流（DLNA 通道）：请求 `liveinfo.ysp.cctv.cn`，
@@ -152,8 +151,7 @@ object YspClient {
         val iretcode = obj.optInt("iretcode", -1)
         val errinfo = obj.optNonNullString("errinfo")
         var playurl = obj.optNonNullString("playurl").trim()
-        val isHttpUrl = playurl.startsWith("http://") || playurl.startsWith("https://")
-        if (iretcode != 0 || !isHttpUrl) {
+        if (iretcode != 0 || !Http.isHttpUrl(playurl)) {
             throw IllegalStateException("iretcode=$iretcode ${errinfo.ifBlank { "liveinfo 无播放地址" }}")
         }
 
@@ -216,15 +214,11 @@ object YspClient {
      */
     fun prewarmServerTimeAsync(executor: Executor = BgIo.epg) {
         val nowMs = elapsedRealtimeMs()
-        if (calibration != null) return
-        if (checktimeFailedAtMs >= 0L && nowMs - checktimeFailedAtMs < CHECKTIME_BACKOFF_MS) return
+        if (calibration != null || isChecktimeInBackoff(nowMs)) return
         val latch: CountDownLatch
         synchronized(this) {
             val now = elapsedRealtimeMs()
-            if (calibration != null) return
-            val failedAt = checktimeFailedAtMs
-            if (failedAt >= 0L && now - failedAt < CHECKTIME_BACKOFF_MS) return
-            if (calibrating) return
+            if (calibration != null || isChecktimeInBackoff(now) || calibrating) return
             calibrating = true
             latch = CountDownLatch(1)
             initialCalibrationLatch = latch
@@ -245,11 +239,7 @@ object YspClient {
      */
     fun serverTime(isStale: () -> Boolean = { false }): Long {
         val nowMs = elapsedRealtimeMs()
-        val known = calibration
-        if (known != null && nowMs - known.elapsedMs < CALIBRATION_VALID_MS) {
-            return serverNowSec()
-        }
-        if (checktimeFailedAtMs >= 0L && nowMs - checktimeFailedAtMs < CHECKTIME_BACKOFF_MS) {
+        if (isCalibrationFresh(calibration, nowMs) || isChecktimeInBackoff(nowMs)) {
             return serverNowSec()
         }
         val currentKnown: Calibration?
@@ -258,9 +248,7 @@ object YspClient {
         synchronized(this) {
             val now = elapsedRealtimeMs()
             val current = calibration
-            if (current != null && now - current.elapsedMs < CALIBRATION_VALID_MS) return serverNowSec()
-            val failedAt = checktimeFailedAtMs
-            if (failedAt >= 0L && now - failedAt < CHECKTIME_BACKOFF_MS) return serverNowSec()
+            if (isCalibrationFresh(current, now) || isChecktimeInBackoff(now)) return serverNowSec()
             if (calibrating) {
                 // 已有历史基准时直接沿用外推时间不阻塞；首次无基准时汇合在途预热对时，避免回落到可能错乱的本地时钟
                 if (current != null) return serverNowSec()
@@ -291,18 +279,21 @@ object YspClient {
         return fetchServerTime(null, ownLatch)
     }
 
+    private fun isCalibrationFresh(known: Calibration?, nowMs: Long): Boolean =
+        known != null && (nowMs - known.elapsedMs) in 0L until CALIBRATION_VALID_MS
+
+    private fun isChecktimeInBackoff(nowMs: Long): Boolean {
+        val failedAt = checktimeFailedAtMs
+        return failedAt >= 0L && (nowMs - failedAt) in 0L until CHECKTIME_BACKOFF_MS
+    }
+
     private fun awaitInitialCalibration(latch: CountDownLatch, isStale: () -> Boolean) {
-        val deadline = elapsedRealtimeMs() + Http.QUICK_TIMEOUT_MS
-        while (!isStale()) {
-            val left = deadline - elapsedRealtimeMs()
-            if (left <= 0L) return
-            try {
-                if (latch.await(minOf(left, CHECKTIME_JOIN_POLL_MS), TimeUnit.MILLISECONDS)) return
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return
-            }
-        }
+        latch.awaitUntil(
+            timeoutMs = Http.QUICK_TIMEOUT_MS.toLong(),
+            clockMs = elapsedRealtimeMs,
+            handleInterrupt = true,
+            shouldCancel = isStale,
+        )
     }
 
     private fun fetchServerTime(known: Calibration?, latch: CountDownLatch?): Long = try {
@@ -356,8 +347,6 @@ object YspClient {
         elapsedRealtimeMs = { SystemClock.elapsedRealtime() }
         checktimeFetcher = ::fetchServerTimeHttp
     }
-
-    private const val CHECKTIME_JOIN_POLL_MS = 100L
 
     private fun fallbackSource(known: Calibration?): String =
         if (known != null) "use last calibration" else "use local clock"
