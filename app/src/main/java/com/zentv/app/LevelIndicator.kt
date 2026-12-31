@@ -56,8 +56,7 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
 
     private val pillStrokeW = dpF(0.8f).coerceAtLeast(1f)
-    private val iconStrokeW = dpF(1.6f).coerceAtLeast(1.8f)
-    private val mutedCrossW = dpF(1.7f).coerceAtLeast(2f)
+    private val iconStrokeW = dpF(1.5f).coerceAtLeast(1.8f)
     private val sidePad = dpF(Spacing.HUD_SIDE_PAD.toFloat())
     private val iconR = dpF(ICON_SIZE_DP) / 2f
     private val barH = dpF(Spacing.PROGRESS_BAR_HEIGHT.toFloat()).coerceAtLeast(2f)
@@ -82,7 +81,8 @@ internal class LevelIndicator(context: Context) : View(context) {
     private val barTrack = RectF()
     private val barFill = RectF()
     private val waveArc = RectF()
-    private val speakerPath = Path()
+    /** 复用 Kubai 24×24 网格圆润喇叭机身路径，全应用保持同一圆角线条设计语言 */
+    private val speakerPath: Path = KubaiPathParser.toAndroidPath(KubaiIcons.VOLUME_SPEAKER_PATH)
     private var pillRadius = 0f
     private var cy = 0f
     private var valueRight = 0f
@@ -159,18 +159,18 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
 
     private fun drawIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, palette: ThemePalette) {
-        fillPaint.color = palette.hudText
         when (kind) {
             Kind.BRIGHTNESS -> {
-                // 中心圆与 8 道光芒随亮度微微旋转并舒展，手感更灵动
-                val coreR = r * (0.34f + 0.08f * displayFraction)
-                canvas.drawCircle(cx, cy, coreR, fillPaint)
-                val inner = r * 0.60f
-                val outer = r * (0.76f + 0.22f * displayFraction)
+                // Kubai 24 网格同款圆环太阳 + 8 道圆头短光芒，随亮度 1:1 柔和旋转并微幅舒展
+                val coreR = r * (0.38f + 0.05f * displayFraction)
+                val inner = r * 0.72f
+                val outer = r * (0.86f + 0.14f * displayFraction)
                 val spinRad = displayFraction * (PI / 3.0)
                 strokePaint.color = palette.hudText
                 strokePaint.strokeWidth = iconStrokeW
-                strokePaint.alpha = (185 + (70 * displayFraction).roundToInt()).coerceIn(0, 255)
+                strokePaint.alpha = 255
+                canvas.drawCircle(cx, cy, coreR, strokePaint)
+                strokePaint.alpha = (180 + (75 * displayFraction).roundToInt()).coerceIn(0, 255)
                 for (i in 0 until 8) {
                     val angle = i * (PI / 4.0) + spinRad
                     val dx = cos(angle).toFloat()
@@ -180,40 +180,32 @@ internal class LevelIndicator(context: Context) : View(context) {
             }
 
             Kind.VOLUME, Kind.MUTED -> {
-                speakerPath.reset()
-                val bodyLeft = cx - r * 0.86f
-                val bodyRight = cx - r * 0.44f
-                val coneRight = cx + r * 0.04f
-                speakerPath.moveTo(bodyLeft, cy - r * 0.28f)
-                speakerPath.lineTo(bodyRight, cy - r * 0.28f)
-                speakerPath.lineTo(coneRight, cy - r * 0.68f)
-                speakerPath.lineTo(coneRight, cy + r * 0.68f)
-                speakerPath.lineTo(bodyRight, cy + r * 0.28f)
-                speakerPath.lineTo(bodyLeft, cy + r * 0.28f)
-                speakerPath.close()
-                canvas.drawPath(speakerPath, fillPaint)
+                val scale = (r * 2f) / KubaiIconView.GRID_SIZE
+                canvas.save()
+                canvas.translate(cx - r, cy - r)
+                canvas.scale(scale, scale)
+                strokePaint.color = palette.hudText
+                strokePaint.strokeWidth = KUBAI_HUD_STROKE_UNITS
+                strokePaint.alpha = 255
+                canvas.drawPath(speakerPath, strokePaint)
 
                 if (kind == Kind.MUTED) {
-                    val xLeft = cx + r * 0.30f
-                    val xRight = cx + r * 0.84f
-                    val xHalf = r * 0.27f
                     strokePaint.color = palette.brand
-                    strokePaint.strokeWidth = mutedCrossW
-                    canvas.drawLine(xLeft, cy - xHalf, xRight, cy + xHalf, strokePaint)
-                    canvas.drawLine(xRight, cy - xHalf, xLeft, cy + xHalf, strokePaint)
+                    strokePaint.strokeWidth = KUBAI_HUD_MUTE_STROKE_UNITS
+                    canvas.drawLine(14.5f, 9f, 20.5f, 15f, strokePaint)
+                    canvas.drawLine(20.5f, 9f, 14.5f, 15f, strokePaint)
                 } else {
-                    val wave1 = r * 0.42f
                     strokePaint.color = palette.hudText
-                    strokePaint.strokeWidth = iconStrokeW
-                    waveArc.set(coneRight - wave1 * 0.48f, cy - wave1, coneRight + wave1 * 1.12f, cy + wave1)
-                    canvas.drawArc(waveArc, -46f, 92f, false, strokePaint)
+                    strokePaint.strokeWidth = KUBAI_HUD_STROKE_UNITS
+                    waveArc.set(10.5f - 3.2f, 12f - 3.2f, 10.5f + 3.2f, 12f + 3.2f)
+                    canvas.drawArc(waveArc, -45f, 90f, false, strokePaint)
                     if (displayFraction > 0.35f) {
                         strokePaint.alpha = (((displayFraction - 0.35f) / 0.35f).coerceIn(0f, 1f) * 255f).roundToInt()
-                        val wave2 = r * 0.78f
-                        waveArc.set(coneRight - wave2 * 0.44f, cy - wave2, coneRight + wave2 * 1.06f, cy + wave2)
-                        canvas.drawArc(waveArc, -46f, 92f, false, strokePaint)
+                        waveArc.set(10.5f - 7.1f, 12f - 7.1f, 10.5f + 7.1f, 12f + 7.1f)
+                        canvas.drawArc(waveArc, -45f, 90f, false, strokePaint)
                     }
                 }
+                canvas.restore()
             }
         }
     }
@@ -303,7 +295,9 @@ internal class LevelIndicator(context: Context) : View(context) {
     private companion object {
         const val WIDTH_DP = 196
         const val HEIGHT_DP = 36
-        const val ICON_SIZE_DP = 16f
+        const val ICON_SIZE_DP = 17f
+        const val KUBAI_HUD_STROKE_UNITS = 2.1f
+        const val KUBAI_HUD_MUTE_STROKE_UNITS = 2.2f
         const val VALUE_SLOT_WIDTH_DP = 28f
         const val MIN_BAR_WIDTH_DP = 84f
         const val HIDE_DELAY_MS = 900L

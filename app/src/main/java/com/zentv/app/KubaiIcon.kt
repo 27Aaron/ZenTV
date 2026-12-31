@@ -13,6 +13,7 @@ import android.os.Build
 import android.provider.Settings
 import android.view.View
 import android.view.animation.LinearInterpolator
+import java.util.IdentityHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -722,7 +723,7 @@ internal open class KubaiIconView(
     )
 
     private var iconSpec: KubaiIconSpec = spec
-    private var compiledLayers: List<CompiledLayer> = compileLayers(spec)
+    private var compiledLayers: List<CompiledLayer> = compiledLayersFor(spec)
     private var strokeUnitsValue: Float = strokeUnits
     private var iconColor: Int = Color.WHITE
     private var filled: Boolean = false
@@ -759,7 +760,7 @@ internal open class KubaiIconView(
         if (iconSpec === spec) return
         stopAnimation()
         iconSpec = spec
-        compiledLayers = compileLayers(spec)
+        compiledLayers = compiledLayersFor(spec)
         invalidate()
     }
 
@@ -972,21 +973,29 @@ internal open class KubaiIconView(
         return partialPathScratch
     }
 
-    private fun compileLayers(spec: KubaiIconSpec): List<CompiledLayer> {
-        val pm = PathMeasure()
-        return spec.layers.map { layer ->
-            val path = KubaiPathParser.toAndroidPath(layer.pathData)
-            var total = 0f
-            pm.setPath(path, false)
-            do {
-                total += pm.length
-            } while (pm.nextContour())
-            CompiledLayer(layer, path, total)
-        }
-    }
-
     companion object {
         const val GRID_SIZE = 24f
         const val DEFAULT_STROKE_UNITS = 2f
+
+        /** 按图标单例共享只读矢量 Path 与长度缓存，避免 9 槽收藏星等重复解析同一路径。 */
+        private val compiledCache = IdentityHashMap<KubaiIconSpec, List<CompiledLayer>>()
+
+        private fun compiledLayersFor(spec: KubaiIconSpec): List<CompiledLayer> =
+            synchronized(compiledCache) {
+                compiledCache.getOrPut(spec) { compileLayers(spec) }
+            }
+
+        private fun compileLayers(spec: KubaiIconSpec): List<CompiledLayer> {
+            val pm = PathMeasure()
+            return spec.layers.map { layer ->
+                val path = KubaiPathParser.toAndroidPath(layer.pathData)
+                var total = 0f
+                pm.setPath(path, false)
+                do {
+                    total += pm.length
+                } while (pm.nextContour())
+                CompiledLayer(layer, path, total)
+            }
+        }
     }
 }

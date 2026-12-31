@@ -207,6 +207,7 @@ internal object Spacing {
     const val PILL_V_PAD_TV = S12
     const val PILL_H_PAD_PHONE = S20
     const val PILL_V_PAD_PHONE = S8
+    const val PILL_ICON_GAP = S8
     const val PILL_RADIUS = S24
     const val CARD_BOTTOM_FULL = S40
     const val CARD_BOTTOM_DOCKED_PHONE = S104

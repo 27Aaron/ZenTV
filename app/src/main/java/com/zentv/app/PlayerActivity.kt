@@ -100,7 +100,10 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private lateinit var statusTitle: TextView
     private lateinit var statusSubtitle: TextView
     private lateinit var statusAccent: View
-    private lateinit var channelCard: TextView
+    private lateinit var channelCard: LinearLayout
+    private lateinit var channelCardIcon: KubaiIconView
+    private lateinit var channelCardText: TextView
+    private var channelCardIconBrandTint = false
     private var touchGuide: TextView? = null
     /** 首次操作提示显示过就不再显示；只在手机上有，按需懒创建并在淡出后移出视图树 */
     private var touchGuideShown = false
@@ -398,7 +401,14 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             onFavoriteToggled = { channel, added ->
                 if (isTelevision) {
                     val action = if (added) "已收藏" else "已取消收藏"
-                    showChannelCard("$action ${channel.name}", CardKind.TRANSIENT, FAVORITE_HINT_DURATION_MS)
+                    showChannelCard(
+                        "$action ${channel.name}",
+                        CardKind.TRANSIENT,
+                        FAVORITE_HINT_DURATION_MS,
+                        icon = KubaiIcons.STAR,
+                        iconFilled = added,
+                        iconTintBrand = added,
+                    )
                 }
             },
             onDragProgress = { applyPanelDragProgress(it) },
@@ -637,11 +647,42 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             )
         }
 
-        channelCard = createPillTextView(
-            textSizeSp = if (isTelevision) 18f else 16f,
-            hPadDp = if (isTelevision) Spacing.PILL_H_PAD_TV else Spacing.PILL_H_PAD_PHONE,
-            vPadDp = if (isTelevision) Spacing.PILL_V_PAD_TV else Spacing.PILL_V_PAD_PHONE,
-        )
+        channelCardIcon = KubaiIconView(this, KubaiIcons.PAUSE, strokeUnits = 2f).apply {
+            setColor(OklchTheme.palette.hudText)
+            visibility = View.GONE
+        }
+        channelCardText = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTelevision) 18f else 16f)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            setTextColor(OklchTheme.palette.hudText)
+            setShadowLayer(PILL_TEXT_SHADOW_RADIUS, 0f, PILL_TEXT_SHADOW_DY, OklchTheme.palette.hudTextShadow)
+        }
+        val cardIconPx = dp(if (isTelevision) TV_CARD_ICON_DP else PHONE_CARD_ICON_DP)
+        channelCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            clipChildren = false
+            setPadding(
+                dp(if (isTelevision) Spacing.PILL_H_PAD_TV else Spacing.PILL_H_PAD_PHONE),
+                dp(if (isTelevision) Spacing.PILL_V_PAD_TV else Spacing.PILL_V_PAD_PHONE),
+                dp(if (isTelevision) Spacing.PILL_H_PAD_TV else Spacing.PILL_H_PAD_PHONE),
+                dp(if (isTelevision) Spacing.PILL_V_PAD_TV else Spacing.PILL_V_PAD_PHONE),
+            )
+            background = hudPillDrawable(dp(Spacing.PILL_RADIUS).toFloat(), OklchTheme.palette)
+            addView(
+                channelCardIcon,
+                LinearLayout.LayoutParams(cardIconPx, cardIconPx).apply {
+                    marginEnd = dp(Spacing.PILL_ICON_GAP)
+                },
+            )
+            addView(
+                channelCardText,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            visibility = View.GONE
+        }
 
         pauseScrim = View(this).apply {
             setBackgroundColor(PAUSE_SCRIM_COLOR)
@@ -1178,7 +1219,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         previewBounds.applyTheme(palette)
         programOverlay.applyTheme(palette)
         levelIndicator.applyTheme(palette)
-        applyPillStyle(channelCard, palette)
+        applyChannelCardTheme(palette)
         touchGuide?.let { applyPillStyle(it, palette) }
         channelDrawer?.applyTheme(palette)
         guidePanel?.applyTheme(palette)
@@ -1234,7 +1275,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val next = if (aspectMode == AspectMode.CROP) AspectMode.FIT else AspectMode.CROP
         selectAspectMode(next)
         val label = if (next == AspectMode.FIT) "适应" else "铺满"
-        showChannelCard("画面比例：$label", CardKind.TRANSIENT, ASPECT_HINT_DURATION_MS)
+        showChannelCard(
+            "画面比例：$label",
+            CardKind.TRANSIENT,
+            ASPECT_HINT_DURATION_MS,
+            icon = KubaiIcons.ASPECT_RATIO,
+        )
     }
 
     /** 画面比例即时生效，不用重新取流 */
@@ -1736,14 +1782,39 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         )
     }
 
+    private fun applyChannelCardTheme(palette: ThemePalette) {
+        channelCard.background = hudPillDrawable(dp(Spacing.PILL_RADIUS).toFloat(), palette)
+        channelCardText.setTextColor(palette.hudText)
+        channelCardText.setShadowLayer(PILL_TEXT_SHADOW_RADIUS, 0f, PILL_TEXT_SHADOW_DY, palette.hudTextShadow)
+        channelCardIcon.setColor(if (channelCardIconBrandTint) palette.brand else palette.hudText)
+    }
+
     /** 底部居中的轻量状态提示。[durationMs] 不大于 0 就一直留着，直到下次调用或状态恢复 */
-    private fun showChannelCard(text: String, kind: CardKind, durationMs: Long) {
+    private fun showChannelCard(
+        text: String,
+        kind: CardKind,
+        durationMs: Long,
+        icon: KubaiIconSpec? = defaultCardIcon(kind),
+        iconFilled: Boolean = kind == CardKind.PAUSED,
+        iconTintBrand: Boolean = false,
+    ) {
         // 提示卡片和节目浮层都在底部：浮层淡出，别让它和卡片一帧同时消失
         if (!drawerOpen && !guideOpen) programOverlay.hide(immediate = false)
-        updateChannelCardInset()
         handler.removeCallbacks(hideCardRunnable)
         cardKind = kind
-        channelCard.text = Typography.format(text)
+        channelCardIconBrandTint = iconTintBrand
+        if (icon != null) {
+            channelCardIcon.setIcon(icon)
+            channelCardIcon.setFilled(iconFilled)
+            channelCardIcon.setColor(if (iconTintBrand) OklchTheme.palette.brand else OklchTheme.palette.hudText)
+            channelCardIcon.visibility = View.VISIBLE
+            channelCardIcon.play()
+        } else {
+            channelCardIcon.stopAnimation()
+            channelCardIcon.visibility = View.GONE
+        }
+        channelCardText.text = Typography.format(text)
+        updateChannelCardInset()
         if (channelCard.visibility != View.VISIBLE) {
             channelCard.alpha = 0f
             channelCard.translationY = dp(Spacing.MOTION_FLOAT_SHIFT).toFloat()
@@ -1760,6 +1831,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .setInterpolator(Motion.FLUID_SPRING)
             .start()
         if (durationMs > 0) handler.postDelayed(hideCardRunnable, durationMs)
+    }
+
+    private fun defaultCardIcon(kind: CardKind): KubaiIconSpec? = when (kind) {
+        CardKind.PAUSED -> KubaiIcons.PAUSE
+        CardKind.STALLED -> KubaiIcons.LOADER
+        CardKind.NONE, CardKind.TRANSIENT -> null
     }
 
     /**
@@ -1784,9 +1861,16 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
         val targetBottom = dp(baseBottomDp) + cutoutBottom
         val rootW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val maxW = (rootW - leftBound - rightBound - safeH * 2).coerceAtLeast(dp(160))
-        if (channelCard.maxWidth != maxW) {
-            channelCard.maxWidth = maxW
+        val iconReserve = if (channelCardIcon.visibility == View.VISIBLE) {
+            dp((if (isTelevision) TV_CARD_ICON_DP else PHONE_CARD_ICON_DP) + Spacing.PILL_ICON_GAP)
+        } else {
+            0
+        }
+        val maxTextW = (
+            rootW - leftBound - rightBound - safeH * 2 - channelCard.paddingLeft - channelCard.paddingRight - iconReserve
+            ).coerceAtLeast(dp(120))
+        if (channelCardText.maxWidth != maxTextW) {
+            channelCardText.maxWidth = maxTextW
         }
         (channelCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.leftMargin != targetLeft || lp.rightMargin != targetRight || lp.bottomMargin != targetBottom) {
@@ -1804,6 +1888,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cardKind = CardKind.NONE
         channelCard.animate().cancel()
         if (channelCard.visibility != View.VISIBLE) {
+            channelCardIcon.stopAnimation()
             channelCard.visibility = View.GONE
             channelCard.alpha = 1f
             channelCard.translationY = 0f
@@ -1820,6 +1905,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             .setInterpolator(Motion.FLUID_IN_OUT)
             .withEndAction {
                 if (cardKind == CardKind.NONE) {
+                    channelCardIcon.stopAnimation()
                     channelCard.visibility = View.GONE
                     channelCard.scaleX = 1f
                     channelCard.scaleY = 1f
@@ -2585,6 +2671,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         cover.animate().cancel()
         pauseScrim.animate().cancel()
         channelCard.animate().cancel()
+        channelCardIcon.stopAnimation()
         touchGuide?.animate()?.cancel()
         programOverlay.destroy()
         levelIndicator.destroy()
@@ -2641,6 +2728,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         private const val PILL_TEXT_SHADOW_RADIUS = 2.5f
         private const val PILL_TEXT_SHADOW_DY = 1f
         private const val CARD_ENTRY_SCALE = 0.94f
+        private const val TV_CARD_ICON_DP = 18
+        private const val PHONE_CARD_ICON_DP = 15
         private const val DRAWER_PREWARM_DELAY_MS = 1500L
         private const val SNAPSHOT_WARMUP_DELAY_MS = 400L
         private const val UPDATE_CHECK_DELAY_MS = 8000L

@@ -3,7 +3,7 @@ package com.zentv.app
 /**
  * ZenTV 精选的 Kubai 线性功能图标（24×24 网格，2px 常规圆润线条，含原版阻尼弹簧动效）。
  *
- * 所有矢量路径与动效参数均取自 Kubai 线性图标库（常规线宽 2），按需内置 15 个应用实际用到的图标，
+ * 所有矢量路径与动效参数均取自 Kubai 线性图标库（常规线宽 2），按需内置 17 个应用实际用到的图标，
  * 零外部资源文件、零反射开销。
  */
 internal object KubaiIcons {
@@ -154,12 +154,12 @@ internal object KubaiIcons {
         ),
     )
 
-    /** 设置 · 主题配色（明暗半圆旋转 360° 翻转） */
+    /** 设置 · 主题配色（外圈描边 + 实心明暗半月，旋转 360° 翻转） */
     val CONTRAST = KubaiIconSpec(
         name = "contrast",
         layers = listOf(
             KubaiLayerSpec(key = "ring", kind = KubaiLayerKind.SHELL, pathData = "M2 12A10 10 0 1 1 22 12A10 10 0 1 1 2 12Z"),
-            KubaiLayerSpec(key = "half", kind = KubaiLayerKind.SHELL, pathData = "M12 6A6 6 0 0 1 12 18Z"),
+            KubaiLayerSpec(key = "half", kind = KubaiLayerKind.SOLID, pathData = "M12 6A6 6 0 0 1 12 18Z"),
         ),
         fx = listOf(
             KubaiEffect.Rotate(targets = listOf("half"), deg = 360f, ox = 12f, oy = 12f),
@@ -323,6 +323,64 @@ internal object KubaiIcons {
         ),
     )
 
+    /** 底部状态胶囊 · 播放已暂停（双圆角竖杠依次轻缩回弹） */
+    val PAUSE = KubaiIconSpec(
+        name = "pause",
+        layers = listOf(
+            KubaiLayerSpec(
+                key = "p1",
+                kind = KubaiLayerKind.SHELL,
+                pathData = "M4 5.5C4 4.85 4 4.025 4.513 3.513C5.025 3 5.85 3 6.5 3L6.5 3" +
+                    "C7.15 3 7.975 3 8.487 3.513C9 4.025 9 4.85 9 5.5L9 18.5" +
+                    "C9 19.15 9 19.975 8.487 20.487C7.975 21 7.15 21 6.5 21L6.5 21" +
+                    "C5.85 21 5.025 21 4.513 20.487C4 19.975 4 19.15 4 18.5Z",
+            ),
+            KubaiLayerSpec(
+                key = "p2",
+                kind = KubaiLayerKind.SHELL,
+                pathData = "M15 5.5C15 4.85 15 4.025 15.513 3.513C16.025 3 16.85 3 17.5 3L17.5 3" +
+                    "C18.15 3 18.975 3 19.487 3.513C20 4.025 20 4.85 20 5.5L20 18.5" +
+                    "C20 19.15 20 19.975 19.487 20.487C18.975 21 18.15 21 17.5 21L17.5 21" +
+                    "C16.85 21 16.025 21 15.513 20.487C15 19.975 15 19.15 15 18.5Z",
+            ),
+        ),
+        fx = listOf(
+            KubaiEffect.Keys(targets = listOf("p1", "p2"), ox = 12f, oy = 12f, sy = floatArrayOf(0.8f), durationMs = 420, by = true),
+        ),
+    )
+
+    /** 底部状态胶囊 · 网络较慢缓冲中（8 道放射线顺时针依次循环点亮） */
+    val LOADER = KubaiIconSpec(
+        name = "loader",
+        layers = listOf(
+            KubaiLayerSpec(key = "r0", kind = KubaiLayerKind.LINE, pathData = "M12 6.25L12 2"),
+            KubaiLayerSpec(key = "r1", kind = KubaiLayerKind.LINE, pathData = "M16.066 7.934L19.071 4.929"),
+            KubaiLayerSpec(key = "r2", kind = KubaiLayerKind.LINE, pathData = "M17.75 12L22 12"),
+            KubaiLayerSpec(key = "r3", kind = KubaiLayerKind.LINE, pathData = "M16.066 16.066L19.071 19.071"),
+            KubaiLayerSpec(key = "r4", kind = KubaiLayerKind.LINE, pathData = "M12 17.75L12 22"),
+            KubaiLayerSpec(key = "r5", kind = KubaiLayerKind.LINE, pathData = "M7.934 16.066L4.929 19.071"),
+            KubaiLayerSpec(key = "r6", kind = KubaiLayerKind.LINE, pathData = "M6.25 12L2 12"),
+            KubaiLayerSpec(key = "r7", kind = KubaiLayerKind.LINE, pathData = "M7.934 7.934L4.929 4.929"),
+        ),
+        fx = listOf(
+            KubaiEffect.Variable(
+                targets = listOf("r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"),
+                iterative = true,
+                stepMs = 90,
+                loop = true,
+            ),
+        ),
+    )
+
+    /** 亮度/音量 HUD 共用的 Kubai 圆润喇叭机身路径（24×24 网格） */
+    const val VOLUME_SPEAKER_PATH =
+        "M2 9.723C2 9.508 2 8.613 2.556 8.056C3.113 7.5 4.008 7.5 4.223 7.5L4.223 7.5" +
+            "C4.25 7.5 4.377 7.5 4.484 7.458C4.59 7.416 4.683 7.329 4.702 7.311L5.063 6.974" +
+            "C6.688 5.458 7.436 4.76 8.218 5.099C9 5.439 9 6.462 9 8.685L9 15.315" +
+            "C9 17.538 9 18.561 8.218 18.901C7.436 19.24 6.688 18.542 5.063 17.026L4.702 16.689" +
+            "C4.683 16.671 4.59 16.584 4.484 16.542C4.377 16.5 4.25 16.5 4.223 16.5L4.223 16.5" +
+            "C4.008 16.5 3.113 16.5 2.556 15.944C2 15.387 2 14.492 2 14.277Z"
+
     /** 全部内置图标列表，供单元测试统一校验路径与动效完整性。 */
     val ALL: List<KubaiIconSpec> = listOf(
         STAR,
@@ -340,5 +398,7 @@ internal object KubaiIcons {
         CALENDAR_X,
         CIRCLE_ALERT,
         CALENDAR_DAYS,
+        PAUSE,
+        LOADER,
     )
 }

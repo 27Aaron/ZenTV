@@ -10,7 +10,7 @@ class KubaiIconTest {
 
     @Test
     fun allBuiltInIconsParseCleanlyWithinCanvasBounds() {
-        assertEquals(15, KubaiIcons.ALL.size)
+        assertEquals(17, KubaiIcons.ALL.size)
         val seenNames = HashSet<String>()
         for (icon in KubaiIcons.ALL) {
             assertTrue("duplicate icon name: ${icon.name}", seenNames.add(icon.name))
@@ -94,8 +94,17 @@ class KubaiIconTest {
     @Test
     fun variableEffectLoopsOnlyForLoadingCalendar() {
         assertTrue(KubaiMotion.isLooping(KubaiIcons.CALENDAR_DAYS.fx))
+        assertTrue(KubaiMotion.isLooping(KubaiIcons.LOADER.fx))
         assertFalse(KubaiMotion.isLooping(KubaiIcons.STAR.fx))
+        assertFalse(KubaiMotion.isLooping(KubaiIcons.PAUSE.fx))
         assertFalse(KubaiMotion.isLooping(KubaiIcons.DOWNLOAD.fx))
+
+        val speaker = parseStats(KubaiIcons.VOLUME_SPEAKER_PATH)
+        assertTrue(speaker.allFinite && speaker.commands > 0)
+        assertTrue(speaker.minX >= 0f && speaker.maxX <= 24.5f)
+        assertTrue(speaker.minY >= 0f && speaker.maxY <= 24.5f)
+
+        assertEquals(KubaiLayerKind.SOLID, KubaiIcons.CONTRAST.layers.first { it.key == "half" }.kind)
 
         val pose = KubaiPose()
         KubaiMotion.evalLayer(KubaiIcons.CALENDAR_DAYS.fx, 150f, "d0", pose)

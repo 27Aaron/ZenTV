@@ -604,6 +604,8 @@ internal class SettingsPanel(
                 text = section.title
                 letterSpacing = SECTION_HEADER_LETTER_SPACING
                 lockCjkSingleLineMinHeight()
+                // 抵消中文字体 ascent 顶留白，让标题墨迹中轴与左侧 Kubai 图标几何中心严格齐平
+                translationY = -cjkInkCenterOffsetPx()
             }
             val headerRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -739,17 +741,36 @@ internal class SettingsPanel(
                 else -> cell.label.setTypeface(null, Typeface.NORMAL)
             }
         }
+        updateSectionHeaderStates(palette, animateColor = animateCursor)
         if (isTvDevice) {
             syncFocusPill(animate = animateCursor)
         }
     }
 
+    /** 电视端柔和提亮当前焦点所在分组的标题与图标；有新版本可更新时把版本更新图标染为品牌红。 */
+    private fun updateSectionHeaderStates(palette: ThemePalette, animateColor: Boolean) {
+        val focusedSection = if (isTvDevice && !cursorOnTab) {
+            entrySectionIndices.getOrNull(focusedIndex) ?: -1
+        } else {
+            -1
+        }
+        for ((sectionIndex, header) in sectionHeaders.withIndex()) {
+            val section = sections.getOrNull(sectionIndex)
+            val isUpdateHighlighted = updateHighlight && section?.entries?.all { it is SettingsEntry.Update } == true
+            val isFocusedSection = sectionIndex == focusedSection
+            val textColor = if (isFocusedSection) palette.textSecondary else palette.textSection
+            val iconColor = when {
+                isUpdateHighlighted -> palette.brand
+                isFocusedSection -> palette.textSecondary
+                else -> palette.textSection
+            }
+            header.icon.setColor(iconColor)
+            Motion.animateTextColor(header.label, textColor, animate = animateColor)
+        }
+    }
+
     fun applyTheme(palette: ThemePalette) {
         tvFocusPill?.applyTheme(palette)
-        for (header in sectionHeaders) {
-            header.icon.setColor(palette.textSection)
-            header.label.setTextColor(palette.textSection)
-        }
         for (tip in tipViews) {
             tip.setTextColor(palette.textMuted)
         }

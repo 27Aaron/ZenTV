@@ -158,6 +158,7 @@ class SpacingTest {
             "PILL_V_PAD_TV" to Spacing.PILL_V_PAD_TV,
             "PILL_H_PAD_PHONE" to Spacing.PILL_H_PAD_PHONE,
             "PILL_V_PAD_PHONE" to Spacing.PILL_V_PAD_PHONE,
+            "PILL_ICON_GAP" to Spacing.PILL_ICON_GAP,
             "PILL_RADIUS" to Spacing.PILL_RADIUS,
             "CARD_BOTTOM_FULL" to Spacing.CARD_BOTTOM_FULL,
             "CARD_BOTTOM_DOCKED_PHONE" to Spacing.CARD_BOTTOM_DOCKED_PHONE,
