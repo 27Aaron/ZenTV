@@ -56,10 +56,12 @@ internal object Spacing {
 
     // ---------- 分屏抽屉容器与停靠预览舞台（EdgeDrawerPanel / PreviewBoundsController / ProgramOverlay 共用） ----------
 
-    /** 抽屉贴屏幕外缘与顶缘对称安全距（手机 16×16dp，电视 20×20dp），大于已有 1px 分隔线的内侧 12dp */
-    const val PANEL_OUTER_PHONE = S16
-    const val PANEL_OUTER_TV = S20
-    const val PANEL_INNER = S12
+    /** 焦点卡片与列表行统一水平内边距（左选台栏 / 设置页 / 右回看节目单共用，跨面板 12dp 阅读线齐平） */
+    const val FOCUS_CARD_H_PAD = S12
+
+    /** 抽屉左右对称留白与顶缘等距（手机 16dp，电视 20dp），与舞台内侧跨分隔线镜像对称 */
+    const val PANEL_H_PHONE = S16
+    const val PANEL_H_TV = S20
     const val PANEL_TOP_PHONE = S16
     const val PANEL_TOP_TV = S20
     const val PANEL_BOTTOM_PHONE = S8
@@ -122,9 +124,9 @@ internal object Spacing {
     const val TAB_INDICATOR_BOTTOM_PHONE = S8
     const val TAB_BAR_BOTTOM_GAP = S8
 
-    /** 频道滚轮行嵌套：行内文案堆叠 4dp < 音浪/焦点卡内距 8dp < 缩略图↔文案 12dp < 抽屉外边距 16/20dp */
+    /** 频道滚轮行嵌套：行内文案堆叠 4dp < 音浪间距 8dp < 焦点卡四边内距 / 缩略图↔文案 12dp < 抽屉左右留白 16/20dp */
     const val FOCUS_CARD_V_INSET = S8
-    const val CHANNEL_ROW_H_PAD_TV = S8
+    const val CHANNEL_ROW_H_PAD_TV = FOCUS_CARD_H_PAD
     const val CHANNEL_ROW_START_PAD_PHONE = S4
     const val CHANNEL_THUMB_TO_TEXT_GAP = S12
     const val PLAYING_BARS_GAP = S8
@@ -148,7 +150,7 @@ internal object Spacing {
     const val SETTINGS_SECTION_GAP_TV = S24
     const val SETTINGS_HEADER_TO_ROW_PHONE = S4
     const val SETTINGS_HEADER_TO_ROW_TV = S8
-    const val SETTINGS_HEADER_H_PAD = S8
+    const val SETTINGS_HEADER_H_PAD = FOCUS_CARD_H_PAD
     const val SETTINGS_HEADER_ICON_GAP = S4
     const val SETTINGS_TIP_TOP_PAD = S8
     const val SETTINGS_TIP_BOTTOM_PAD = S12
@@ -164,11 +166,11 @@ internal object Spacing {
 
     // ---------- 右侧回看节目单（CatchupPanel） ----------
 
-    /** 节目单行嵌套：音浪↔状态字 4dp < 时间↔标题 / 标题↔状态 / 行左右内边距 8dp < 抽屉内侧 12dp < 抽屉外缘 16/20dp */
-    const val GUIDE_ROW_H_PAD = S8
+    /** 节目单行嵌套：音浪↔状态字 4dp < 时间↔标题 / 标题↔状态 8dp < 行左右内边距 12dp < 抽屉左右留白 16/20dp */
+    const val GUIDE_ROW_H_PAD = FOCUS_CARD_H_PAD
     const val GUIDE_HEADER_TOP_TV = S4
     const val GUIDE_HEADER_BOTTOM = S4
-    const val GUIDE_HEADER_ACTION_H_PAD = S8
+    const val GUIDE_HEADER_ACTION_H_PAD = FOCUS_CARD_H_PAD
     const val GUIDE_HEADER_ACTION_V_PAD = S8
     const val GUIDE_DAY_BAR_TOP_TV = S4
     const val GUIDE_DAY_BAR_BOTTOM_TV = S8

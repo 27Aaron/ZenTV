@@ -162,7 +162,7 @@ internal class CatchupPanel(
         clipChildren = false
         visibility = View.GONE
         if (selectOnTap) {
-            // 手机端左右箭头自带 8dp 水平热区内边距，右侧 padding 归零使右箭头视觉右缘精准对齐下方行内边距
+            // 手机端左右箭头自带与行内边距一致的水平热区内边距，右侧 padding 归零使右箭头视觉右缘精准对齐下方列表右缘
             setPadding(
                 context.dp(Spacing.GUIDE_ROW_H_PAD),
                 0,
@@ -224,7 +224,7 @@ internal class CatchupPanel(
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
         if (selectOnTap) {
-            // 「回到直播」按钮自带 8dp 水平内边距（与行水平内边距一致），右缘补 0 即可精准对齐下方列表右缘
+            // 「回到直播」按钮自带与行内边距一致的水平内边距，右缘补 0 即可精准对齐下方列表右缘
             setPadding(
                 context.dp(Spacing.GUIDE_ROW_H_PAD),
                 0,
@@ -1101,7 +1101,7 @@ internal class CatchupPanel(
         if (focusBg != null) {
             val prevAlpha = focusBg.alpha
             focusBg.setGradientColors(palette.tvFocusTop, palette.tvFocusBottom)
-            focusBg.setStroke(1, palette.tvFocusStroke)
+            focusBg.setStrokeGradient(1, palette.tvFocusStrokeTop, palette.tvFocusStrokeBottom)
             focusBg.alpha = prevAlpha
         } else {
             holder.root.background = pressFeedbackDrawable(context, palette)

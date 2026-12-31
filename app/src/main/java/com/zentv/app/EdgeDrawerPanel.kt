@@ -115,11 +115,11 @@ internal class EdgeDrawerPanel(
     }
 
     private fun applyPanelPadding() {
-        val outerDp = if (isTvDevice) Spacing.PANEL_OUTER_TV else Spacing.PANEL_OUTER_PHONE
+        val hPadDp = if (isTvDevice) Spacing.PANEL_H_TV else Spacing.PANEL_H_PHONE
         val topDp = if (isTvDevice) Spacing.PANEL_TOP_TV else Spacing.PANEL_TOP_PHONE
         val bottomDp = if (isTvDevice) Spacing.PANEL_BOTTOM_TV else Spacing.PANEL_BOTTOM_PHONE
-        val outer = context.dp(outerDp) + outerCutoutPx
-        val inner = context.dp(Spacing.PANEL_INNER)
+        val inner = context.dp(hPadDp)
+        val outer = inner + outerCutoutPx
         contentView.setPadding(
             if (edge == Edge.START) outer else inner,
             context.dp(topDp) + cutoutTop,
@@ -519,9 +519,9 @@ internal class EdgeDrawerPanel(
         fun isCompactWidth(panelWidthPx: Int, outerCutoutPx: Int, thresholdPx: Int): Boolean =
             panelWidthPx - outerCutoutPx < thresholdPx
 
-        /** 面板宽度占比：手机与电视统一 35.5%，左右两侧栏对称 */
-        private const val PANEL_WIDTH_RATIO = 0.355f
-        private const val TV_PANEL_WIDTH_RATIO = 0.355f
+        /** 面板宽度占比：手机与电视统一按黄金分割（左侧 38.2% : 右侧 61.8%），左右两侧栏对称 */
+        private const val PANEL_WIDTH_RATIO = 0.382f
+        private const val TV_PANEL_WIDTH_RATIO = 0.382f
         private const val MIN_PANEL_WIDTH_DP = 216
         private const val COMPACT_PANEL_THRESHOLD_DP = 310
         /** 横滑收起：纵向位移是横向的 1.5 倍以上就归内部滚轮/列表，不拦 */

@@ -1105,7 +1105,15 @@ internal class SettingsPanel(
             OklchTheme.palette.tvFocusBottom,
             Shader.TileMode.CLAMP,
         )
-        private var strokeColor = OklchTheme.palette.tvFocusStroke
+        private var strokeShader = LinearGradient(
+            0f,
+            0f,
+            0f,
+            1f,
+            OklchTheme.palette.tvFocusStrokeTop,
+            OklchTheme.palette.tvFocusStrokeBottom,
+            Shader.TileMode.CLAMP,
+        )
         private val shaderMatrix = Matrix()
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -1114,6 +1122,7 @@ internal class SettingsPanel(
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = strokeWidthPx
+            shader = strokeShader
         }
         private val fillPath = Path()
         private val strokePath = Path()
@@ -1144,7 +1153,16 @@ internal class SettingsPanel(
                 Shader.TileMode.CLAMP,
             )
             fillPaint.shader = fillShader
-            strokeColor = palette.tvFocusStroke
+            strokeShader = LinearGradient(
+                0f,
+                0f,
+                0f,
+                1f,
+                palette.tvFocusStrokeTop,
+                palette.tvFocusStrokeBottom,
+                Shader.TileMode.CLAMP,
+            )
+            strokePaint.shader = strokeShader
             invalidate()
         }
 
@@ -1283,9 +1301,11 @@ internal class SettingsPanel(
             shaderMatrix.setScale(1f, fillBottom - fillTop)
             shaderMatrix.postTranslate(0f, fillTop)
             fillShader.setLocalMatrix(shaderMatrix)
-            fillPaint.alpha = (visibilityAlpha * 255f).roundToInt().coerceIn(0, 255)
+            strokeShader.setLocalMatrix(shaderMatrix)
+            val alphaByte = (visibilityAlpha * 255f).roundToInt().coerceIn(0, 255)
+            fillPaint.alpha = alphaByte
             canvas.drawPath(fillPath, fillPaint)
-            strokePaint.color = Oklch.scaleAlpha(strokeColor, visibilityAlpha)
+            strokePaint.alpha = alphaByte
             canvas.drawPath(strokePath, strokePaint)
         }
     }

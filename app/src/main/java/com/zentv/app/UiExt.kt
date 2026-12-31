@@ -32,8 +32,11 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.TextView
 
-/** 电视端统一焦点卡片圆角（选台滚轮 / 设置页 / 节目单共用） */
-internal const val TV_FOCUS_RADIUS_DP = 12
+/** 电视端单行焦点卡片圆角（设置页 / 节目单共用） */
+internal const val TV_FOCUS_RADIUS_DP = 14
+
+/** 电视端频道滚轮焦点卡片圆角：外圆角 20dp − 四边等距内边距 12dp = 8dp 缩略图圆角，严格同心 */
+internal const val CHANNEL_FOCUS_RADIUS_DP = 20
 
 /** 可就地改色的局部文字 Span：切换主题或停靠插值时只改 [color] 并重绘，零 Spannable 重建开销。 */
 internal class DynamicColorSpan(var color: Int) : CharacterStyle(), UpdateAppearance {
@@ -272,7 +275,7 @@ internal fun tvFocusCardDrawable(
 ): ContinuousRoundedDrawable = ContinuousRoundedDrawable().apply {
     setGradientColors(palette.tvFocusTop, palette.tvFocusBottom)
     cornerRadius = context.dp(radiusDp).toFloat()
-    setStroke(1, palette.tvFocusStroke)
+    setStrokeGradient(1, palette.tvFocusStrokeTop, palette.tvFocusStrokeBottom)
 }
 
 internal fun hudPillDrawable(

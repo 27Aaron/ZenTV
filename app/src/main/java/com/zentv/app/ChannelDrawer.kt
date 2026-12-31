@@ -130,7 +130,7 @@ class ChannelDrawer(
         null
     } else {
         View(context).apply {
-            background = tvFocusCardDrawable(context)
+            background = tvFocusCardDrawable(context, radiusDp = CHANNEL_FOCUS_RADIUS_DP)
             visibility = View.GONE
         }
     }
@@ -819,7 +819,7 @@ class ChannelDrawer(
         edgePanel.applyTheme(palette)
         (tabIndicator.background as? ContinuousRoundedDrawable)?.setColor(palette.brand)
         updateGroupTabStyles(animateColor = false)
-        centerFocusFrame?.background = tvFocusCardDrawable(context, palette)
+        centerFocusFrame?.background = tvFocusCardDrawable(context, palette, radiusDp = CHANNEL_FOCUS_RADIUS_DP)
         emptyFavoritesIcon.setColor(palette.starOutline)
         emptyFavoritesLabel.setTextColor(palette.textMuted)
         for ((slotIndex, slot) in wheelSlots.withIndex()) {
@@ -2119,13 +2119,13 @@ class ChannelDrawer(
         /** 电视端景深层级：非聚焦行轻降透明度，随焦点与滚动连续插值，同时保持缩略图左缘严格齐平 */
         private const val TV_OUTER_ROW_ALPHA = 0.72f
 
-        private const val ROW_H_DP = 84
+        private const val ROW_H_DP = 88
         private const val ROW_COMPACT_H_DP = 66
-        private const val THUMB_W_DP = 98
-        private const val THUMB_H_DP = 55
+        private const val THUMB_W_DP = 100
+        private const val THUMB_H_DP = 56
         private const val THUMB_COMPACT_W_DP = 80
         private const val THUMB_COMPACT_H_DP = 45
-        private const val THUMB_RADIUS_DP = 7
+        private const val THUMB_RADIUS_DP = 8
         private const val MINI_PROGRESS_HEIGHT_DP = 3
         private const val MINI_TRACK_COLOR = 0x38FFFFFF
         private const val MINI_FILL_COLOR = 0xD9FFFFFF.toInt()

@@ -254,11 +254,17 @@ internal class ContinuousRoundedDrawable : Drawable() {
     private var gradientBottom: Int = Color.TRANSPARENT
     private var strokeWidthPx: Int = 0
     private var strokeColor: Int = Color.TRANSPARENT
+    private var useStrokeGradient: Boolean = false
+    private var strokeTopColor: Int = Color.TRANSPARENT
+    private var strokeBottomColor: Int = Color.TRANSPARENT
     private var drawableAlpha: Int = 255
     private var pathDirty: Boolean = true
     private var shaderDirty: Boolean = false
+    private var strokeShaderDirty: Boolean = false
     private var lastShaderTop: Int = Int.MIN_VALUE
     private var lastShaderBottom: Int = Int.MIN_VALUE
+    private var lastStrokeShaderTop: Int = Int.MIN_VALUE
+    private var lastStrokeShaderBottom: Int = Int.MIN_VALUE
 
     var cornerRadius: Float = 0f
         set(value) {
@@ -289,10 +295,33 @@ internal class ContinuousRoundedDrawable : Drawable() {
 
     fun setStroke(widthPx: Int, color: Int) {
         val clampedWidth = widthPx.coerceAtLeast(0)
-        if (strokeWidthPx == clampedWidth && strokeColor == color) return
+        if (!useStrokeGradient && strokeWidthPx == clampedWidth && strokeColor == color) return
         val widthChanged = strokeWidthPx != clampedWidth
+        useStrokeGradient = false
         strokeWidthPx = clampedWidth
         strokeColor = color
+        strokePaint.shader = null
+        strokeShaderDirty = false
+        strokePaint.strokeWidth = clampedWidth.toFloat()
+        if (widthChanged) pathDirty = true
+        invalidateSelf()
+    }
+
+    fun setStrokeGradient(widthPx: Int, topColor: Int, bottomColor: Int) {
+        val clampedWidth = widthPx.coerceAtLeast(0)
+        if (useStrokeGradient &&
+            strokeWidthPx == clampedWidth &&
+            strokeTopColor == topColor &&
+            strokeBottomColor == bottomColor
+        ) {
+            return
+        }
+        val widthChanged = strokeWidthPx != clampedWidth
+        useStrokeGradient = true
+        strokeWidthPx = clampedWidth
+        strokeTopColor = topColor
+        strokeBottomColor = bottomColor
+        strokeShaderDirty = true
         strokePaint.strokeWidth = clampedWidth.toFloat()
         if (widthChanged) pathDirty = true
         invalidateSelf()
@@ -303,6 +332,9 @@ internal class ContinuousRoundedDrawable : Drawable() {
         pathDirty = true
         if (useGradient && (bounds.top != lastShaderTop || bounds.bottom != lastShaderBottom)) {
             shaderDirty = true
+        }
+        if (useStrokeGradient && (bounds.top != lastStrokeShaderTop || bounds.bottom != lastStrokeShaderBottom)) {
+            strokeShaderDirty = true
         }
     }
 
@@ -354,9 +386,28 @@ internal class ContinuousRoundedDrawable : Drawable() {
             canvas.drawPath(fillPath, fillPaint)
         }
 
-        if (strokeWidthPx > 0 && strokeColor != Color.TRANSPARENT) {
-            strokePaint.color = Oklch.scaleAlpha(strokeColor, alphaFrac)
-            canvas.drawPath(strokePath, strokePaint)
+        if (strokeWidthPx > 0) {
+            if (useStrokeGradient) {
+                if (strokeShaderDirty || strokePaint.shader == null) {
+                    strokePaint.shader = LinearGradient(
+                        0f,
+                        b.top.toFloat(),
+                        0f,
+                        b.bottom.toFloat(),
+                        strokeTopColor,
+                        strokeBottomColor,
+                        Shader.TileMode.CLAMP,
+                    )
+                    lastStrokeShaderTop = b.top
+                    lastStrokeShaderBottom = b.bottom
+                    strokeShaderDirty = false
+                }
+                strokePaint.alpha = drawableAlpha
+                canvas.drawPath(strokePath, strokePaint)
+            } else if (strokeColor != Color.TRANSPARENT) {
+                strokePaint.color = Oklch.scaleAlpha(strokeColor, alphaFrac)
+                canvas.drawPath(strokePath, strokePaint)
+            }
         }
     }
 

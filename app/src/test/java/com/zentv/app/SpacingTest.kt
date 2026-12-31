@@ -39,9 +39,9 @@ class SpacingTest {
             "OVERLAY_SCRIM_TOP_TAIL" to Spacing.OVERLAY_SCRIM_TOP_TAIL,
             "OVERLAY_SCRIM_BOTTOM_HEAD" to Spacing.OVERLAY_SCRIM_BOTTOM_HEAD,
             // 分屏抽屉与停靠预览舞台
-            "PANEL_OUTER_PHONE" to Spacing.PANEL_OUTER_PHONE,
-            "PANEL_OUTER_TV" to Spacing.PANEL_OUTER_TV,
-            "PANEL_INNER" to Spacing.PANEL_INNER,
+            "FOCUS_CARD_H_PAD" to Spacing.FOCUS_CARD_H_PAD,
+            "PANEL_H_PHONE" to Spacing.PANEL_H_PHONE,
+            "PANEL_H_TV" to Spacing.PANEL_H_TV,
             "PANEL_TOP_PHONE" to Spacing.PANEL_TOP_PHONE,
             "PANEL_TOP_TV" to Spacing.PANEL_TOP_TV,
             "PANEL_BOTTOM_PHONE" to Spacing.PANEL_BOTTOM_PHONE,
@@ -216,16 +216,20 @@ class SpacingTest {
             Spacing.OVERLAY_FULL_V_TV,
         )
 
-        // 频道滚轮行嵌套：行内文案堆叠 < 音浪/焦点卡内距 < 缩略图↔文案列 < 抽屉外缘
+        // 频道滚轮行嵌套：行内文案堆叠 < 音浪间距 < 焦点卡内距 / 缩略图↔文案列 < 抽屉左右留白
         assertStrictlyIncreasing(
             "channel wheel row nesting",
             Spacing.CHANNEL_TEXT_STACK_GAP,
             Spacing.PLAYING_BARS_GAP,
-            Spacing.CHANNEL_THUMB_TO_TEXT_GAP,
-            Spacing.PANEL_OUTER_PHONE,
-            Spacing.PANEL_OUTER_TV,
+            Spacing.CHANNEL_ROW_H_PAD_TV,
+            Spacing.PANEL_H_PHONE,
+            Spacing.PANEL_H_TV,
         )
-        assertEqualTokens("playing bars & TV row pad", Spacing.PLAYING_BARS_GAP, Spacing.CHANNEL_ROW_H_PAD_TV)
+        assertEqualTokens(
+            "TV focus card pad & thumb-to-text gap",
+            Spacing.CHANNEL_ROW_H_PAD_TV,
+            Spacing.CHANNEL_THUMB_TO_TEXT_GAP,
+        )
 
         // 设置页分组邻近性：组内标题↔选项行 < 选项格纵内距 < 跨分组间距
         assertStrictlyIncreasing(
@@ -241,13 +245,14 @@ class SpacingTest {
             Spacing.SETTINGS_SECTION_GAP_TV,
         )
 
-        // 回看节目单行嵌套：音浪↔状态字 < 时间↔标题 / 标题↔状态 / 行水平内距 < 抽屉内侧 < 抽屉外缘
+        // 回看节目单行嵌套：音浪↔状态字 < 时间↔标题 < 行水平内距 < 抽屉左右留白
         assertStrictlyIncreasing(
             "guide row nesting",
             Spacing.GUIDE_BARS_TO_STATUS_GAP,
+            Spacing.GUIDE_TIME_TO_TITLE_GAP,
             Spacing.GUIDE_ROW_H_PAD,
-            Spacing.PANEL_INNER,
-            Spacing.PANEL_OUTER_PHONE,
+            Spacing.PANEL_H_PHONE,
+            Spacing.PANEL_H_TV,
         )
         assertEqualTokens("guide time gap & title-status gap", Spacing.GUIDE_TIME_TO_TITLE_GAP, Spacing.GUIDE_TITLE_TO_STATUS_GAP)
 
@@ -268,9 +273,9 @@ class SpacingTest {
 
     @Test
     fun splitScreenSymmetryAndSmallScreenBudgetHold() {
-        // 抽屉与停靠舞台共同区域：外缘安全距严格大于已有 1px 分隔线的内侧边距
-        assertStrictlyIncreasing("phone drawer inner < outer", Spacing.PANEL_INNER, Spacing.PANEL_OUTER_PHONE)
-        assertStrictlyIncreasing("TV drawer inner < outer", Spacing.PANEL_INNER, Spacing.PANEL_OUTER_TV)
+        // 抽屉与停靠舞台共同区域：抽屉左右留白与停靠舞台内侧跨分隔线镜像对称，外缘安全距严格大于内侧
+        assertEqualTokens("phone drawer & stage inner symmetry", Spacing.PANEL_H_PHONE, Spacing.STAGE_DOCKED_INNER_PHONE)
+        assertEqualTokens("TV drawer & stage inner symmetry", Spacing.PANEL_H_TV, Spacing.STAGE_DOCKED_INNER_TV)
         assertStrictlyIncreasing("phone stage inner < outer", Spacing.STAGE_DOCKED_INNER_PHONE, Spacing.STAGE_DOCKED_OUTER_PHONE)
         assertStrictlyIncreasing("TV stage inner < outer", Spacing.STAGE_DOCKED_INNER_TV, Spacing.STAGE_DOCKED_OUTER_TV)
 
@@ -284,9 +289,11 @@ class SpacingTest {
         )
         assertEqualTokens("TV docked bottom baseline", Spacing.OVERLAY_DOCKED_BOTTOM, Spacing.PANEL_BOTTOM_TV)
 
-        // 左/右列表及设置页水平阅读线统一为 8dp
-        assertEqualTokens("drawer TV row vs settings header", Spacing.CHANNEL_ROW_H_PAD_TV, Spacing.SETTINGS_HEADER_H_PAD)
-        assertEqualTokens("settings header vs guide row", Spacing.SETTINGS_HEADER_H_PAD, Spacing.GUIDE_ROW_H_PAD)
+        // 左/右列表与设置页水平阅读线及右侧操作按钮共用 FOCUS_CARD_H_PAD（12dp）
+        assertEqualTokens("drawer TV row vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.CHANNEL_ROW_H_PAD_TV)
+        assertEqualTokens("settings header vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.SETTINGS_HEADER_H_PAD)
+        assertEqualTokens("guide row vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.GUIDE_ROW_H_PAD)
+        assertEqualTokens("guide action vs shared focus pad", Spacing.FOCUS_CARD_H_PAD, Spacing.GUIDE_HEADER_ACTION_H_PAD)
 
         // 停靠态提示胶囊浮起高度必须严格高于底栏视频预留区
         assertStrictlyIncreasing("phone docked card above reserve", Spacing.STAGE_VIDEO_BOTTOM_RESERVE, Spacing.CARD_BOTTOM_DOCKED_PHONE)
@@ -304,11 +311,11 @@ class SpacingTest {
             Spacing.CHANNEL_TO_BADGES_GAP,
         )
 
-        // 640×360dp 小屏横屏（侧栏 227dp）停靠态缩小预览仍保持完整 16:9 且不裁切
+        // 640×360dp 小屏横屏（黄金分割侧栏 38.2% = 244dp）停靠态缩小预览仍保持完整 16:9 且不裁切
         val rect = PlayerActivity.computeShrunkVideoRect(
             totalWidth = 640,
             totalHeight = 360,
-            leftInset = 227,
+            leftInset = 244,
             leftPadding = Spacing.STAGE_DOCKED_INNER_PHONE,
             rightPadding = Spacing.STAGE_DOCKED_OUTER_PHONE,
             topReserved = Spacing.STAGE_VIDEO_TOP_RESERVE_PHONE,
