@@ -366,6 +366,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             !drawerDragging &&
             !guideDragging
         ) {
+            syncActiveDockedOverlayBounds()
             updatePreviewBounds(shrunk = true)
         }
         updateChannelCardInset()
@@ -727,11 +728,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
                         drawer.beginPullOpen(channel)
                         drawer.panelWidth
                     }
-                    programOverlay.beginPullDock(
-                        width,
-                        channel,
-                        if (fromRight) ProgramOverlay.DockEdge.RIGHT else ProgramOverlay.DockEdge.LEFT,
-                    )
+                    val edge = if (fromRight) ProgramOverlay.DockEdge.RIGHT else ProgramOverlay.DockEdge.LEFT
+                    syncOverlayDockedBounds(width, edge)
+                    programOverlay.beginPullDock(width, channel, edge)
                     return width
                 }
 
@@ -1158,7 +1157,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             // 先清掉旧台回看态再更新停靠浮层，避免手机点选新台时首帧短暂错显旧回看节目与时间
             clearCatchupState()
             if (drawerOpen) {
-                programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
+                dockOverlayToActivePanel(channel)
             }
             switchToIndex(targetIdx)
         }
@@ -1175,7 +1174,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         channelIndex = targetIdx
         Log.d(TAG, "drawer preview -> ${channel.name}")
         if (drawerOpen) {
-            programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
+            dockOverlayToActivePanel(channel)
         }
         pendingDrawerSwitchChannel = channel
         handler.removeCallbacks(drawerSwitchRunnable)
@@ -1531,14 +1530,34 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         }
     }
 
+    private fun syncOverlayDockedBounds(panelWidthPx: Int, edge: ProgramOverlay.DockEdge) {
+        val totalW = rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val rect = previewBounds.computeDockedRect(
+            panelWidthPx = panelWidthPx,
+            onRight = edge == ProgramOverlay.DockEdge.RIGHT,
+        )
+        programOverlay.setDockedVideoBounds(rect, totalW, panelWidthPx, edge)
+    }
+
+    private fun syncActiveDockedOverlayBounds() {
+        when {
+            drawerOpen -> syncOverlayDockedBounds(channelDrawer!!.panelWidth, ProgramOverlay.DockEdge.LEFT)
+            guideOpen -> syncOverlayDockedBounds(guidePanel?.panelWidth ?: 0, ProgramOverlay.DockEdge.RIGHT)
+        }
+    }
+
     private fun dockOverlayToActivePanel(channel: Channel?): Boolean = when {
         drawerOpen -> {
-            programOverlay.setDocked(true, channelDrawer!!.panelWidth, channel)
+            val width = channelDrawer!!.panelWidth
+            syncOverlayDockedBounds(width, ProgramOverlay.DockEdge.LEFT)
+            programOverlay.setDocked(true, width, channel)
             true
         }
 
         guideOpen -> {
-            programOverlay.setDocked(true, guidePanel?.panelWidth ?: 0, channel, ProgramOverlay.DockEdge.RIGHT)
+            val width = guidePanel?.panelWidth ?: 0
+            syncOverlayDockedBounds(width, ProgramOverlay.DockEdge.RIGHT)
+            programOverlay.setDocked(true, width, channel, ProgramOverlay.DockEdge.RIGHT)
             true
         }
 
@@ -1997,7 +2016,9 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     override fun onVideoAspectChanged(aspectRatio: Float) {
         if (isFinishing || isDestroyed || drawerDragging || guideDragging) return
         if (rootView.width <= 0 || rootView.height <= 0) return
-        updatePreviewBounds(shrunk = drawerOpen || guideOpen)
+        val shrunk = drawerOpen || guideOpen
+        if (shrunk) syncActiveDockedOverlayBounds()
+        updatePreviewBounds(shrunk = shrunk)
         updatePipParams()
     }
 

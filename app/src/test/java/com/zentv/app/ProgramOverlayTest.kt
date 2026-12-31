@@ -222,4 +222,103 @@ class ProgramOverlayTest {
         assertEquals(30, ProgramOverlay.computeTitleMaxWidth(availPx = 30, reservedPx = 20, minTitlePx = 40))
         assertEquals(0, ProgramOverlay.computeTitleMaxWidth(availPx = 0, reservedPx = 20, minTitlePx = 40))
     }
+
+    @Test
+    fun dockedHorizontalPadsAlignToHeightClampedVideoOnWidePhonesAnd4By3Tv() {
+        // 20:9 手机横屏（2400×1080 @3x）：左侧栏 916px，舞台对称基边距 48/48px，高度受限时浮层与视频左右严丝合缝
+        val phoneW = 2400
+        val phoneH = 1080
+        val phonePanel = 916
+        val phonePad = 48
+        val phoneRect = PlayerActivity.computeShrunkVideoRect(
+            totalWidth = phoneW,
+            totalHeight = phoneH,
+            leftInset = phonePanel,
+            leftPadding = phonePad,
+            rightPadding = phonePad,
+            topReserved = 144,
+            bottomReserved = 228,
+            aspectRatio = 16f / 9f,
+        )!!
+        val (phonePadL, phonePadR) = ProgramOverlay.computeDockedHorizontalPads(
+            totalWidthPx = phoneW,
+            panelWidthPx = phonePanel,
+            onRight = false,
+            videoLeftPx = phoneRect.left,
+            videoWidthPx = phoneRect.width,
+            defaultLeftPadPx = phonePad,
+            defaultRightPadPx = phonePad,
+            minContentWidthPx = 720,
+        )
+        assertEquals(phoneRect.left, phonePanel + phonePadL)
+        assertEquals(phoneRect.left + phoneRect.width, phoneW - phonePadR)
+        assertTrue("wide phone stage should stay horizontally symmetric", kotlin.math.abs(phonePadL - phonePadR) <= 1)
+
+        // 右侧节目单展开（DockEdge.RIGHT）镜像对称
+        val rightRect = PlayerActivity.computeShrunkVideoRect(
+            totalWidth = phoneW,
+            totalHeight = phoneH,
+            leftInset = 0,
+            leftPadding = phonePad,
+            rightPadding = phonePanel + phonePad,
+            topReserved = 144,
+            bottomReserved = 228,
+            aspectRatio = 16f / 9f,
+        )!!
+        val (rightPadL, rightPadR) = ProgramOverlay.computeDockedHorizontalPads(
+            totalWidthPx = phoneW,
+            panelWidthPx = phonePanel,
+            onRight = true,
+            videoLeftPx = rightRect.left,
+            videoWidthPx = rightRect.width,
+            defaultLeftPadPx = phonePad,
+            defaultRightPadPx = phonePad,
+            minContentWidthPx = 720,
+        )
+        assertEquals(rightRect.left, rightPadL)
+        assertEquals(rightRect.left + rightRect.width, (phoneW - phonePanel) - rightPadR)
+        assertEquals(phonePadR, rightPadL)
+        assertEquals(phonePadL, rightPadR)
+
+        // 16:9 电视播 4:3 标清流：高度受限时同样对齐视频左右边缘
+        val tvW = 1920
+        val tvH = 1080
+        val tvPanel = 733
+        val tvPad = 40
+        val tv43Rect = PlayerActivity.computeShrunkVideoRect(
+            totalWidth = tvW,
+            totalHeight = tvH,
+            leftInset = tvPanel,
+            leftPadding = tvPad,
+            rightPadding = tvPad,
+            topReserved = 120,
+            bottomReserved = 176,
+            aspectRatio = 4f / 3f,
+        )!!
+        val (tvPadL, tvPadR) = ProgramOverlay.computeDockedHorizontalPads(
+            totalWidthPx = tvW,
+            panelWidthPx = tvPanel,
+            onRight = false,
+            videoLeftPx = tv43Rect.left,
+            videoWidthPx = tv43Rect.width,
+            defaultLeftPadPx = tvPad,
+            defaultRightPadPx = tvPad,
+            minContentWidthPx = 480,
+        )
+        assertEquals(tv43Rect.left, tvPanel + tvPadL)
+        assertEquals(tv43Rect.left + tv43Rect.width, tvW - tvPadR)
+
+        // 极端竖屏/窄画面导致视频宽小于最小浮层可读宽时，按比例回退守住 minContentWidthPx
+        val (clampedL, clampedR) = ProgramOverlay.computeDockedHorizontalPads(
+            totalWidthPx = 1000,
+            panelWidthPx = 382,
+            onRight = false,
+            videoLeftPx = 582,
+            videoWidthPx = 218,
+            defaultLeftPadPx = 32,
+            defaultRightPadPx = 32,
+            minContentWidthPx = 480,
+        )
+        assertEquals(480, (1000 - 382) - clampedL - clampedR)
+    }
 }

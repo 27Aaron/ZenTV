@@ -250,6 +250,9 @@ class ProgramOverlay(private val context: Context) {
     private var dockedEdge: DockEdge = DockEdge.LEFT
     private var dockedInset: Int = 0
     private var docked: Boolean = false
+    /** 停靠态缩小视频相对舞台左右缘的精确内边距（-1 = 未提供，回退基础舞台边距） */
+    private var dockedVideoLeftPadPx: Int = -1
+    private var dockedVideoRightPadPx: Int = -1
 
     /** 左滑收起正在跟手拖动：这期间别让首帧之类的回调把浮层拉回停靠位 */
     private var dockDragging: Boolean = false
@@ -1656,6 +1659,44 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
+     * 同步停靠态缩小视频的左右边界，使顶栏频道名/时钟与底栏节目块/进度条在超宽屏或 4:3 画面高度受限时
+     * 仍与视频预览左右边缘像素级齐平，同时守住最小停靠可读宽度。
+     */
+    internal fun setDockedVideoBounds(
+        videoRect: PlayerActivity.VideoRect?,
+        totalWidthPx: Int,
+        panelWidthPx: Int,
+        edge: DockEdge,
+    ) {
+        if (videoRect == null || totalWidthPx <= panelWidthPx) {
+            if (dockedVideoLeftPadPx != -1 || dockedVideoRightPadPx != -1) {
+                dockedVideoLeftPadPx = -1
+                dockedVideoRightPadPx = -1
+                if (docked || dockFraction < 1f) applyLayoutDensity(dockFraction)
+            }
+            return
+        }
+        val innerPx = context.dp(if (isTvDevice) Spacing.STAGE_DOCKED_INNER_TV else Spacing.STAGE_DOCKED_INNER_PHONE)
+        val outerPx = context.dp(if (isTvDevice) Spacing.STAGE_DOCKED_OUTER_TV else Spacing.STAGE_DOCKED_OUTER_PHONE)
+        val defaultLeft = if (edge == DockEdge.RIGHT) outerPx + cutoutLeft else innerPx
+        val defaultRight = if (edge == DockEdge.RIGHT) innerPx else outerPx + cutoutRight
+        val pads = computeDockedHorizontalPads(
+            totalWidthPx = totalWidthPx,
+            panelWidthPx = panelWidthPx,
+            onRight = edge == DockEdge.RIGHT,
+            videoLeftPx = videoRect.left,
+            videoWidthPx = videoRect.width,
+            defaultLeftPadPx = defaultLeft,
+            defaultRightPadPx = defaultRight,
+            minContentWidthPx = context.dp(MIN_DOCKED_WIDTH_DP),
+        )
+        if (dockedVideoLeftPadPx == pads.first && dockedVideoRightPadPx == pads.second) return
+        dockedVideoLeftPadPx = pads.first
+        dockedVideoRightPadPx = pads.second
+        if (docked || dockFraction < 1f) applyLayoutDensity(dockFraction)
+    }
+
+    /**
      * @param fraction 0 = 停靠（贴右侧、不要遮罩），1 = 全屏铺满；中间值用于停靠和归位的过渡。
      */
     private fun applyLayoutDensity(fraction: Float) {
@@ -1673,8 +1714,20 @@ class ProgramOverlay(private val context: Context) {
         }
         val compactLeftDp = if (dockedEdge == DockEdge.RIGHT) compactOuterDp else compactInnerDp
         val compactRightDp = if (dockedEdge == DockEdge.RIGHT) compactInnerDp else compactOuterDp
-        val leftPad = lerpDp(compactLeftDp, fullHDp, f)
-        val rightPad = lerpDp(compactRightDp, fullHDp, f)
+        val dockedPadL = if (dockedVideoLeftPadPx >= 0) {
+            dockedVideoLeftPadPx
+        } else {
+            context.dp(compactLeftDp) + if (dockedEdge == DockEdge.RIGHT) cutoutLeft else 0
+        }
+        val dockedPadR = if (dockedVideoRightPadPx >= 0) {
+            dockedVideoRightPadPx
+        } else {
+            context.dp(compactRightDp) + if (dockedEdge == DockEdge.LEFT) cutoutRight else 0
+        }
+        val fullPadL = context.dp(fullHDp) + cutoutLeft
+        val fullPadR = context.dp(fullHDp) + cutoutRight
+        val padL = (dockedPadL + (fullPadL - dockedPadL) * f).roundToInt()
+        val padR = (dockedPadR + (fullPadR - dockedPadR) * f).roundToInt()
         val topPad = lerpDp(compactTopDp, fullVDp, f)
         val topTail = lerpDp(Spacing.OVERLAY_DOCKED_SCRIM_EDGE, Spacing.OVERLAY_SCRIM_TOP_TAIL, f)
         val bottomHead = lerpDp(Spacing.OVERLAY_DOCKED_SCRIM_EDGE, Spacing.OVERLAY_SCRIM_BOTTOM_HEAD, f)
@@ -1704,11 +1757,6 @@ class ProgramOverlay(private val context: Context) {
         syncPhoneGuideBadgeDockVisibility(f)
         updateLiveActionVisibility()
         progressBar.setIdleThumbVisible(f >= 0.5f)
-        // 停靠到某侧面板旁时该侧已由面板让开挖孔；展开回全屏时按进度平滑补齐两侧安全区
-        val extraLeft = if (dockedEdge == DockEdge.LEFT) (cutoutLeft * f).roundToInt() else cutoutLeft
-        val extraRight = if (dockedEdge == DockEdge.RIGHT) (cutoutRight * f).roundToInt() else cutoutRight
-        val padL = leftPad + extraLeft
-        val padR = rightPad + extraRight
         val topP = topPad + cutoutTop
         val botP = bottomPad + cutoutBottom
         if (topBar.paddingLeft != padL || topBar.paddingTop != topP ||
@@ -2609,6 +2657,40 @@ class ProgramOverlay(private val context: Context) {
             val elapsed = nowSec - startAt
             if (elapsed !in 0L..<durationSec) return 1f
             return (elapsed.toDouble() / durationSec.toDouble()).toFloat().coerceIn(0f, 1f)
+        }
+
+        /**
+         * 计算停靠态信息浮层相对舞台左右缘的水平内边距：
+         * 优先与缩小预览视频的左右边界严格对齐，若超窄视频使可用宽低于 [minContentWidthPx]，
+         * 按比例回收到基础舞台边距，保证文案和进度条不被压扁。
+         */
+        internal fun computeDockedHorizontalPads(
+            totalWidthPx: Int,
+            panelWidthPx: Int,
+            onRight: Boolean,
+            videoLeftPx: Int,
+            videoWidthPx: Int,
+            defaultLeftPadPx: Int,
+            defaultRightPadPx: Int,
+            minContentWidthPx: Int,
+        ): Pair<Int, Int> {
+            val stageOrigin = if (onRight) 0 else panelWidthPx
+            val stageEnd = if (onRight) totalWidthPx - panelWidthPx else totalWidthPx
+            val stageW = stageEnd - stageOrigin
+            if (stageW <= 0 || videoWidthPx <= 0) return defaultLeftPadPx to defaultRightPadPx
+            val rawLeft = (videoLeftPx - stageOrigin).coerceAtLeast(defaultLeftPadPx)
+            val rawRight = (stageEnd - (videoLeftPx + videoWidthPx)).coerceAtLeast(defaultRightPadPx)
+            val extraL = (rawLeft - defaultLeftPadPx).coerceAtLeast(0)
+            val extraR = (rawRight - defaultRightPadPx).coerceAtLeast(0)
+            val extraSum = extraL + extraR
+            val maxExtraTotal = (stageW - defaultLeftPadPx - defaultRightPadPx - minContentWidthPx).coerceAtLeast(0)
+            if (extraSum <= maxExtraTotal || extraSum == 0) {
+                return rawLeft to rawRight
+            }
+            val scale = maxExtraTotal.toFloat() / extraSum.toFloat()
+            val adjL = (extraL * scale).roundToInt()
+            val adjR = (maxExtraTotal - adjL).coerceAtLeast(0)
+            return (defaultLeftPadPx + adjL) to (defaultRightPadPx + adjR)
         }
 
         /** 顶栏频道名上限：优先保住右侧画质/状态胶囊不被顶出视野，仅在极窄空间下守住最小可读宽度 */

@@ -33,6 +33,7 @@ internal object Spacing {
     const val S48 = 48
     const val S52 = 52
     const val S56 = 56
+    const val S60 = 60
     const val S72 = 72
     const val S76 = 76
     const val S80 = 80
@@ -72,22 +73,22 @@ internal object Spacing {
     const val PANEL_BOTTOM_PHONE = S4
     const val PANEL_BOTTOM_TV = S20
 
-    /** 停靠态缩小视频与停靠浮层共用水平边距：外缘（贴屏幕边）严格大于内侧（贴面板 1px 分隔线） */
+    /** 停靠态缩小视频与停靠浮层共用水平基准边距：内侧（贴面板 1px 分隔线）与外缘（贴屏幕边）对称等距，避免左右黑边偏心 */
     const val STAGE_DOCKED_INNER_PHONE = S16
     const val STAGE_DOCKED_INNER_TV = S20
-    const val STAGE_DOCKED_OUTER_PHONE = S20
-    const val STAGE_DOCKED_OUTER_TV = S24
+    const val STAGE_DOCKED_OUTER_PHONE = S16
+    const val STAGE_DOCKED_OUTER_TV = S20
 
-    /** 停靠浮层上下外边距：双端顶底严格等距（手机 12/12dp，电视 20/20dp），并与抽屉顶底基线对齐 */
-    const val OVERLAY_DOCKED_TOP_PHONE = S12
-    const val OVERLAY_DOCKED_TOP_TV = S20
+    /** 停靠浮层上下外边距：顶部抬升 4dp 与左右抽屉标签/标题栏齐平（手机 16dp，电视 24dp）；底部与抽屉底基线对齐（12/20dp） */
+    const val OVERLAY_DOCKED_TOP_PHONE = S16
+    const val OVERLAY_DOCKED_TOP_TV = S24
     const val OVERLAY_DOCKED_BOTTOM_PHONE = S12
     const val OVERLAY_DOCKED_BOTTOM_TV = S20
     const val OVERLAY_DOCKED_SCRIM_EDGE = S4
 
-    /** 停靠缩小视频上下预留区：使视频在停靠顶栏与底栏之间像素级垂直居中（手机 44/76dp，电视 56/88dp） */
-    const val STAGE_VIDEO_TOP_RESERVE_PHONE = S44
-    const val STAGE_VIDEO_TOP_RESERVE_TV = S56
+    /** 停靠缩小视频上下预留区：使视频在停靠顶栏与底栏之间保持上下均衡留白（手机 48/76dp，电视 60/88dp） */
+    const val STAGE_VIDEO_TOP_RESERVE_PHONE = S48
+    const val STAGE_VIDEO_TOP_RESERVE_TV = S60
     const val STAGE_VIDEO_BOTTOM_RESERVE_PHONE = S76
     const val STAGE_VIDEO_BOTTOM_RESERVE_TV = S88
 

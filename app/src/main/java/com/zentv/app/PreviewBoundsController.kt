@@ -254,20 +254,11 @@ internal class PreviewBoundsController(
         }
     }
 
-    private fun computePreviewRect(shrunk: Boolean): VideoRect? {
+    /** 按指定面板宽与停靠方向计算缩小预览矩形，供停靠信息浮层同步对齐视频左右边缘。 */
+    fun computeDockedRect(panelWidthPx: Int, onRight: Boolean): VideoRect? {
         val totalW = rootView.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
         val totalH = rootView.height.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels
-        if (!shrunk) {
-            return PlayerActivity.computeVideoRect(
-                screenWidth = totalW,
-                screenHeight = totalH,
-                aspectRatio = player.videoAspectRatio,
-                mode = aspectMode(),
-            )
-        }
-        val inset = panelInset()
-        val onRight = inset < 0
-        val panelW = abs(inset)
+        val panelW = abs(panelWidthPx)
         val innerPad = context.dp(
             if (isTvDevice) Spacing.STAGE_DOCKED_INNER_TV else Spacing.STAGE_DOCKED_INNER_PHONE,
         )
@@ -290,6 +281,21 @@ internal class PreviewBoundsController(
             bottomReserved = bottomReserve,
             aspectRatio = player.videoAspectRatio,
         )
+    }
+
+    private fun computePreviewRect(shrunk: Boolean): VideoRect? {
+        if (!shrunk) {
+            val totalW = rootView.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
+            val totalH = rootView.height.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels
+            return PlayerActivity.computeVideoRect(
+                screenWidth = totalW,
+                screenHeight = totalH,
+                aspectRatio = player.videoAspectRatio,
+                mode = aspectMode(),
+            )
+        }
+        val inset = panelInset()
+        return computeDockedRect(panelWidthPx = abs(inset), onRight = inset < 0)
     }
 
     private fun applyPreviewStyle(shrunk: Boolean) {

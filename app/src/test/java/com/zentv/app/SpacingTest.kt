@@ -27,6 +27,7 @@ class SpacingTest {
             "S48" to Spacing.S48,
             "S52" to Spacing.S52,
             "S56" to Spacing.S56,
+            "S60" to Spacing.S60,
             "S72" to Spacing.S72,
             "S76" to Spacing.S76,
             "S80" to Spacing.S80,
@@ -281,17 +282,33 @@ class SpacingTest {
 
     @Test
     fun splitScreenSymmetryAndSmallScreenBudgetHold() {
-        // 抽屉与停靠舞台共同区域：抽屉左右留白与停靠舞台内侧跨分隔线镜像对称，外缘安全距严格大于内侧
+        // 抽屉与停靠舞台共同区域：抽屉左右留白与停靠舞台内外两侧镜像对称等距，避免左右黑边偏心
         assertEqualTokens("phone drawer & stage inner symmetry", Spacing.PANEL_H_PHONE, Spacing.STAGE_DOCKED_INNER_PHONE)
         assertEqualTokens("TV drawer & stage inner symmetry", Spacing.PANEL_H_TV, Spacing.STAGE_DOCKED_INNER_TV)
-        assertStrictlyIncreasing("phone stage inner < outer", Spacing.STAGE_DOCKED_INNER_PHONE, Spacing.STAGE_DOCKED_OUTER_PHONE)
-        assertStrictlyIncreasing("TV stage inner < outer", Spacing.STAGE_DOCKED_INNER_TV, Spacing.STAGE_DOCKED_OUTER_TV)
+        assertEqualTokens("phone stage inner == outer", Spacing.STAGE_DOCKED_INNER_PHONE, Spacing.STAGE_DOCKED_OUTER_PHONE)
+        assertEqualTokens("TV stage inner == outer", Spacing.STAGE_DOCKED_INNER_TV, Spacing.STAGE_DOCKED_OUTER_TV)
 
-        // 跨屏顶底基线与浮层自身顶底对称对齐
-        assertEqualTokens("phone overlay top vs bottom", Spacing.OVERLAY_DOCKED_TOP_PHONE, Spacing.OVERLAY_DOCKED_BOTTOM_PHONE)
-        assertEqualTokens("TV overlay top vs bottom", Spacing.OVERLAY_DOCKED_TOP_TV, Spacing.OVERLAY_DOCKED_BOTTOM_TV)
-        assertEqualTokens("phone docked top baseline", Spacing.PANEL_TOP_PHONE, Spacing.OVERLAY_DOCKED_TOP_PHONE)
-        assertEqualTokens("TV docked top baseline", Spacing.PANEL_TOP_TV, Spacing.OVERLAY_DOCKED_TOP_TV)
+        // 跨屏顶底基线：停靠顶栏对齐抽屉标签/标题栏（含子视图 4dp 顶内边距），底栏对齐抽屉底基线
+        assertEqualTokens(
+            "phone docked top aligns with drawer tab",
+            Spacing.OVERLAY_DOCKED_TOP_PHONE,
+            sum(Spacing.PANEL_TOP_PHONE, Spacing.TAB_TOP_PAD_PHONE),
+        )
+        assertEqualTokens(
+            "phone docked top aligns with guide header",
+            Spacing.OVERLAY_DOCKED_TOP_PHONE,
+            sum(Spacing.PANEL_TOP_PHONE, Spacing.GUIDE_HEADER_ACTION_V_PAD),
+        )
+        assertEqualTokens(
+            "TV docked top aligns with drawer tab",
+            Spacing.OVERLAY_DOCKED_TOP_TV,
+            sum(Spacing.PANEL_TOP_TV, Spacing.TAB_TOP_PAD_TV),
+        )
+        assertEqualTokens(
+            "TV docked top aligns with guide header",
+            Spacing.OVERLAY_DOCKED_TOP_TV,
+            sum(Spacing.PANEL_TOP_TV, Spacing.GUIDE_HEADER_TOP_TV),
+        )
         assertEqualTokens(
             "phone docked bottom baseline",
             Spacing.OVERLAY_DOCKED_BOTTOM_PHONE,
