@@ -260,9 +260,11 @@ internal class ThemePalette(
     val hudTrack: Int,
     val hudTextShadow: Int,
     val badgeFullFill: Int,
+    val badgeFullStroke: Int,
+    val badgeFullText: Int,
     val badgeDockedFill: Int,
-    val badgeStroke: Int,
-    val badgeText: Int,
+    val badgeDockedStroke: Int,
+    val badgeDockedText: Int,
     val trackDocked: Int,
     val trackFull: Int,
 ) {
@@ -273,6 +275,7 @@ internal class ThemePalette(
 
         private val ON_DARK_MEDIA_BRAND = Oklch.color(0.670f, 0.208f, BRAND_HUE)
         private val BRAND_GHOST_FULLSCREEN = Oklch.withAlpha(ON_DARK_MEDIA_BRAND, 0.35f)
+        private val TINT_LIGHT = Oklch.color(0.970f, 0.003f, COOL_NEUTRAL_HUE)
         private val SHRUNK_COVER_BG = Oklch.color(0.205f, 0.006f, COOL_NEUTRAL_HUE)
         private val COVER_SUBTITLE = Oklch.color(0.775f, 0.005f, COOL_NEUTRAL_HUE)
         private const val BLACK = 0xFF000000.toInt()
@@ -282,11 +285,12 @@ internal class ThemePalette(
         val DARK: ThemePalette = run {
             val brand = ON_DARK_MEDIA_BRAND
             val textFocused = Oklch.color(0.990f, 0.002f, COOL_NEUTRAL_HUE)
-            val tintLight = Oklch.color(0.970f, 0.003f, COOL_NEUTRAL_HUE)
-            val tvFocusTop = Oklch.withAlpha(tintLight, 0.145f)
-            val tvFocusBottom = Oklch.withAlpha(tintLight, 0.055f)
-            val tvFocusStrokeTop = Oklch.withAlpha(tintLight, 0.28f)
-            val tvFocusStrokeBottom = Oklch.withAlpha(tintLight, 0.07f)
+            val tvFocusTop = Oklch.withAlpha(TINT_LIGHT, 0.145f)
+            val tvFocusBottom = Oklch.withAlpha(TINT_LIGHT, 0.055f)
+            val tvFocusStrokeTop = Oklch.withAlpha(TINT_LIGHT, 0.28f)
+            val tvFocusStrokeBottom = Oklch.withAlpha(TINT_LIGHT, 0.07f)
+            val badgeStroke = Oklch.withAlpha(TINT_LIGHT, 0.15f)
+            val badgeText = Oklch.color(0.925f, 0.003f, COOL_NEUTRAL_HUE)
             ThemePalette(
                 isLight = false,
                 brand = brand,
@@ -326,15 +330,17 @@ internal class ThemePalette(
                 dayArrowDisabled = Oklch.withAlpha(textFocused, 0.22f),
                 hudPillTop = Oklch.color(0.285f, 0.008f, COOL_NEUTRAL_HUE, alpha = 0.82f),
                 hudPillBottom = Oklch.color(0.225f, 0.007f, COOL_NEUTRAL_HUE, alpha = 0.88f),
-                hudPillStroke = Oklch.withAlpha(tintLight, 0.19f),
+                hudPillStroke = Oklch.withAlpha(TINT_LIGHT, 0.19f),
                 hudText = Oklch.color(0.975f, 0.002f, COOL_NEUTRAL_HUE),
                 hudMutedText = Oklch.color(0.750f, 0.005f, COOL_NEUTRAL_HUE),
-                hudTrack = Oklch.withAlpha(tintLight, 0.18f),
+                hudTrack = Oklch.withAlpha(TINT_LIGHT, 0.18f),
                 hudTextShadow = 0x59000000,
                 badgeFullFill = Oklch.color(0.175f, 0.006f, COOL_NEUTRAL_HUE, alpha = 0.76f),
+                badgeFullStroke = badgeStroke,
+                badgeFullText = badgeText,
                 badgeDockedFill = Oklch.color(0.245f, 0.007f, COOL_NEUTRAL_HUE),
-                badgeStroke = Oklch.withAlpha(tintLight, 0.15f),
-                badgeText = Oklch.color(0.925f, 0.003f, COOL_NEUTRAL_HUE),
+                badgeDockedStroke = badgeStroke,
+                badgeDockedText = badgeText,
                 trackDocked = Oklch.color(0.285f, 0.007f, COOL_NEUTRAL_HUE),
                 trackFull = TRACK_FULL,
             )
@@ -388,10 +394,12 @@ internal class ThemePalette(
                 hudMutedText = Oklch.color(0.405f, 0.008f, COOL_NEUTRAL_HUE),
                 hudTrack = Oklch.withAlpha(tintInk, 0.22f),
                 hudTextShadow = TRANSPARENT,
-                badgeFullFill = Oklch.color(0.985f, 0.003f, WARM_PAPER_HUE, alpha = 0.90f),
-                badgeDockedFill = Oklch.color(1.0f, 0f, 0f),
-                badgeStroke = Oklch.withAlpha(tintInk, 0.24f),
-                badgeText = Oklch.color(0.195f, 0.007f, COOL_NEUTRAL_HUE),
+                badgeFullFill = Oklch.color(0.975f, 0.003f, WARM_PAPER_HUE, alpha = 0.66f),
+                badgeFullStroke = Oklch.withAlpha(TINT_LIGHT, 0.30f),
+                badgeFullText = Oklch.color(0.240f, 0.007f, COOL_NEUTRAL_HUE),
+                badgeDockedFill = Oklch.color(0.962f, 0.004f, WARM_PAPER_HUE),
+                badgeDockedStroke = Oklch.withAlpha(tintInk, 0.11f),
+                badgeDockedText = Oklch.color(0.320f, 0.008f, COOL_NEUTRAL_HUE),
                 trackDocked = Oklch.color(0.750f, 0.008f, WARM_PAPER_HUE),
                 trackFull = TRACK_FULL,
             )

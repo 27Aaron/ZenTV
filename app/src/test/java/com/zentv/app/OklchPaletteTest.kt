@@ -119,7 +119,18 @@ class OklchPaletteTest {
             assertContrastAtLeast("$tag textPrimary on stage", palette.textPrimary, palette.stageBg, 13.0)
             assertContrastAtLeast("$tag textSecondary on stage", palette.textSecondary, palette.stageBg, 7.0)
             assertContrastAtLeast("$tag textMuted on stage", palette.textMuted, palette.stageBg, 5.0)
-            assertContrastAtLeast("$tag badgeText on badgeDockedFill", palette.badgeText, palette.badgeDockedFill, 11.0)
+            assertContrastAtLeast(
+                "$tag badgeDockedText on badgeDockedFill",
+                palette.badgeDockedText,
+                palette.badgeDockedFill,
+                10.5,
+            )
+            assertContrastAtLeast(
+                "$tag badgeFullText on badgeFullFill",
+                palette.badgeFullText,
+                palette.badgeFullFill or -0x1000000,
+                12.0,
+            )
             assertContrastAtLeast(
                 "$tag hudText on hudPillBottom",
                 palette.hudText,
@@ -127,6 +138,17 @@ class OklchPaletteTest {
                 11.0,
             )
         }
+
+        // 浅色胶囊在全屏与停靠下保持浅白质感，同时全屏半透柔和不过曝、停靠比纯白焦点卡更克制
+        assertTrue(
+            "LIGHT badgeFullFill should stay light",
+            Oklch.fromArgb(light.badgeFullFill).l > 0.90f,
+        )
+        assertTrue(
+            "LIGHT badgeFullFill should be softer translucent than opaque white",
+            ((light.badgeFullFill ushr 24) and 0xFF) in 0x90..0xC0,
+        )
+        assertContrastAtLeast("DARK badgeDockedText on badgeDockedFill", dark.badgeDockedText, dark.badgeDockedFill, 11.0)
 
         // 浅色主题高对比度与表面层次专项防退化：确保长辈远距清晰、选中卡/徽标/进度槽均不发虚
         assertContrastAtLeast("LIGHT textPrimary on drawer", light.textPrimary, light.drawerBg, 14.0)
@@ -140,13 +162,22 @@ class OklchPaletteTest {
         assertContrastAtLeast("LIGHT brand on stage", light.brand, light.stageBg, 5.0)
         assertContrastAtLeast("LIGHT brand on tvFocusTop", light.brand, light.tvFocusTop, 6.0)
         assertContrastAtLeast("LIGHT brand on phonePlayingTop", light.brand, light.phonePlayingTop, 6.0)
-        assertContrastAtLeast("LIGHT badgeText on badgeDockedFill", light.badgeText, light.badgeDockedFill, 15.0)
+        assertContrastAtLeast("LIGHT badgeDockedText on badgeDockedFill", light.badgeDockedText, light.badgeDockedFill, 10.5)
         assertContrastAtLeast("LIGHT starOutline on drawer", light.starOutline, light.drawerBg, 5.5)
-        // 浅色表面分离度：纯白焦点/播放卡相对抽屉底、纯白徽标相对舞台底、停靠进度槽相对舞台底均须明确可辨
+        // 浅色表面分离度：纯白焦点/播放卡相对抽屉底、柔白徽标相对舞台底、停靠进度槽相对舞台底均须明确可辨
         assertEquals("LIGHT tvFocusTop should be opaque", 0xFF, (light.tvFocusTop ushr 24) and 0xFF)
         assertEquals("LIGHT phonePlayingTop should be opaque", 0xFF, (light.phonePlayingTop ushr 24) and 0xFF)
         assertContrastAtLeast("LIGHT tvFocusTop vs drawerBg", light.tvFocusTop, light.drawerBg, 1.12)
-        assertContrastAtLeast("LIGHT badgeDockedFill vs stageBg", light.badgeDockedFill, light.stageBg, 1.25)
+        assertTrue(
+            "LIGHT badgeDockedFill should sit between stageBg and pure-white focus card",
+            Oklch.fromArgb(light.badgeDockedFill).l in
+                (Oklch.fromArgb(light.stageBg).l + 0.03f)..(Oklch.fromArgb(light.tvFocusTop).l - 0.02f),
+        )
+        assertContrastAtLeast("LIGHT badgeDockedFill vs stageBg", light.badgeDockedFill, light.stageBg, 1.14)
+        assertTrue(
+            "LIGHT badgeDockedText should be calmer than textPrimary",
+            Oklch.fromArgb(light.badgeDockedText).l > Oklch.fromArgb(light.textPrimary).l,
+        )
         assertContrastAtLeast("LIGHT trackDocked vs stageBg", light.trackDocked, light.stageBg, 1.65)
     }
 

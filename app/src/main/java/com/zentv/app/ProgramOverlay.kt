@@ -79,14 +79,21 @@ class ProgramOverlay(private val context: Context) {
     private val qualityBadgeBackground = createBadgeBackground()
     private val statusBadgeBackground = createBadgeBackground()
     private val liveActionBackground = createBadgeBackground()
+    private val statusDotBackground = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(OklchTheme.palette.brand)
+    }
     private var lastBadgeFill: Int = OklchTheme.palette.badgeFullFill
+    private var lastBadgeStroke: Int = OklchTheme.palette.badgeFullStroke
+    private var lastBadgeText: Int = OklchTheme.palette.badgeFullText
+    private var lastBadgeAccent: Int = OklchTheme.palette.brand
     private var lastOverlayShadowColor: Int = Int.MIN_VALUE
     private val nextTagColorSpan = DynamicColorSpan(FULLSCREEN_MUTED)
 
     private fun createBadgeBackground(): ContinuousRoundedDrawable {
         val palette = OklchTheme.palette
         return roundedFill(palette.badgeFullFill, context.dp(BADGE_RADIUS_DP).toFloat()).apply {
-            setStroke(1, palette.badgeStroke)
+            setStroke(1, palette.badgeFullStroke)
         }
     }
     private val root: FrameLayout = FrameLayout(context).apply {
@@ -114,20 +121,17 @@ class ProgramOverlay(private val context: Context) {
         // 中文字体 ascent 顶留白大于底留白，按实测字面中心上提微调，与右侧几何居中的画质胶囊严格同轴
         translationY = -cjkInkCenterOffsetPx()
     }
-    private val qualityBadgeView: TextView = context.singleLineText(badgeTextSp, OklchTheme.palette.badgeText).apply {
+    private val qualityBadgeView: TextView = context.singleLineText(badgeTextSp, OklchTheme.palette.badgeFullText).apply {
         gravity = Gravity.CENTER
         setPadding(context.dp(Spacing.BADGE_H_PAD), 0, context.dp(Spacing.BADGE_H_PAD), 0)
         background = qualityBadgeBackground
         visibility = View.GONE
     }
     private val statusDotView: View = View(context).apply {
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(OklchTheme.palette.brand)
-        }
+        background = statusDotBackground
         visibility = View.GONE
     }
-    private val statusLabelView: TextView = context.singleLineText(badgeTextSp, OklchTheme.palette.badgeText).apply {
+    private val statusLabelView: TextView = context.singleLineText(badgeTextSp, OklchTheme.palette.badgeFullText).apply {
         gravity = Gravity.CENTER
     }
     private val statusBadgeView: LinearLayout = LinearLayout(context).apply {
@@ -614,7 +618,7 @@ class ProgramOverlay(private val context: Context) {
 
         liveActionView = context.singleLineText(
             if (isTvDevice) LIVE_HINT_TV_SP else badgeTextSp,
-            if (isTvDevice) FULLSCREEN_MUTED else OklchTheme.palette.badgeText,
+            if (isTvDevice) FULLSCREEN_MUTED else OklchTheme.palette.badgeFullText,
         ).apply {
             text = if (isTvDevice) LIVE_HINT_TV else LIVE_ACTION_TOUCH
             gravity = Gravity.CENTER
@@ -1235,16 +1239,13 @@ class ProgramOverlay(private val context: Context) {
 
     /** 主题切换后就地刷新徽标、停靠文字、时钟描边与进度条配色，零重建 */
     internal fun applyTheme(palette: ThemePalette) {
-        qualityBadgeBackground.setStroke(1, palette.badgeStroke)
-        statusBadgeBackground.setStroke(1, palette.badgeStroke)
-        liveActionBackground.setStroke(1, palette.badgeStroke)
-        (statusDotView.background as? GradientDrawable)?.setColor(palette.brand)
-        qualityBadgeView.setTextColor(palette.badgeText)
-        if (!isTvDevice) liveActionView.setTextColor(palette.badgeText)
         lastBadgeFill = Int.MIN_VALUE
+        lastBadgeStroke = Int.MIN_VALUE
+        lastBadgeText = Int.MIN_VALUE
+        lastBadgeAccent = Int.MIN_VALUE
         lastOverlayShadowColor = Int.MIN_VALUE
+        applyLayoutDensity(dockFraction, palette)
         renderStatusBadge()
-        applyLayoutDensity(dockFraction)
     }
 
     /**
@@ -1737,7 +1738,10 @@ class ProgramOverlay(private val context: Context) {
     /**
      * @param fraction 0 = 停靠（贴右侧、不要遮罩），1 = 全屏铺满；中间值用于停靠和归位的过渡。
      */
-    private fun applyLayoutDensity(fraction: Float) {
+    private fun applyLayoutDensity(
+        fraction: Float,
+        palette: ThemePalette = OklchTheme.palette,
+    ) {
         val f = fraction.coerceIn(0f, 1f)
         dockFraction = f
         val fullHDp = if (isTvDevice) Spacing.OVERLAY_FULL_H_TV else Spacing.OVERLAY_FULL_H_PHONE
@@ -1773,13 +1777,32 @@ class ProgramOverlay(private val context: Context) {
         // 始终保留遮罩对象只调 alpha，避免停靠/归位首尾帧反复切换 background 造成闪动
         dockScrimAlpha = (f * 255f).roundToInt()
         applyInfoAlpha(infoAlpha)
-        val palette = OklchTheme.palette
         val badgeFill = Oklch.lerp(palette.badgeDockedFill, palette.badgeFullFill, f)
         if (badgeFill != lastBadgeFill) {
             lastBadgeFill = badgeFill
             qualityBadgeBackground.setColor(badgeFill)
             statusBadgeBackground.setColor(badgeFill)
             liveActionBackground.setColor(badgeFill)
+        }
+        val badgeStroke = Oklch.lerp(palette.badgeDockedStroke, palette.badgeFullStroke, f)
+        if (badgeStroke != lastBadgeStroke) {
+            lastBadgeStroke = badgeStroke
+            qualityBadgeBackground.setStroke(1, badgeStroke)
+            statusBadgeBackground.setStroke(1, badgeStroke)
+            liveActionBackground.setStroke(1, badgeStroke)
+        }
+        val badgeText = Oklch.lerp(palette.badgeDockedText, palette.badgeFullText, f)
+        if (badgeText != lastBadgeText) {
+            lastBadgeText = badgeText
+            qualityBadgeView.setTextColor(badgeText)
+            if (!isTvDevice) liveActionView.setTextColor(badgeText)
+            if (loadingHint.isNullOrEmpty()) statusLabelView.setTextColor(badgeText)
+        }
+        val badgeAccent = palette.brand
+        if (badgeAccent != lastBadgeAccent) {
+            lastBadgeAccent = badgeAccent
+            statusDotBackground.setColor(badgeAccent)
+            if (!loadingHint.isNullOrEmpty()) statusLabelView.setTextColor(badgeAccent)
         }
         progressBar.setTrackColor(Oklch.lerp(palette.trackDocked, palette.trackFull, f))
         progressBar.setAccentColors(
@@ -1918,11 +1941,10 @@ class ProgramOverlay(private val context: Context) {
     }
 
     private fun renderStatusBadge() {
-        val palette = OklchTheme.palette
         val hint = loadingHint
         if (!hint.isNullOrEmpty()) {
             statusDotView.visibility = View.GONE
-            statusLabelView.setTextColor(palette.brand)
+            statusLabelView.setTextColor(lastBadgeAccent)
             statusLabelView.text = hint
             statusBadgeView.visibility = View.VISIBLE
             startStatusPulse()
@@ -1930,14 +1952,14 @@ class ProgramOverlay(private val context: Context) {
             // 回看标签与画质标签同高、同圆角、同底色，仅靠红点区分状态，常驻不呼吸
             stopStatusPulse()
             statusDotView.visibility = View.VISIBLE
-            statusLabelView.setTextColor(palette.badgeText)
+            statusLabelView.setTextColor(lastBadgeText)
             statusLabelView.text = CATCHUP_BADGE_TEXT
             statusBadgeView.visibility = View.VISIBLE
         } else if (canShowPhoneGuideBadge()) {
             // 手机可回看频道直播态复用同一胶囊展示「节目单」入口，进回看后原位切为「● 回看中」；停靠态随「☰」自动淡隐
             stopStatusPulse()
             statusDotView.visibility = View.GONE
-            statusLabelView.setTextColor(palette.badgeText)
+            statusLabelView.setTextColor(lastBadgeText)
             statusLabelView.text = GUIDE_BADGE_TEXT
             syncPhoneGuideBadgeDockVisibility(dockFraction)
         } else {
