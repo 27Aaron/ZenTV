@@ -233,16 +233,6 @@ internal fun TextView.lockCjkSingleLineMinHeight(reserveBold: Boolean = false): 
     return h
 }
 
-internal fun Context.panelSectionHeader(
-    hPadDp: Int,
-    topPadDp: Int,
-    bottomPadDp: Int,
-    includePad: Boolean = false,
-): TextView = singleLineText(13f, OklchTheme.palette.textSection, includePad = includePad).apply {
-    letterSpacing = 0.04f
-    setPadding(dp(hPadDp), dp(topPadDp), dp(hPadDp), dp(bottomPadDp))
-}
-
 internal fun Context.panelTipText(
     hPadDp: Int,
     topPadDp: Int,

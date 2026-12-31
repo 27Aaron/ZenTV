@@ -151,18 +151,19 @@ internal class CatchupPanel(
         lockCjkSingleLineMinHeight()
     }
 
-    private val dayPrevArrow = createDayArrow("◀", delta = -1)
+    private val dayPrevArrow = createDayArrow(KubaiIcons.CHEVRON_LEFT, delta = -1)
 
-    private val dayNextArrow = createDayArrow("▶", delta = 1)
+    private val dayNextArrow = createDayArrow(KubaiIcons.CHEVRON_RIGHT, delta = 1)
 
-    /** 双端常驻在列表顶部的当前日期栏：清晰标出具体哪天，并在右侧以亮暗箭头提示/触控切换方向 */
+    /** 双端常驻在列表顶部的当前日期栏：清晰标出具体哪天，并在右侧以亮暗圆润箭头提示/触控切换方向 */
     private val dayBar = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
+        clipChildren = false
         visibility = View.GONE
         if (selectOnTap) {
-            // 手机端左右箭头自带 8dp 水平热区内边距，右侧 padding 归零使「▶」视觉右缘精准对齐下方行内边距
+            // 手机端左右箭头自带 8dp 水平热区内边距，右侧 padding 归零使右箭头视觉右缘精准对齐下方行内边距
             setPadding(
                 context.dp(Spacing.GUIDE_ROW_H_PAD),
                 0,
@@ -177,24 +178,32 @@ internal class CatchupPanel(
                 context.dp(Spacing.GUIDE_DAY_BAR_BOTTOM_TV),
             )
         }
+        val arrowSize = dayArrowBoxWidthPx()
+        val arrowHeight = dayArrowBoxHeightPx()
         addView(dayLabelView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(
             dayPrevArrow,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            LinearLayout.LayoutParams(arrowSize, arrowHeight).apply {
                 if (!selectOnTap) marginStart = context.dp(Spacing.GUIDE_DAY_LABEL_TO_ARROWS_TV)
             },
         )
         addView(
             dayNextArrow,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            LinearLayout.LayoutParams(arrowSize, arrowHeight).apply {
                 if (!selectOnTap) marginStart = context.dp(Spacing.GUIDE_DAY_ARROW_GAP_TV)
             },
         )
     }
 
-    private fun createDayArrow(glyph: String, delta: Int): TextView =
-        context.singleLineText(DAY_ARROW_SP, OklchTheme.palette.dayArrowDisabled).apply {
-            text = glyph
+    private fun dayArrowBoxWidthPx(): Int =
+        context.dp(DAY_ARROW_ICON_DP) + if (selectOnTap) context.dp(Spacing.GUIDE_ROW_H_PAD) * 2 else 0
+
+    private fun dayArrowBoxHeightPx(): Int =
+        context.dp(DAY_ARROW_ICON_DP) + if (selectOnTap) context.dp(Spacing.GUIDE_DAY_ARROW_V_PAD_PHONE) * 2 else 0
+
+    private fun createDayArrow(spec: KubaiIconSpec, delta: Int): KubaiIconView =
+        KubaiIconView(context, spec, strokeUnits = 2.2f).apply {
+            setColor(OklchTheme.palette.dayArrowDisabled)
             isFocusable = false
             if (selectOnTap) {
                 setPadding(
@@ -257,11 +266,39 @@ internal class CatchupPanel(
         }
     }
 
+    private val tipIcon = KubaiIconView(context, KubaiIcons.CALENDAR_DAYS, strokeUnits = 1.6f).apply {
+        setColor(OklchTheme.palette.textMuted)
+    }
+
     private val tipView = context.panelTipText(
-        Spacing.GUIDE_ROW_H_PAD,
-        Spacing.GUIDE_TIP_TOP_PAD,
-        Spacing.GUIDE_TIP_BOTTOM_PAD,
+        Spacing.S0,
+        Spacing.S0,
+        Spacing.S0,
     ).apply {
+        gravity = Gravity.CENTER
+    }
+
+    private val tipContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        clipChildren = false
+        setPadding(
+            context.dp(Spacing.EMPTY_STATE_H_PAD),
+            context.dp(Spacing.GUIDE_TIP_TOP_PAD),
+            context.dp(Spacing.EMPTY_STATE_H_PAD),
+            context.dp(Spacing.GUIDE_TIP_BOTTOM_PAD),
+        )
+        val iconSize = context.dp(GUIDE_TIP_ICON_DP)
+        addView(
+            tipIcon,
+            LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                bottomMargin = context.dp(Spacing.EMPTY_STATE_ICON_GAP)
+            },
+        )
+        addView(
+            tipView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
         visibility = View.GONE
     }
 
@@ -340,8 +377,12 @@ internal class CatchupPanel(
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         addView(
-            tipView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            tipContainer,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ),
         )
     }
 
@@ -544,6 +585,7 @@ internal class CatchupPanel(
         if (!visible) {
             pendingScrollMode = null
             cancelDayFlipAnimations()
+            tipIcon.stopAnimation()
         }
         syncVisiblePlayingBars()
     }
@@ -564,6 +606,7 @@ internal class CatchupPanel(
         headerTitleView.setTextColor(palette.textSection)
         headerLiveAction?.setTextColor(palette.brand)
         dayLabelView.setTextColor(palette.textOption)
+        tipIcon.setColor(palette.textMuted)
         tipView.setTextColor(palette.textMuted)
         syncDayBar(animateDelta = 0)
         for (i in 0 until listView.childCount) {
@@ -578,6 +621,7 @@ internal class CatchupPanel(
         isVisible = false
         root.visibility = View.GONE
         cancelDayFlipAnimations()
+        tipIcon.stopAnimation()
         for (i in 0 until listView.childCount) {
             val child = listView.getChildAt(i)
             if (selectOnTap) {
@@ -605,9 +649,11 @@ internal class CatchupPanel(
         dayLabelView.translationX = 0f
         dayLabelView.alpha = 1f
         dayPrevArrow.animate().cancel()
+        dayPrevArrow.stopAnimation()
         dayPrevArrow.scaleX = 1f
         dayPrevArrow.scaleY = 1f
         dayNextArrow.animate().cancel()
+        dayNextArrow.stopAnimation()
         dayNextArrow.scaleX = 1f
         dayNextArrow.scaleY = 1f
     }
@@ -632,16 +678,19 @@ internal class CatchupPanel(
     /** 打开页面还没数据时 */
     fun showLoading(channelName: String) {
         bindHeader(channelName, inCatchup = false)
-        showTip("正在获取节目单…")
+        showTip("正在获取节目单…", KubaiIcons.CALENDAR_DAYS)
     }
 
     /** 节目单取不到，或者这个频道根本不支持回看；[message] 可以换成更具体的一句话 */
     fun showUnavailable(channelName: String, unsupported: Boolean, message: String? = null) {
         bindHeader(channelName, inCatchup = false, catchupSupported = !unsupported)
-        showTip(message ?: if (unsupported) "该频道暂不支持回看" else "节目单加载失败，请稍后再试")
+        showTip(
+            text = message ?: if (unsupported) "该频道暂不支持回看" else "节目单加载失败，请稍后再试",
+            icon = if (unsupported) KubaiIcons.CALENDAR_X else KubaiIcons.CIRCLE_ALERT,
+        )
     }
 
-    private fun showTip(text: String) {
+    private fun showTip(text: String, icon: KubaiIconSpec) {
         boundPid = null
         boundGuide = null
         hasLiveRow = false
@@ -655,7 +704,9 @@ internal class CatchupPanel(
         }
         listView.visibility = View.GONE
         tipView.text = text
-        tipView.visibility = View.VISIBLE
+        tipIcon.setIcon(icon)
+        tipContainer.visibility = View.VISIBLE
+        if (isVisible) tipIcon.play()
     }
 
     /**
@@ -755,7 +806,8 @@ internal class CatchupPanel(
         focusedIndex = rowIdx
         syncDayBar(animateDelta = 0)
 
-        tipView.visibility = View.GONE
+        tipIcon.stopAnimation()
+        tipContainer.visibility = View.GONE
         listView.visibility = View.VISIBLE
         listAdapter.notifyDataSetChanged()
         if (wasEmpty || scrollToFocus || !selectOnTap) {
@@ -920,8 +972,8 @@ internal class CatchupPanel(
         val palette = OklchTheme.palette
         val hasPrev = findAdjacentPlayableDayIndex(-1) >= 0
         val hasNext = findAdjacentPlayableDayIndex(1) >= 0
-        dayPrevArrow.setTextColor(if (hasPrev) palette.dayArrowEnabled else palette.dayArrowDisabled)
-        dayNextArrow.setTextColor(if (hasNext) palette.dayArrowEnabled else palette.dayArrowDisabled)
+        dayPrevArrow.setColor(if (hasPrev) palette.dayArrowEnabled else palette.dayArrowDisabled)
+        dayNextArrow.setColor(if (hasNext) palette.dayArrowEnabled else palette.dayArrowDisabled)
         if (selectOnTap) {
             dayPrevArrow.isClickable = hasPrev
             dayNextArrow.isClickable = hasNext
@@ -951,15 +1003,7 @@ internal class CatchupPanel(
             .setInterpolator(Motion.FLUID_OUT)
             .start()
         val arrow = if (delta < 0) dayPrevArrow else dayNextArrow
-        arrow.animate().cancel()
-        arrow.scaleX = DAY_ARROW_PULSE_SCALE
-        arrow.scaleY = DAY_ARROW_PULSE_SCALE
-        arrow.animate()
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(DAY_FLIP_MS)
-            .setInterpolator(Motion.FLUID_SPRING)
-            .start()
+        arrow.play()
     }
 
     private fun animateDayFlip(delta: Int) {
@@ -1334,7 +1378,8 @@ internal class CatchupPanel(
         private const val DAY_FLIP_START_ALPHA = 0.65f
         private const val DAY_FLIP_MS = 180L
         private const val DAY_SWIPE_SNAP_BACK_MS = 160L
-        private const val DAY_ARROW_PULSE_SCALE = 1.22f
+        private const val DAY_ARROW_ICON_DP = 14
+        private const val GUIDE_TIP_ICON_DP = 36
         private const val DAY_SWIPE_DOMINANCE = 1.15f
         private const val DAY_SWIPE_COMMIT_FRACTION = 0.2f
         private const val DAY_SWIPE_FLING_VELOCITY_DP = 320f
@@ -1349,7 +1394,6 @@ internal class CatchupPanel(
         private const val TV_DAY_BAR_TEXT_SP = 15f
         private const val PHONE_DAY_BAR_TEXT_SP = 14f
         private const val COMPACT_DAY_BAR_TEXT_SP = 13f
-        private const val DAY_ARROW_SP = 11.5f
         private const val TIME_TEXT_SP = 13f
         private const val TV_TIME_TEXT_SP = 14f
         private const val COMPACT_TIME_TEXT_SP = 12f

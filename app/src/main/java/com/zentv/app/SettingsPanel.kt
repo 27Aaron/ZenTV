@@ -68,8 +68,15 @@ internal class SettingsPanel(
 ) {
     private class Section(
         val title: String,
+        val icon: KubaiIconSpec,
         val entries: List<SettingsEntry>,
         val emptyText: String? = null,
+    )
+
+    private class SectionHeader(
+        val root: LinearLayout,
+        val icon: KubaiIconView,
+        val label: TextView,
     )
 
     private class OptionCell(
@@ -163,7 +170,9 @@ internal class SettingsPanel(
 
     private val cells = ArrayList<OptionCell>()
     private val cellPool = ArrayList<OptionCell>()
-    private val rowHeaders = ArrayList<TextView?>()
+    private val rowHeaders = ArrayList<View?>()
+    private val sectionHeaders = ArrayList<SectionHeader>()
+    private val entrySectionIndices = ArrayList<Int>()
     private val tipViews = ArrayList<TextView>()
     private val rowContainers = ArrayList<View>()
     private var updateCell: OptionCell? = null
@@ -310,6 +319,7 @@ internal class SettingsPanel(
             pendingTvScrollOnLayout = false
             if (!isVisible) return
             isVisible = false
+            stopHeaderIconAnimations()
             root.visibility = View.GONE
             return
         }
@@ -342,6 +352,7 @@ internal class SettingsPanel(
             if (delta > 0) {
                 setCursorOnTab(false)
                 updateCellStates(animateCursor = true)
+                playSectionIconForEntry(focusedIndex)
                 scrollOrPostToFocused(direction = 0, smooth = true)
             }
             return
@@ -422,6 +433,7 @@ internal class SettingsPanel(
         if (entry is SettingsEntry.Update) {
             root.hapticConfirm()
             tvFocusPill?.pulseConfirm()
+            playSectionIconForEntry(entries.indexOf(entry))
             updateCellStates(animateCursor = true)
             onSelected(entry)
             return
@@ -433,16 +445,22 @@ internal class SettingsPanel(
         markActive(entry)
         root.hapticConfirm()
         tvFocusPill?.pulseConfirm()
+        playSectionIconForEntry(entries.indexOf(entry))
         updateCellStates(animateCursor = true)
         onSelected(entry)
     }
 
     private fun setFocus(index: Int, direction: Int = 0) {
         if (index == focusedIndex && !cursorOnTab) return
+        val prevSection = if (cursorOnTab) -1 else entrySectionIndices.getOrNull(focusedIndex) ?: -1
         focusedIndex = index
         focusedEntry = entries[index]
         setCursorOnTab(false)
         updateCellStates(animateCursor = true)
+        val nextSection = entrySectionIndices.getOrNull(index) ?: -1
+        if (nextSection != prevSection && nextSection >= 0) {
+            sectionHeaders.getOrNull(nextSection)?.icon?.play()
+        }
         scrollOrPostToFocused(direction = direction, smooth = true)
     }
 
@@ -478,22 +496,27 @@ internal class SettingsPanel(
         sections = buildList {
             add(
                 Section(
-                    "画质",
-                    qualityEntries,
+                    title = "画质",
+                    icon = KubaiIcons.HD,
+                    entries = qualityEntries,
                     emptyText = if (qualityEntries.isEmpty()) "暂无可选画质" else null,
                 ),
             )
-            add(Section("解码方式", DECODER_OPTIONS.map { (m, l) -> SettingsEntry.Decoder(m, l) }))
-            add(Section("画面比例", ASPECT_OPTIONS.map { (m, l) -> SettingsEntry.Aspect(m, l) }))
-            add(Section("主题配色", THEME_OPTIONS.map { (m, l) -> SettingsEntry.Theme(m, l) }))
-            add(Section("时间显示", CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
-            add(Section("网速显示", NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
+            add(Section("解码方式", KubaiIcons.CPU, DECODER_OPTIONS.map { (m, l) -> SettingsEntry.Decoder(m, l) }))
+            add(Section("画面比例", KubaiIcons.ASPECT_RATIO, ASPECT_OPTIONS.map { (m, l) -> SettingsEntry.Aspect(m, l) }))
+            add(Section("主题配色", KubaiIcons.CONTRAST, THEME_OPTIONS.map { (m, l) -> SettingsEntry.Theme(m, l) }))
+            add(Section("时间显示", KubaiIcons.CLOCK, CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
+            add(Section("网速显示", KubaiIcons.GAUGE, NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
             if (showAutoStart) {
-                add(Section("开机自启", AUTO_START_OPTIONS.map { (m, l) -> SettingsEntry.AutoStart(m, l) }))
+                add(Section("开机自启", KubaiIcons.POWER, AUTO_START_OPTIONS.map { (m, l) -> SettingsEntry.AutoStart(m, l) }))
             }
-            add(Section("版本更新", listOf(SettingsEntry.Update)))
+            add(Section("版本更新", KubaiIcons.DOWNLOAD, listOf(SettingsEntry.Update)))
         }
         entries = sections.flatMap { it.entries }
+        entrySectionIndices.clear()
+        for ((sectionIndex, section) in sections.withIndex()) {
+            repeat(section.entries.size) { entrySectionIndices.add(sectionIndex) }
+        }
         rows = buildList {
             var base = 0
             for (section in sections) {
@@ -565,19 +588,50 @@ internal class SettingsPanel(
             Spacing.SETTINGS_HEADER_TO_ROW_PHONE
         }
         val headerHPadDp = headerHorizontalPaddingDp()
+        val headerIconPx = context.dp(if (isTvDevice) TV_SECTION_ICON_DP else PHONE_SECTION_ICON_DP)
+        val headerIconGapPx = context.dp(Spacing.SETTINGS_HEADER_ICON_GAP)
+        val palette = OklchTheme.palette
         for ((sectionIndex, section) in sections.withIndex()) {
-            val headerView = context.panelSectionHeader(
-                headerHPadDp,
-                if (sectionIndex == 0) Spacing.SETTINGS_FIRST_SECTION_TOP else sectionTopDp,
-                sectionBottomDp,
+            val topPadDp = if (sectionIndex == 0) Spacing.SETTINGS_FIRST_SECTION_TOP else sectionTopDp
+            val headerIcon = KubaiIconView(context, section.icon, strokeUnits = 1.9f).apply {
+                setColor(palette.textSection)
+            }
+            val headerLabel = context.singleLineText(
+                if (isTvDevice) TV_SECTION_TEXT_SP else PHONE_SECTION_TEXT_SP,
+                palette.textSection,
                 includePad = false,
             ).apply {
                 text = section.title
                 letterSpacing = SECTION_HEADER_LETTER_SPACING
-                setTextColor(OklchTheme.palette.textSection)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTvDevice) TV_SECTION_TEXT_SP else PHONE_SECTION_TEXT_SP)
+                lockCjkSingleLineMinHeight()
             }
-            content.addView(headerView)
+            val headerRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                clipChildren = false
+                setPadding(
+                    context.dp(headerHPadDp),
+                    context.dp(topPadDp),
+                    context.dp(headerHPadDp),
+                    context.dp(sectionBottomDp),
+                )
+                addView(
+                    headerIcon,
+                    LinearLayout.LayoutParams(headerIconPx, headerIconPx).apply {
+                        marginEnd = headerIconGapPx
+                    },
+                )
+                addView(
+                    headerLabel,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+            }
+            sectionHeaders.add(SectionHeader(headerRow, headerIcon, headerLabel))
+            content.addView(
+                headerRow,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
             if (section.entries.isEmpty()) {
                 section.emptyText?.let { tip ->
                     val tipView = context.panelTipText(
@@ -641,7 +695,7 @@ internal class SettingsPanel(
                     index++
                 }
                 content.addView(row)
-                rowHeaders.add(if (isFirstRowInSection) headerView else null)
+                rowHeaders.add(if (isFirstRowInSection) headerRow else null)
                 rowContainers.add(row)
                 start = end
             }
@@ -692,8 +746,9 @@ internal class SettingsPanel(
 
     fun applyTheme(palette: ThemePalette) {
         tvFocusPill?.applyTheme(palette)
-        for (header in rowHeaders) {
-            header?.setTextColor(palette.textSection)
+        for (header in sectionHeaders) {
+            header.icon.setColor(palette.textSection)
+            header.label.setTextColor(palette.textSection)
         }
         for (tip in tipViews) {
             tip.setTextColor(palette.textMuted)
@@ -769,10 +824,22 @@ internal class SettingsPanel(
 
     fun destroy() {
         root.animate().cancel()
+        stopHeaderIconAnimations()
         tvFocusPill?.cancelAnimations()
         for (cell in cells) cancelCellAnimations(cell)
         for (cell in cellPool) cancelCellAnimations(cell)
         updateCell?.let { cancelCellAnimations(it) }
+    }
+
+    private fun playSectionIconForEntry(entryIndex: Int) {
+        val sectionIndex = entrySectionIndices.getOrNull(entryIndex) ?: return
+        sectionHeaders.getOrNull(sectionIndex)?.icon?.play()
+    }
+
+    private fun stopHeaderIconAnimations() {
+        for (header in sectionHeaders) {
+            header.icon.stopAnimation()
+        }
     }
 
     private fun cancelCellAnimations(cell: OptionCell) {
@@ -784,8 +851,10 @@ internal class SettingsPanel(
     }
 
     private fun recycleCells() {
+        stopHeaderIconAnimations()
         tvFocusPill?.reset()
         rowHeaders.clear()
+        sectionHeaders.clear()
         tipViews.clear()
         rowContainers.clear()
         for (cell in cells) {
@@ -1251,6 +1320,8 @@ internal class SettingsPanel(
         private const val SECTION_HEADER_LETTER_SPACING = 0.06f
         private const val TV_SECTION_TEXT_SP = 13f
         private const val PHONE_SECTION_TEXT_SP = 12f
+        private const val TV_SECTION_ICON_DP = 15
+        private const val PHONE_SECTION_ICON_DP = 14
         private const val TV_OPTION_TEXT_SP = 17.5f
         private const val PHONE_OPTION_TEXT_SP = 15.5f
         private const val COMPACT_OPTION_TEXT_SP = 14f

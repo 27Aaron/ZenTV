@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -40,11 +39,8 @@ import com.zentv.app.data.ThemeMode
 import com.zentv.app.data.YspClient
 import com.zentv.app.player.AudioCapability.isPlayable
 import java.util.TimeZone
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * 播放页左侧选台侧边栏（配色只用四色：纯黑、品牌红、纯白、中性灰）。
@@ -140,10 +136,17 @@ class ChannelDrawer(
             visibility = View.GONE
         }
     }
-    /** 「收藏」分组为空时的单视图轻引导（零弹窗完成功能发现） */
-    private val emptyFavoritesView: TextView = TextView(context).apply {
+    /** 「收藏」分组为空时的 Kubai 图标 + 引导文案（零弹窗完成功能发现） */
+    private val emptyFavoritesIcon: KubaiIconView = KubaiIconView(
+        context,
+        KubaiIcons.STAR,
+        strokeUnits = 1.6f,
+    ).apply {
+        setColor(OklchTheme.palette.starOutline)
+    }
+    private val emptyFavoritesLabel: TextView = TextView(context).apply {
         text = if (selectOnTap) {
-            "暂无收藏频道\n轻点频道右侧 ☆ 即可添加"
+            "暂无收藏频道\n轻点频道右侧星标即可添加"
         } else {
             "暂无收藏频道\n选中频道长按确定键即可添加"
         }
@@ -151,7 +154,23 @@ class ChannelDrawer(
         setTextColor(OklchTheme.palette.textMuted)
         setLineSpacing(0f, 1.35f)
         gravity = Gravity.CENTER
+    }
+    private val emptyFavoritesView: LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        clipChildren = false
         setPadding(context.dp(Spacing.EMPTY_STATE_H_PAD), 0, context.dp(Spacing.EMPTY_STATE_H_PAD), 0)
+        val iconSize = context.dp(EMPTY_STATE_ICON_DP)
+        addView(
+            emptyFavoritesIcon,
+            LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                bottomMargin = context.dp(Spacing.EMPTY_STATE_ICON_GAP)
+            },
+        )
+        addView(
+            emptyFavoritesLabel,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
         visibility = View.GONE
     }
     private val wheelTrack: FrameLayout = FrameLayout(context).apply {
@@ -679,6 +698,7 @@ class ChannelDrawer(
                 centerFocusFrame?.visibility = View.GONE
                 wheelTrack.visibility = View.GONE
                 emptyFavoritesView.visibility = View.VISIBLE
+                emptyFavoritesIcon.playEnter()
                 bindWheelSlots()
                 wheelViewport.invalidate()
             } else {
@@ -753,6 +773,10 @@ class ChannelDrawer(
         emptyFavoritesView.animate().cancel()
         emptyFavoritesView.translationX = 0f
         emptyFavoritesView.alpha = 1f
+        emptyFavoritesIcon.stopAnimation()
+        for (slot in wheelSlots) {
+            slot.starView.stopAnimation()
+        }
         updateWheelSlotAlpha()
         edgePanel.animateClose(immediate)
     }
@@ -765,11 +789,13 @@ class ChannelDrawer(
         wheelTrack.animate().setUpdateListener(null).cancel()
         centerFocusFrame?.animate()?.setUpdateListener(null)?.cancel()
         emptyFavoritesView.animate().cancel()
+        emptyFavoritesIcon.stopAnimation()
         settingsPanel.destroy()
         tabIndicator.animate().cancel()
         for (slot in wheelSlots) {
             slot.root.animate().cancel()
             slot.starView.animate().cancel()
+            slot.starView.stopAnimation()
         }
     }
 
@@ -803,7 +829,8 @@ class ChannelDrawer(
         (tabIndicator.background as? GradientDrawable)?.setColor(palette.brand)
         updateGroupTabStyles(animateColor = false)
         centerFocusFrame?.background = tvFocusCardDrawable(context, palette)
-        emptyFavoritesView.setTextColor(palette.textMuted)
+        emptyFavoritesIcon.setColor(palette.starOutline)
+        emptyFavoritesLabel.setTextColor(palette.textMuted)
         for ((slotIndex, slot) in wheelSlots.withIndex()) {
             if (selectOnTap) slot.root.background = pressFeedbackDrawable(context, palette)
             slot.thumbContainer.setBackgroundColor(palette.thumbPlaceholder)
@@ -1359,6 +1386,7 @@ class ChannelDrawer(
             centerFocusFrame?.visibility = View.GONE
             wheelTrack.visibility = View.GONE
             emptyFavoritesView.visibility = View.GONE
+            emptyFavoritesIcon.stopAnimation()
             clearSnapshots()
             settingsPanel.setVisible(true)
             enteringView = settingsPanel.view
@@ -1374,6 +1402,11 @@ class ChannelDrawer(
             centerFocusFrame?.visibility = if (empty) View.GONE else View.VISIBLE
             wheelTrack.visibility = if (empty) View.GONE else View.VISIBLE
             emptyFavoritesView.visibility = if (empty) View.VISIBLE else View.GONE
+            if (empty) {
+                emptyFavoritesIcon.playEnter()
+            } else {
+                emptyFavoritesIcon.stopAnimation()
+            }
             val playingIdx = activeChannels.indexOfFirst { it.pid == playingPid }
             centerChannelIndex = if (playingIdx >= 0) playingIdx else 0
             applyWheelDensity()
@@ -1961,60 +1994,47 @@ class ChannelDrawer(
         var appliedStyleBits: Int = -1,
     )
 
-    /** 极简自绘五角星：未收藏空心暗灰描边，已收藏品牌红实心并带微弹性缩放与扩散光环 */
-    private class FavoriteStarView(context: Context) : View(context) {
+    /** Kubai 线性圆润五角星：未收藏空心描边，已收藏品牌红实心，收藏时播放原版旋 72° 弹簧动效与扩散光环 */
+    private class FavoriteStarView(context: Context) : KubaiIconView(context, KubaiIcons.STAR, strokeUnits = 2f) {
         private val density = resources.displayMetrics.density
-        private val starPath = Path()
         private var starred = false
         private var starCenterX = 0f
         private var starCenterY = 0f
         private var starOuterR = 0f
         private var haloProgress = 0f
         private var haloAnimator: ValueAnimator? = null
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = OklchTheme.palette.starOutline
-            style = Paint.Style.STROKE
-            strokeWidth = (1.6f * density).coerceAtLeast(1.8f)
-            strokeJoin = Paint.Join.ROUND
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = OklchTheme.palette.brand
-            style = Paint.Style.FILL
-        }
         private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = OklchTheme.palette.brand
             style = Paint.Style.STROKE
             strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
         }
 
+        init {
+            setColor(OklchTheme.palette.starOutline)
+        }
+
         fun applyTheme(palette: ThemePalette) {
-            strokePaint.color = palette.starOutline
-            fillPaint.color = palette.brand
             haloPaint.color = palette.brand
+            setColor(if (starred) palette.brand else palette.starOutline)
             invalidate()
         }
 
         fun setStarred(value: Boolean, animate: Boolean) {
             val changed = starred != value
             starred = value
+            val palette = OklchTheme.palette
+            setFilled(value)
+            setColor(if (value) palette.brand else palette.starOutline)
             if (!value || !animate) {
                 haloAnimator?.cancel()
                 haloAnimator = null
                 haloProgress = 0f
+                if (!animate) stopAnimation()
             }
             invalidate()
             if (animate && changed) {
-                animate().cancel()
-                scaleX = if (value) 0.72f else 0.85f
-                scaleY = if (value) 0.72f else 0.85f
-                animate()
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(Motion.PRESS_UP_MS)
-                    .setInterpolator(Motion.FLUID_SPRING)
-                    .start()
                 if (value) {
+                    play()
                     haloAnimator?.cancel()
                     haloAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                         duration = STAR_HALO_MS
@@ -2025,6 +2045,17 @@ class ChannelDrawer(
                         }
                         start()
                     }
+                } else {
+                    stopAnimation()
+                    animate().cancel()
+                    scaleX = 0.85f
+                    scaleY = 0.85f
+                    animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(Motion.PRESS_UP_MS)
+                        .setInterpolator(Motion.FLUID_SPRING)
+                        .start()
                 }
             }
         }
@@ -2038,37 +2069,23 @@ class ChannelDrawer(
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            val outerR = (STAR_ICON_DP * density) / 2f
+            val iconPx = (STAR_ICON_DP * density).roundToInt()
+            val hPad = ((w - iconPx) / 2).coerceAtLeast(0)
+            val vPad = ((h - iconPx) / 2).coerceAtLeast(0)
+            if (paddingLeft != hPad || paddingTop != vPad || paddingRight != hPad || paddingBottom != vPad) {
+                setPadding(hPad, vPad, hPad, vPad)
+            }
             starCenterX = w / 2f
             starCenterY = h / 2f
-            starOuterR = outerR
-            if (w > 0 && h > 0 && outerR > 0f) {
-                buildStarPath(starCenterX, starCenterY, outerR, outerR * 0.44f)
-            } else {
-                starPath.reset()
-            }
+            starOuterR = (STAR_ICON_DP * density) / 2f
         }
 
-        override fun onDraw(canvas: Canvas) {
+        override fun onDrawUnderlay(canvas: Canvas) {
             if (haloProgress in 0.001f..0.999f && starOuterR > 0f) {
                 val radius = starOuterR * (0.65f + 0.9f * haloProgress)
                 haloPaint.alpha = (STAR_HALO_MAX_ALPHA * (1f - haloProgress)).roundToInt()
                 canvas.drawCircle(starCenterX, starCenterY, radius, haloPaint)
             }
-            if (starPath.isEmpty) return
-            canvas.drawPath(starPath, if (starred) fillPaint else strokePaint)
-        }
-
-        private fun buildStarPath(cx: Float, cy: Float, outerR: Float, innerR: Float) {
-            starPath.reset()
-            for (i in 0 until 10) {
-                val r = if (i % 2 == 0) outerR else innerR
-                val angle = -PI / 2.0 + i * (PI / 5.0)
-                val x = cx + (r * cos(angle)).toFloat()
-                val y = cy + (r * sin(angle)).toFloat()
-                if (i == 0) starPath.moveTo(x, y) else starPath.lineTo(x, y)
-            }
-            starPath.close()
         }
     }
 
@@ -2137,6 +2154,7 @@ class ChannelDrawer(
         private const val MINI_TRACK_COLOR = 0x38FFFFFF
         private const val MINI_FILL_COLOR = 0xD9FFFFFF.toInt()
         private const val EMPTY_FAV_TEXT_SP = 15f
+        private const val EMPTY_STATE_ICON_DP = 36
 
         private const val FAVORITE_GROUP = "收藏"
         private const val LONG_PRESS_FAVORITE_MS = 420L

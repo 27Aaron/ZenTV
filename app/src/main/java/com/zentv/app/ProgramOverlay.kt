@@ -89,7 +89,7 @@ class ProgramOverlay(private val context: Context) {
     /** 手机端全屏顶栏左上角「☰ 频道名」点击区；电视端仅包裹频道名、不可点 */
     private val channelTrigger: LinearLayout
     /** 手机端全屏顶栏左上角「☰」图标（紧贴频道名左侧，点击「☰ 频道名」展开选台栏）；停靠态和电视端不显示 */
-    private val menuIconView: View?
+    private val menuIconView: MenuIconView?
     private val topScrim = FeatheredScrimDrawable(TOP_SCRIM_COLORS, SCRIM_STOPS, topToBottom = true)
     private val bottomScrim = FeatheredScrimDrawable(BOTTOM_SCRIM_COLORS, SCRIM_STOPS, topToBottom = false)
     private val channelNameView: TextView = context.singleLineText(
@@ -326,6 +326,7 @@ class ProgramOverlay(private val context: Context) {
                 attachTouchPressScale(0.95f)
                 setOnClickListener {
                     if (!canHandleTopTap()) return@setOnClickListener
+                    menuIcon.play()
                     onOpenDrawerTapped?.invoke()
                 }
                 addView(
@@ -1395,6 +1396,7 @@ class ProgramOverlay(private val context: Context) {
         cancelDockAnimation()
         cancelInfoAnimation()
         stopStatusPulse()
+        menuIconView?.stopAnimation()
         progressBar.cancelAnimation()
         topBar.animate().cancel()
         bottomBar.animate().cancel()
@@ -2380,8 +2382,8 @@ class ProgramOverlay(private val context: Context) {
         private const val BADGE_RADIUS_DP = 6
         private const val STATUS_DOT_DP = 5
         private const val SUB_ROW_MIN_HEIGHT_DP = 22
-        private const val MENU_ICON_W_DP = 19
-        private const val MENU_ICON_H_DP = 15
+        private const val MENU_ICON_W_DP = 20
+        private const val MENU_ICON_H_DP = 20
 
         private const val TICK_INTERVAL_MS = 15_000L
         private const val MINUTE_MS = 60_000L

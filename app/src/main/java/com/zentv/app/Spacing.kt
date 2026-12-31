@@ -132,6 +132,7 @@ internal object Spacing {
     const val CHANNEL_STAR_GAP_TV = S4
     const val CHANNEL_THUMB_SHADE_H = S16
     const val EMPTY_STATE_H_PAD = S16
+    const val EMPTY_STATE_ICON_GAP = S12
     const val WHEEL_EDGE_FADE = S28
 
     // ---------- 设置页分组层级（SettingsPanel） ----------
@@ -148,6 +149,7 @@ internal object Spacing {
     const val SETTINGS_HEADER_TO_ROW_PHONE = S4
     const val SETTINGS_HEADER_TO_ROW_TV = S8
     const val SETTINGS_HEADER_H_PAD = S8
+    const val SETTINGS_HEADER_ICON_GAP = S4
     const val SETTINGS_TIP_TOP_PAD = S8
     const val SETTINGS_TIP_BOTTOM_PAD = S12
     const val SETTINGS_CELL_H_PAD = S4

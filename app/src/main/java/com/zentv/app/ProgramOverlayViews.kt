@@ -72,39 +72,11 @@ internal class FeatheredScrimDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
-/** 手机全屏顶栏左上角极简三横线菜单图标（☰）：带淡淡暗影，亮暗画面下均锐利清晰 */
-internal class MenuIconView(context: Context) : View(context) {
-    private val density = resources.displayMetrics.density
-    private val lineStroke = (1.8f * density).coerceAtLeast(2.2f)
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = MENU_ICON_SHADOW_COLOR
-        style = Paint.Style.STROKE
-        strokeWidth = lineStroke + 2f * density
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = lineStroke
-        strokeCap = Paint.Cap.ROUND
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
-        val pad = shadowPaint.strokeWidth / 2f
-        val x1 = (w - pad).coerceAtLeast(pad)
-        val yMid = h / 2f
-        val yBot = (h - pad).coerceAtLeast(pad)
-        // 底部一条略短（78%），视觉更精致轻盈
-        val x1Short = pad + (x1 - pad) * 0.78f
-        canvas.drawLine(pad, pad, x1, pad, shadowPaint)
-        canvas.drawLine(pad, yMid, x1, yMid, shadowPaint)
-        canvas.drawLine(pad, yBot, x1Short, yBot, shadowPaint)
-        canvas.drawLine(pad, pad, x1, pad, linePaint)
-        canvas.drawLine(pad, yMid, x1, yMid, linePaint)
-        canvas.drawLine(pad, yBot, x1Short, yBot, linePaint)
+/** 手机全屏顶栏左上角 Kubai 线性菜单图标（☰）：带柔和暗影，亮暗画面下均锐利清晰，点击微弹舒展 */
+internal class MenuIconView(context: Context) : KubaiIconView(context, KubaiIcons.MENU, strokeUnits = 2.1f) {
+    init {
+        setColor(Color.WHITE)
+        setShadow(MENU_ICON_SHADOW_COLOR, 2.2f)
     }
 
     private companion object {

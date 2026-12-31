@@ -96,6 +96,7 @@ class SpacingTest {
             "CHANNEL_STAR_GAP_TV" to Spacing.CHANNEL_STAR_GAP_TV,
             "CHANNEL_THUMB_SHADE_H" to Spacing.CHANNEL_THUMB_SHADE_H,
             "EMPTY_STATE_H_PAD" to Spacing.EMPTY_STATE_H_PAD,
+            "EMPTY_STATE_ICON_GAP" to Spacing.EMPTY_STATE_ICON_GAP,
             "WHEEL_EDGE_FADE" to Spacing.WHEEL_EDGE_FADE,
             // 设置页分组层级
             "SETTINGS_CONTENT_H_PAD_TV" to Spacing.SETTINGS_CONTENT_H_PAD_TV,
@@ -109,6 +110,7 @@ class SpacingTest {
             "SETTINGS_HEADER_TO_ROW_PHONE" to Spacing.SETTINGS_HEADER_TO_ROW_PHONE,
             "SETTINGS_HEADER_TO_ROW_TV" to Spacing.SETTINGS_HEADER_TO_ROW_TV,
             "SETTINGS_HEADER_H_PAD" to Spacing.SETTINGS_HEADER_H_PAD,
+            "SETTINGS_HEADER_ICON_GAP" to Spacing.SETTINGS_HEADER_ICON_GAP,
             "SETTINGS_TIP_TOP_PAD" to Spacing.SETTINGS_TIP_TOP_PAD,
             "SETTINGS_TIP_BOTTOM_PAD" to Spacing.SETTINGS_TIP_BOTTOM_PAD,
             "SETTINGS_CELL_H_PAD" to Spacing.SETTINGS_CELL_H_PAD,
