@@ -92,7 +92,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var clockMode = ClockMode.OVERLAY
     private var netSpeedMode = NetSpeedMode.OFF
     private var autoStartMode = AutoStartMode.OFF
-    private var themeMode = ThemeMode.DARK
+    private var themeMode = ThemeMode.AUTO
     private lateinit var rootView: FrameLayout
     private lateinit var cover: FrameLayout
     private lateinit var coverContent: LinearLayout
@@ -154,7 +154,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     /** 节目单到了刷新侧边栏和播放页浮层。存成变量，销毁时只清掉自己挂的那个 */
     private val guideListener: () -> Unit = {
-        if (themeMode == ThemeMode.AUTO) refreshThemeIfNeeded()
         channelDrawer?.refreshPrograms()
         guidePanel?.refresh()
         programOverlay.refresh()
@@ -1475,7 +1474,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         val channel = channels.getOrNull(channelIndex)
         updateChannelCardInset()
         if (open && channel != null) {
-            if (themeMode == ThemeMode.AUTO) refreshThemeIfNeeded()
             handler.removeCallbacks(neighborPrefetchRunnable)
             levelIndicator.hide()
             hideCardIf(CardKind.TRANSIENT)

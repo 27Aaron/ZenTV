@@ -39,12 +39,12 @@ class PlaybackSettingsTest {
 
     @Test
     fun parseThemeModeHandlesDefaultsAndAllModes() {
-        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode(null))
-        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode(""))
-        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode("UNKNOWN"))
+        assertEquals(ThemeMode.AUTO, PlaybackSettings.parseThemeMode(null))
+        assertEquals(ThemeMode.AUTO, PlaybackSettings.parseThemeMode(""))
+        assertEquals(ThemeMode.AUTO, PlaybackSettings.parseThemeMode("UNKNOWN"))
 
-        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode("DARK"))
-        assertEquals(ThemeMode.LIGHT, PlaybackSettings.parseThemeMode("LIGHT"))
         assertEquals(ThemeMode.AUTO, PlaybackSettings.parseThemeMode("AUTO"))
+        assertEquals(ThemeMode.LIGHT, PlaybackSettings.parseThemeMode("LIGHT"))
+        assertEquals(ThemeMode.DARK, PlaybackSettings.parseThemeMode("DARK"))
     }
 }

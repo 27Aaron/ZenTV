@@ -2,10 +2,9 @@ package com.zentv.app
 
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
 import com.zentv.app.data.PlaybackSettings
-import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.ThemeMode
-import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cbrt
@@ -377,12 +376,8 @@ internal class ThemePalette(
     }
 }
 
-/** 当前进程生效的 OKLCH 调色板管理：支持即时切换深色 / 浅色与「自动」日夜判定。 */
+/** 当前进程生效的 OKLCH 调色板管理：支持深色 / 浅色手动切换与「自动」跟随系统深浅主题。 */
 internal object OklchTheme {
-
-    private const val SEC_PER_DAY = 24 * 3600L
-    private const val DAY_START_HOUR = 7
-    private const val DAY_END_HOUR = 18
 
     @Volatile
     var palette: ThemePalette = ThemePalette.DARK
@@ -391,35 +386,25 @@ internal object OklchTheme {
     /**
      * 解析当前是否应展示浅色主题：
      * - [ThemeMode.DARK] / [ThemeMode.LIGHT] 直接生效；
-     * - [ThemeMode.AUTO]：非电视端优先跟随系统深色模式；电视端或未声明系统深浅模式时，
-     *   按校准后的本地时间 07:00–18:59 浅色、19:00–06:59 深色。
+     * - [ThemeMode.AUTO]：仅在支持系统深色模式的非电视设备（Android 10 / API 29+）上跟随系统
+     *   `UI_MODE_NIGHT_NO` 切浅色；电视端及 Android 9 及以下不支持系统切换的老设备统一兜底深色。
      */
     internal fun resolveIsLight(
         mode: ThemeMode,
         isTv: Boolean,
+        sdkInt: Int,
         uiModeNightMask: Int,
-        localHour: Int,
     ): Boolean = when (mode) {
         ThemeMode.DARK -> false
         ThemeMode.LIGHT -> true
-        ThemeMode.AUTO -> when {
-            !isTv && uiModeNightMask == Configuration.UI_MODE_NIGHT_NO -> true
-            !isTv && uiModeNightMask == Configuration.UI_MODE_NIGHT_YES -> false
-            else -> localHour in DAY_START_HOUR..DAY_END_HOUR
-        }
+        ThemeMode.AUTO -> !isTv &&
+            sdkInt >= Build.VERSION_CODES.Q &&
+            uiModeNightMask == Configuration.UI_MODE_NIGHT_NO
     }
 
-    fun resolve(
-        context: Context,
-        mode: ThemeMode,
-        nowSec: Long = ProgramGuide.nowSec(),
-    ): ThemePalette {
-        val tzOffsetSec = TimeZone.getDefault().getOffset(nowSec * 1000L) / 1000L
-        val localSec = nowSec + tzOffsetSec
-        val secOfDay = (((localSec % SEC_PER_DAY) + SEC_PER_DAY) % SEC_PER_DAY).toInt()
-        val localHour = secOfDay / 3600
+    fun resolve(context: Context, mode: ThemeMode): ThemePalette {
         val nightMask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        val isLight = resolveIsLight(mode, context.isTv(), nightMask, localHour)
+        val isLight = resolveIsLight(mode, context.isTv(), Build.VERSION.SDK_INT, nightMask)
         return if (isLight) ThemePalette.LIGHT else ThemePalette.DARK
     }
 

@@ -1,6 +1,7 @@
 package com.zentv.app
 
 import android.content.res.Configuration
+import android.os.Build
 import com.zentv.app.data.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,23 +130,22 @@ class OklchPaletteTest {
     }
 
     @Test
-    fun autoThemeResolvesSystemUiModeOnPhoneAndDayNightScheduleOnTv() {
-        // 显式深浅不受环境影响
-        assertFalse(OklchTheme.resolveIsLight(ThemeMode.DARK, isTv = false, Configuration.UI_MODE_NIGHT_NO, localHour = 12))
-        assertTrue(OklchTheme.resolveIsLight(ThemeMode.LIGHT, isTv = true, Configuration.UI_MODE_NIGHT_YES, localHour = 23))
+    fun autoThemeFollowsSystemOnModernPhonesAndFallsBackToDarkOnTvOrLegacy() {
+        // 显式深浅不受系统主题与设备类型影响
+        assertFalse(OklchTheme.resolveIsLight(ThemeMode.DARK, isTv = false, Build.VERSION_CODES.Q, Configuration.UI_MODE_NIGHT_NO))
+        assertTrue(OklchTheme.resolveIsLight(ThemeMode.LIGHT, isTv = true, Build.VERSION_CODES.P, Configuration.UI_MODE_NIGHT_YES))
 
-        // 手机自动模式优先跟随系统日夜 uiMode（无视时钟）
-        assertTrue(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = false, Configuration.UI_MODE_NIGHT_NO, localHour = 23))
-        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = false, Configuration.UI_MODE_NIGHT_YES, localHour = 12))
-        // 旧手机未声明 uiMode 时回退到 07:00–18:59 日间浅色
-        assertTrue(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = false, Configuration.UI_MODE_NIGHT_UNDEFINED, localHour = 7))
-        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = false, Configuration.UI_MODE_NIGHT_UNDEFINED, localHour = 19))
+        // Android 10+ 手机/平板：自动模式严格跟随系统深浅主题（未定义时兜底深色）
+        assertTrue(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = false, Build.VERSION_CODES.Q, Configuration.UI_MODE_NIGHT_NO))
+        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = false, Build.VERSION_CODES.Q, Configuration.UI_MODE_NIGHT_YES))
+        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = false, Build.VERSION_CODES.Q, Configuration.UI_MODE_NIGHT_UNDEFINED))
 
-        // 电视端自动模式不受电视系统常暗 uiMode 锁死，按 07:00–18:59 浅色 / 19:00–06:59 深色切换
-        assertTrue(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = true, Configuration.UI_MODE_NIGHT_YES, localHour = 7))
-        assertTrue(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = true, Configuration.UI_MODE_NIGHT_YES, localHour = 18))
-        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = true, Configuration.UI_MODE_NIGHT_NO, localHour = 6))
-        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = true, Configuration.UI_MODE_NIGHT_NO, localHour = 19))
+        // Android 9 及以下老设备不支持系统深色开关：即使系统上报 NIGHT_NO 也兜底深色
+        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = false, Build.VERSION_CODES.P, Configuration.UI_MODE_NIGHT_NO))
+
+        // 电视端不支持系统浅色切换：自动模式一律兜底深色
+        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = true, Build.VERSION_CODES.UPSIDE_DOWN_CAKE, Configuration.UI_MODE_NIGHT_NO))
+        assertFalse(OklchTheme.resolveIsLight(ThemeMode.AUTO, isTv = true, Build.VERSION_CODES.UPSIDE_DOWN_CAKE, Configuration.UI_MODE_NIGHT_YES))
     }
 
     private fun hueDelta(h1: Float, h2: Float): Float {

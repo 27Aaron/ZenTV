@@ -61,14 +61,15 @@ enum class NetSpeedMode {
 /**
  * 主题配色（基于 OKLCH 感知均匀色空间生成深色与浅色两套语义调色板）。
  *
- * - [DARK]：默认，曜石暗场深色主题，兼顾暗室电视观影与低眩光阅读；
- * - [LIGHT]：宣纸白抽屉 + 暖灰石停靠舞台的白色主题（全屏观影黑边仍保持纯黑）；
- * - [AUTO]：手机/平板优先跟随系统深浅模式，电视端或旧系统按校准后的本地时间日浅夜深（07:00–19:00 浅色）。
+ * - [AUTO]：默认，在支持系统深色模式的非电视设备（Android 10 / API 29+）上跟随系统深浅主题；
+ *   电视端及 Android 9 及以下老设备不支持系统切换，统一兜底深色；
+ * - [LIGHT]：宣纸白抽屉 + 暖灰石停靠舞台的浅色主题（全屏观影黑边仍保持纯黑）；
+ * - [DARK]：曜石暗场深色主题，兼顾暗室电视观影与低眩光阅读。
  */
 enum class ThemeMode {
-    DARK,
-    LIGHT,
     AUTO,
+    LIGHT,
+    DARK,
 }
 
 /**
@@ -116,10 +117,10 @@ object PlaybackSettings {
     }
 
     internal fun parseThemeMode(raw: String?): ThemeMode = when (raw) {
-        ThemeMode.DARK.name -> ThemeMode.DARK
-        ThemeMode.LIGHT.name -> ThemeMode.LIGHT
         ThemeMode.AUTO.name -> ThemeMode.AUTO
-        else -> ThemeMode.DARK
+        ThemeMode.LIGHT.name -> ThemeMode.LIGHT
+        ThemeMode.DARK.name -> ThemeMode.DARK
+        else -> ThemeMode.AUTO
     }
 
     fun clockMode(context: Context): ClockMode =

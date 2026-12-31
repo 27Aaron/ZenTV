@@ -177,7 +177,7 @@ internal class SettingsPanel(
     private var currentFn: String = ""
     private var decoderMode: DecoderMode = DecoderMode.AUTO
     private var aspectMode: AspectMode = AspectMode.FIT
-    private var themeMode: ThemeMode = ThemeMode.DARK
+    private var themeMode: ThemeMode = ThemeMode.AUTO
     private var clockMode: ClockMode = ClockMode.OVERLAY
     private var netSpeedMode: NetSpeedMode = NetSpeedMode.OFF
     private var autoStartMode: AutoStartMode = AutoStartMode.OFF
@@ -1279,9 +1279,9 @@ internal class SettingsPanel(
         )
 
         private val THEME_OPTIONS = listOf(
-            ThemeMode.DARK to "深色",
-            ThemeMode.LIGHT to "浅色",
             ThemeMode.AUTO to "自动",
+            ThemeMode.LIGHT to "浅色",
+            ThemeMode.DARK to "深色",
         )
 
         private val CLOCK_OPTIONS = listOf(
