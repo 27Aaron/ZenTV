@@ -134,8 +134,9 @@ class ProgramOverlay(private val context: Context) {
         )
     }
     private val rightHeader: LinearLayout
-    private val clockView: TextView
+    private val clockView: OutlinedClockTextView
     private val speedView: NetSpeedView
+    private val speedClockMarginEndPx: Int
     private val programRow: LinearLayout
     private val programTitleView: TextView
     private val programTimeView: TextView
@@ -413,9 +414,7 @@ class ProgramOverlay(private val context: Context) {
             visibility = View.GONE
         }
 
-        clockView = context.singleLineText(CLOCK_TEXT_SP, CLOCK_COLOR).apply {
-            fontFeatureSettings = "tnum"
-            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+        clockView = OutlinedClockTextView(context, CLOCK_TEXT_SP).apply {
             addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
                 if (right - left != oldRight - oldLeft &&
                     speedPersistent &&
@@ -426,6 +425,7 @@ class ProgramOverlay(private val context: Context) {
                 }
             }
         }
+        speedClockMarginEndPx = (speedGapPx - speedView.outlinePadPx - clockView.outlinePadPx).coerceAtLeast(0)
 
         rightHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -437,7 +437,7 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    marginEnd = speedGapPx
+                    marginEnd = speedClockMarginEndPx
                 },
             )
             addView(
@@ -445,7 +445,9 @@ class ProgramOverlay(private val context: Context) {
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
+                ).apply {
+                    marginEnd = -clockView.outlinePadPx
+                },
             )
         }
 
@@ -783,7 +785,7 @@ class ProgramOverlay(private val context: Context) {
         clockView.visibility = if (showClock) View.VISIBLE else View.GONE
         speedView.visibility = if (showSpeed) View.VISIBLE else View.GONE
         (speedView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            val gap = if (showClock) speedGapPx else 0
+            val gap = if (showClock) speedClockMarginEndPx else -speedView.outlinePadPx
             if (lp.marginEnd != gap) {
                 lp.marginEnd = gap
                 speedView.layoutParams = lp
@@ -1437,21 +1439,21 @@ class ProgramOverlay(private val context: Context) {
         }
     }
 
-    /** 顶部/底部文字和遮罩的不透明度；常显时钟/网速在浮层收起后平滑降至 70% 半透融入画面 */
+    /** 顶部/底部文字和遮罩的不透明度；常显时钟/网速在浮层收起后平滑降至 85% 融入画面 */
     private fun applyInfoAlpha(alpha: Float) {
         infoAlpha = alpha
         leftHeader.alpha = alpha
         bottomBar.alpha = alpha
         if (clockEnabled) {
             clockView.alpha = when {
-                clockPersistent && !docked -> 0.70f + 0.30f * alpha
+                clockPersistent && !docked -> PERSISTENT_IDLE_ALPHA + (1f - PERSISTENT_IDLE_ALPHA) * alpha
                 clockPersistent -> 1f
                 else -> alpha
             }
         }
         if (speedEnabled) {
             speedView.alpha = when {
-                speedPersistent && !docked -> 0.70f + 0.30f * alpha
+                speedPersistent && !docked -> PERSISTENT_IDLE_ALPHA + (1f - PERSISTENT_IDLE_ALPHA) * alpha
                 speedPersistent -> 1f
                 else -> alpha
             }
@@ -1467,7 +1469,8 @@ class ProgramOverlay(private val context: Context) {
                 // 仅开网速常显且时间处于「显示」档时，浮层淡出过程把网速平滑滑到最右上角时钟位，不悬空留白；
                 // 时间关闭时网速本身已贴右缘，时间常显时两者并排留驻，均无需横向位移
                 speedView.translationX = if (speedPersistent && clockMode == ClockMode.OVERLAY) {
-                    (clockView.width + speedGapPx) * (1f - alpha)
+                    (clockView.width + speedClockMarginEndPx + speedView.outlinePadPx - clockView.outlinePadPx) *
+                        (1f - alpha)
                 } else {
                     0f
                 }
@@ -2053,9 +2056,53 @@ class ProgramOverlay(private val context: Context) {
     }
 
     /**
+     * 广电字幕风极细黑边时钟视图：双遍「先圆角细黑边、再盖纯白字芯」直绘 [layout]，
+     * 显式声明 [hasOverlappingRendering] 为真，确保常显半透态先在离屏层用纯白盖住内半圈黑边再调透明度，
+     * 彻底杜绝黑边透底染灰；绘制期零分配、不触发重绘循环。
+     */
+    private class OutlinedClockTextView(
+        context: Context,
+        sizeSp: Float,
+    ) : TextView(context) {
+        private val density = context.resources.displayMetrics.density
+        private val strokeWidthPx = CLOCK_OUTLINE_STROKE_DP * density
+        val outlinePadPx: Int = ceil(strokeWidthPx * 0.5f + density * 0.5f).toInt()
+
+        init {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            setTextColor(CLOCK_COLOR)
+            includeFontPadding = false
+            maxLines = 1
+            fontFeatureSettings = "tnum"
+            setPadding(outlinePadPx, 0, outlinePadPx, 0)
+        }
+
+        override fun hasOverlappingRendering(): Boolean = true
+
+        override fun onDraw(canvas: Canvas) {
+            val textLayout = layout ?: return
+            val save = canvas.save()
+            canvas.translate(compoundPaddingLeft.toFloat(), extendedPaddingTop.toFloat())
+            val tp = paint
+            tp.style = Paint.Style.STROKE
+            tp.strokeJoin = Paint.Join.ROUND
+            tp.strokeCap = Paint.Cap.ROUND
+            tp.strokeWidth = strokeWidthPx
+            tp.color = HEADER_OUTLINE_COLOR
+            textLayout.draw(canvas)
+
+            tp.style = Paint.Style.FILL
+            tp.strokeWidth = 0f
+            tp.color = currentTextColor
+            textLayout.draw(canvas)
+            canvas.restoreToCount(save)
+        }
+    }
+
+    /**
      * 仿安卓状态栏紧凑双行网速视图（上行在上、下行在下）：
      * - 画布直绘并将双行字面高度精确对齐右侧时钟 [CLOCK_TEXT_SP] 的数字字高，彻底消除 TextView 行框留白；
-     * - 矢量细线绘制 `↑`/`↓` 箭头，笔画粗细与 `sans-serif-medium` 等宽数字协调一致；
+     * - 文本与矢量 `↑`/`↓` 箭头均采用与时钟同色纯白 + 广电字幕风极细黑边双遍绘制，亮暗画面下质感完全统一；
      * - 预留 `888 KB/s` / `9.9 MB/s` 常规宽度，数值每秒变化时不触发重排、箭头稳如磐石不晃动。
      */
     private class NetSpeedView(
@@ -2064,18 +2111,41 @@ class ProgramOverlay(private val context: Context) {
         speedSp: Float,
     ) : View(context) {
         private val dm = context.resources.displayMetrics
-        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, speedSp, dm)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        private val speedTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        private val speedTextSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, speedSp, dm)
+        private val textOutlineStrokePx = SPEED_OUTLINE_STROKE_DP * dm.density
+        val outlinePadPx: Int = ceil(textOutlineStrokePx * 0.5f + dm.density * 0.5f).toInt()
+
+        private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = speedTextSizePx
+            typeface = speedTypeface
             fontFeatureSettings = "tnum"
             textAlign = Paint.Align.RIGHT
-            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = textOutlineStrokePx
+            color = HEADER_OUTLINE_COLOR
         }
-        private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val textFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = speedTextSizePx
+            typeface = speedTypeface
+            fontFeatureSettings = "tnum"
+            textAlign = Paint.Align.RIGHT
+            style = Paint.Style.FILL
+            color = CLOCK_COLOR
+        }
+        private val arrowOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            setShadowLayer(SHADOW_RADIUS, 0f, SHADOW_DY, SHADOW_COLOR)
+            color = HEADER_OUTLINE_COLOR
+        }
+        private val arrowFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = CLOCK_COLOR
         }
         private val viewHeightPx: Int
         private val rowCapH: Float
@@ -2103,7 +2173,7 @@ class ProgramOverlay(private val context: Context) {
             val clockInkBottom = -clockFm.ascent + bounds.bottom
             val clockCapH = bounds.height().toFloat()
 
-            textPaint.getTextBounds("88", 0, 2, bounds)
+            textFillPaint.getTextBounds("88", 0, 2, bounds)
             rowCapH = bounds.height().toFloat()
             val rowTopOffset = -bounds.top.toFloat()
             val minGapPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, SPEED_MIN_ROW_GAP_DP, dm)
@@ -2113,19 +2183,21 @@ class ProgramOverlay(private val context: Context) {
             rxBaselineY = centerY + span / 2f
 
             val strokeW = maxOf(dm.density * 1.05f, rowCapH * 0.145f)
-            arrowPaint.strokeWidth = strokeW
-            arrowHalfH = rowCapH * 0.43f
+            arrowFillPaint.strokeWidth = strokeW
+            arrowOutlinePaint.strokeWidth = strokeW + textOutlineStrokePx
+            arrowHalfH = rowCapH * 0.38f
             arrowWing = arrowHalfH * 0.68f
-            arrowCenterX = arrowWing + strokeW * 0.5f
+            val arrowHalfW = arrowWing + strokeW * 0.5f
+            arrowCenterX = outlinePadPx + arrowHalfW
             val arrowGapPx = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP,
                 Spacing.SPEED_ARROW_GAP.toFloat(),
                 dm,
             )
-            arrowBlockWidth = arrowCenterX * 2f + arrowGapPx
+            arrowBlockWidth = outlinePadPx + arrowHalfW * 2f + arrowGapPx
             reservedValueWidth = maxOf(
-                textPaint.measureText("888 KB/s"),
-                textPaint.measureText("9.9 MB/s"),
+                textFillPaint.measureText("888 KB/s"),
+                textFillPaint.measureText("9.9 MB/s"),
             )
             desiredWidthPx = computeWidth()
         }
@@ -2145,10 +2217,10 @@ class ProgramOverlay(private val context: Context) {
         private fun computeWidth(): Int {
             val valueW = maxOf(
                 reservedValueWidth,
-                textPaint.measureText(txText),
-                textPaint.measureText(rxText),
+                textFillPaint.measureText(txText),
+                textFillPaint.measureText(rxText),
             )
-            return ceil(arrowBlockWidth + valueW).toInt()
+            return ceil(arrowBlockWidth + valueW).toInt() + outlinePadPx
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -2159,27 +2231,31 @@ class ProgramOverlay(private val context: Context) {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val rightX = width.toFloat()
-            drawArrow(canvas, arrowCenterX, txBaselineY - rowCapH * 0.5f, up = true, SPEED_TX_ARROW_COLOR)
-            textPaint.color = SPEED_TX_COLOR
-            canvas.drawText(txText, rightX, txBaselineY, textPaint)
+            val rightX = width - outlinePadPx.toFloat()
+            drawArrow(canvas, arrowCenterX, txBaselineY - rowCapH * 0.5f, up = true)
+            canvas.drawText(txText, rightX, txBaselineY, textOutlinePaint)
+            canvas.drawText(txText, rightX, txBaselineY, textFillPaint)
 
-            drawArrow(canvas, arrowCenterX, rxBaselineY - rowCapH * 0.5f, up = false, SPEED_RX_ARROW_COLOR)
-            textPaint.color = SPEED_RX_COLOR
-            canvas.drawText(rxText, rightX, rxBaselineY, textPaint)
+            drawArrow(canvas, arrowCenterX, rxBaselineY - rowCapH * 0.5f, up = false)
+            canvas.drawText(rxText, rightX, rxBaselineY, textOutlinePaint)
+            canvas.drawText(rxText, rightX, rxBaselineY, textFillPaint)
         }
 
-        private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, up: Boolean, color: Int) {
-            arrowPaint.color = color
+        private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, up: Boolean) {
+            drawArrowStroke(canvas, cx, cy, up, arrowOutlinePaint)
+            drawArrowStroke(canvas, cx, cy, up, arrowFillPaint)
+        }
+
+        private fun drawArrowStroke(canvas: Canvas, cx: Float, cy: Float, up: Boolean, paint: Paint) {
             val topY = cy - arrowHalfH
             val botY = cy + arrowHalfH
-            canvas.drawLine(cx, topY, cx, botY, arrowPaint)
+            canvas.drawLine(cx, topY, cx, botY, paint)
             if (up) {
-                canvas.drawLine(cx - arrowWing, topY + arrowWing, cx, topY, arrowPaint)
-                canvas.drawLine(cx + arrowWing, topY + arrowWing, cx, topY, arrowPaint)
+                canvas.drawLine(cx - arrowWing, topY + arrowWing, cx, topY, paint)
+                canvas.drawLine(cx + arrowWing, topY + arrowWing, cx, topY, paint)
             } else {
-                canvas.drawLine(cx - arrowWing, botY - arrowWing, cx, botY, arrowPaint)
-                canvas.drawLine(cx + arrowWing, botY - arrowWing, cx, botY, arrowPaint)
+                canvas.drawLine(cx - arrowWing, botY - arrowWing, cx, botY, paint)
+                canvas.drawLine(cx + arrowWing, botY - arrowWing, cx, botY, paint)
             }
         }
     }
@@ -2220,7 +2296,11 @@ class ProgramOverlay(private val context: Context) {
         private const val CLOCK_TEXT_SP = 19f
         private const val TV_SPEED_TEXT_SP = 9.2f
         private const val PHONE_SPEED_TEXT_SP = 8.8f
-        private const val SPEED_MIN_ROW_GAP_DP = 1.8f
+        private const val SPEED_MIN_ROW_GAP_DP = 2.4f
+        private const val CLOCK_OUTLINE_STROKE_DP = 1.3f
+        private const val SPEED_OUTLINE_STROKE_DP = 1.0f
+        private const val HEADER_OUTLINE_COLOR = 0xBF000000.toInt()
+        private const val PERSISTENT_IDLE_ALPHA = 0.85f
         private const val BADGE_TEXT_SP = 11.5f
         private const val PROGRAM_TEXT_SP = 18f
         private const val TIME_TEXT_SP = 15f
@@ -2254,10 +2334,6 @@ class ProgramOverlay(private val context: Context) {
         )
 
         private const val CLOCK_COLOR = Color.WHITE
-        private const val SPEED_RX_COLOR = 0xF2FFFFFF.toInt()
-        private const val SPEED_RX_ARROW_COLOR = 0xB8FFFFFF.toInt()
-        private const val SPEED_TX_COLOR = 0xC2FFFFFF.toInt()
-        private const val SPEED_TX_ARROW_COLOR = 0x94FFFFFF.toInt()
         private const val BADGE_TEXT_COLOR = 0xFFE6E6E6.toInt()
         private const val QUALITY_BADGE_FILL = 0xBF0E0E10.toInt()
         private const val QUALITY_BADGE_DOCKED_FILL = 0xFF1E1E20.toInt()
