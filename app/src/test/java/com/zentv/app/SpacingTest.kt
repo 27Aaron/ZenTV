@@ -23,19 +23,13 @@ class SpacingTest {
             "S32" to Spacing.S32,
             "S36" to Spacing.S36,
             "S40" to Spacing.S40,
-            "S44" to Spacing.S44,
             "S48" to Spacing.S48,
-            "S52" to Spacing.S52,
             "S56" to Spacing.S56,
             "S60" to Spacing.S60,
             "S72" to Spacing.S72,
             "S76" to Spacing.S76,
-            "S80" to Spacing.S80,
             "S84" to Spacing.S84,
             "S88" to Spacing.S88,
-            "S96" to Spacing.S96,
-            "S104" to Spacing.S104,
-            "S108" to Spacing.S108,
             "S144" to Spacing.S144,
             // 全屏视口与系统安全边界
             "SCREEN_EDGE_GESTURE_GUARD" to Spacing.SCREEN_EDGE_GESTURE_GUARD,
@@ -89,12 +83,9 @@ class SpacingTest {
             "BAR_THUMB_GRAB_SLOP" to Spacing.BAR_THUMB_GRAB_SLOP,
             "BAR_GRAB_DECAY" to Spacing.BAR_GRAB_DECAY,
             // 左侧选台栏与频道滚轮
-            "TAB_TOP_PAD_TV" to Spacing.TAB_TOP_PAD_TV,
-            "TAB_BOTTOM_PAD_TV" to Spacing.TAB_BOTTOM_PAD_TV,
-            "TAB_INDICATOR_BOTTOM_TV" to Spacing.TAB_INDICATOR_BOTTOM_TV,
-            "TAB_TOP_PAD_PHONE" to Spacing.TAB_TOP_PAD_PHONE,
-            "TAB_BOTTOM_PAD_PHONE" to Spacing.TAB_BOTTOM_PAD_PHONE,
-            "TAB_INDICATOR_BOTTOM_PHONE" to Spacing.TAB_INDICATOR_BOTTOM_PHONE,
+            "TAB_TOP_PAD" to Spacing.TAB_TOP_PAD,
+            "TAB_BOTTOM_PAD" to Spacing.TAB_BOTTOM_PAD,
+            "TAB_INDICATOR_BOTTOM" to Spacing.TAB_INDICATOR_BOTTOM,
             "TAB_BAR_BOTTOM_GAP" to Spacing.TAB_BAR_BOTTOM_GAP,
             "FOCUS_CARD_V_INSET" to Spacing.FOCUS_CARD_V_INSET,
             "CHANNEL_ROW_H_PAD_TV" to Spacing.CHANNEL_ROW_H_PAD_TV,
@@ -185,7 +176,7 @@ class SpacingTest {
             assertOnFourDpGrid(name, value)
         }
 
-        // 底栏进度条触控内缩与负边距补偿还原出的视觉间距必须精准落回 8dp / 12dp
+        // 底栏进度条触控内缩与负边距补偿还原出的视觉间距必须精准落回 4dp / 4dp
         assertOnFourDpGrid("PROGRESS_TOUCH_INSET_DP", ProgramOverlay.PROGRESS_TOUCH_INSET_DP)
         assertEqualTokens(
             "programRow -> progressBar visual gap",
@@ -294,7 +285,7 @@ class SpacingTest {
         assertEqualTokens(
             "phone docked top aligns with drawer tab",
             Spacing.OVERLAY_DOCKED_TOP_PHONE,
-            sum(Spacing.PANEL_TOP_PHONE, Spacing.TAB_TOP_PAD_PHONE),
+            sum(Spacing.PANEL_TOP_PHONE, Spacing.TAB_TOP_PAD),
         )
         assertEqualTokens(
             "phone docked top aligns with guide header",
@@ -304,7 +295,7 @@ class SpacingTest {
         assertEqualTokens(
             "TV docked top aligns with drawer tab",
             Spacing.OVERLAY_DOCKED_TOP_TV,
-            sum(Spacing.PANEL_TOP_TV, Spacing.TAB_TOP_PAD_TV),
+            sum(Spacing.PANEL_TOP_TV, Spacing.TAB_TOP_PAD),
         )
         assertEqualTokens(
             "TV docked top aligns with guide header",

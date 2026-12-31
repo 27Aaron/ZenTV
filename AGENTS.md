@@ -110,7 +110,7 @@ python3 tools/kotlin-warnings/lspdiag.py 文件 [文件 ...]   # 只查这几个
   手机上滚轮只是浏览，滚动不换台，点哪一行才换到哪个台，红字和音浪始终标在正在播的那个台上
   （`selectOnTap`）。手机上点选之后**侧边栏不收起**，可以接着挑，回全屏点右侧画面、在面板上左滑或按返回；
   电视点选（确定键）照旧收起。左右键切分组时电视和手机都只翻页不换台（免得从「央视」按右路过「卫视」去「设置」时把当前台切走），切到目标组后按上下键或确定键才换台。
-- `GuidePanel.kt`：播放页右侧的「节目单」面板（与左侧 `ChannelDrawer` 互斥、同宽 35.5% 对称，按需创建），内嵌 `CatchupPanel` 展示当前频道 7 天节目单。
+- `GuidePanel.kt`：播放页右侧的「节目单」面板（与左侧 `ChannelDrawer` 互斥、同宽 38.2% 对称，按需创建），内嵌 `CatchupPanel` 展示当前频道 7 天节目单。
   展开时视频等比缩到面板左侧，`ProgramOverlay` 镜像停靠到右侧面板左边（`DockEdge.RIGHT`）。
   电视直播态按右键呼出，上下选档、左右按天跳转（`CatchupPanel.stepDay`）、确定键收起面板并起播、返回/菜单键收起；
   手机从右半屏往中间滑出（右边缘 32dp 留给系统返回手势）或点「● 回看中」徽标打开，面板上向右滑、点左侧画面或按返回收起，点选后留着面板接着挑。
@@ -264,7 +264,7 @@ cKey 里的 guard 是纯 Kotlin 算的（`GuardCodec`）：引擎里那条路要
 guard 和 cKey 用同一个服务器时间：老盒子开机后系统时间常常是错的，拿本地时间算出来的 guard 会被当成过期的。
 
 **R8 会改掉身份**：引擎会读 `classes.dex`，R8 改掉类名会让 cKey 从 682 掉到 607 → CDN 403 → 起不来。
-所以 `app/proguard-rules.pro` 里 `-keep class com.zentv.app.** { *; }` 是**必须的**。
+所以 `app/proguard-rules.pro` 里 `-keep class com.zentv.app.**`（保住类名，允许 R8 裁剪内部死方法）和 `-keep class com.zentv.app.ckey.** { *; }` 是**必须的**。
 实测加新类（多一个 Kotlin 文件）长度仍是 682，说明它读的是类名而不是类数量或顺序，日常加代码不受影响。
 
 **`libstdc++.so`**：新系统不再自带，`libckeygenerator.so` 会加载失败。

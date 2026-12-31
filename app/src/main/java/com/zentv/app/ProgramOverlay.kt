@@ -285,7 +285,7 @@ class ProgramOverlay(private val context: Context) {
      * 顶栏右上角时钟与网速的三档显示策略：
      * - `OFF`：浮层与全屏都不显示且停采样/停计时；
      * - `OVERLAY`：仅在浮层或面板展开时显示；
-     * - `ALWAYS`：浮层收起后只淡掉文字条和遮罩，右上角对应项继续以 70% 半透留驻。
+     * - `ALWAYS`：浮层收起后只淡掉文字条和遮罩，右上角对应项继续以 85% 半透留驻。
      */
     private var clockMode: ClockMode = ClockMode.OVERLAY
     private var speedMode: NetSpeedMode = NetSpeedMode.OFF
@@ -663,7 +663,7 @@ class ProgramOverlay(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
-            // 进度条视图保持 36dp 真实触控高度（4dp 细条居中绘制，上下各 16dp），用负边距精确还原 8dp / 12dp 格式塔间距；
+            // 进度条视图保持 36dp 真实触控高度（4dp 细条居中绘制，上下各 16dp），用负边距精确还原 4dp / 4dp 紧凑间距；
             // 避免用 TouchDelegate 扩大滑条热区——AOSP TouchDelegate 会把热区内的 event.x 改写为中点坐标导致无法拖动
             addView(
                 progressBar,

@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
 import java.util.Random
 import java.util.TimeZone
 
@@ -137,13 +138,21 @@ class ProgramOverlayTest {
         val yesterdayEvening = evening - 24 * 3600L
         val twoDaysAgo = evening - 48 * 3600L
 
-        assertEquals(
-            CatchupPanel.dayKeyFor(morning, shanghai),
-            CatchupPanel.dayKeyFor(evening, shanghai),
-        )
-        assertEquals("今天 · 12月8日", CatchupPanel.formatDayLabel(evening, evening, shanghai))
-        assertEquals("昨天 · 12月7日", CatchupPanel.formatDayLabel(yesterdayEvening, evening, shanghai))
-        assertEquals("12月6日 周日", CatchupPanel.formatDayLabel(twoDaysAgo, evening, shanghai))
+        val cal = Calendar.getInstance(shanghai).apply { timeInMillis = morning * 1000L }
+        val morningKey = CatchupPanel.calendarDayKey(cal)
+        cal.timeInMillis = evening * 1000L
+        val todayKey = CatchupPanel.calendarDayKey(cal)
+        assertEquals(morningKey, todayKey)
+
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterdayKey = CatchupPanel.calendarDayKey(cal)
+        fun labelFor(epochSec: Long): String {
+            cal.timeInMillis = epochSec * 1000L
+            return CatchupPanel.formatDayLabel(cal, CatchupPanel.calendarDayKey(cal), todayKey, yesterdayKey)
+        }
+        assertEquals("今天 · 12月8日", labelFor(evening))
+        assertEquals("昨天 · 12月7日", labelFor(yesterdayEvening))
+        assertEquals("12月6日 周日", labelFor(twoDaysAgo))
     }
 
     @Test

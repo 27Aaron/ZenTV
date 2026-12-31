@@ -87,14 +87,14 @@ internal object Typography {
         return false
     }
 
-    internal fun isCjk(ch: Char): Boolean {
+    private fun isCjk(ch: Char): Boolean {
         val code = ch.code
         return code in 0x4E00..0x9FFF ||
             code in 0x3400..0x4DBF ||
             code in 0xF900..0xFAFF
     }
 
-    internal fun isLatinOrDigit(ch: Char): Boolean =
+    private fun isLatinOrDigit(ch: Char): Boolean =
         ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9'
 
     internal fun hasCjk(text: String): Boolean {

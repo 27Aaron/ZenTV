@@ -1377,16 +1377,8 @@ internal class CatchupPanel(
             return dxPx * velocityXPx > 0f && abs(velocityXPx) >= flingThresholdPx
         }
 
-        private fun calendarDayKey(calendar: Calendar): Long =
+        internal fun calendarDayKey(calendar: Calendar): Long =
             calendar.get(Calendar.YEAR) * 1000L + calendar.get(Calendar.DAY_OF_YEAR)
-
-        /** 指定时区的「天」编号（Calendar 本身按时区换算，不能再叠加 tzOffsetMs） */
-        internal fun dayKeyFor(epochSec: Long, timeZone: TimeZone): Long {
-            val calendar = Calendar.getInstance(timeZone).apply {
-                timeInMillis = epochSec * 1000L
-            }
-            return calendarDayKey(calendar)
-        }
 
         private inline fun findAdjacentPlayableDay(
             size: Int,
@@ -1416,59 +1408,8 @@ internal class CatchupPanel(
             hasSelectable = { dayHasSelectable[it] },
         )
 
-        private inline fun findDayStepTarget(
-            size: Int,
-            currentKey: Long,
-            delta: Int,
-            isSelectable: (Int) -> Boolean,
-            dayKeyAt: (Int) -> Long?,
-        ): Int {
-            if (delta == 0) return -1
-            if (delta > 0) {
-                for (i in 0 until size) {
-                    if (isSelectable(i)) {
-                        val key = dayKeyAt(i)
-                        if (key != null && key > currentKey) return i
-                    }
-                }
-                return -1
-            }
-            var targetKey = Long.MIN_VALUE
-            var firstIdx = -1
-            for (i in 0 until size) {
-                if (isSelectable(i)) {
-                    val key = dayKeyAt(i)
-                    if (key != null && key < currentKey && key > targetKey) {
-                        targetKey = key
-                        firstIdx = i
-                    }
-                }
-            }
-            return firstIdx
-        }
-
-        /**
-         * 在按时间升序的节目列表里定位上一天（[delta] < 0）或下一天（[delta] > 0）的第一档可选节目。
-         * 跳过整天都不可选的日期；没有目标日期返回 -1。
-         */
-        internal fun findDayStepTarget(
-            dayKeys: List<Long?>,
-            selectable: List<Boolean>,
-            currentKey: Long,
-            delta: Int,
-        ): Int {
-            if (dayKeys.size != selectable.size) return -1
-            return findDayStepTarget(
-                size = dayKeys.size,
-                currentKey = currentKey,
-                delta = delta,
-                isSelectable = { selectable[it] },
-                dayKeyAt = { dayKeys[it] },
-            )
-        }
-
         /** 复用已定位到目标时刻的 Calendar 生成日期分组标题，避免 7 天列表循环里反复建 Calendar */
-        private fun formatDayLabel(
+        internal fun formatDayLabel(
             target: Calendar,
             targetKey: Long,
             todayKey: Long,
@@ -1480,16 +1421,6 @@ internal class CatchupPanel(
             if (targetKey == yesterdayKey) return "昨天 · ${month}月${day}日"
             val weekDay = WEEK_DAY_NAMES[target.get(Calendar.DAY_OF_WEEK) - 1]
             return "${month}月${day}日 周$weekDay"
-        }
-
-        /** 日期分组标题：今天 / 昨天直观标注，其余显示「M月d日 周X」 */
-        internal fun formatDayLabel(dayStartSec: Long, nowSec: Long, timeZone: TimeZone): String {
-            val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowSec * 1000L }
-            val todayKey = calendarDayKey(cal)
-            cal.add(Calendar.DAY_OF_YEAR, -1)
-            val yesterdayKey = calendarDayKey(cal)
-            cal.timeInMillis = dayStartSec * 1000L
-            return formatDayLabel(cal, calendarDayKey(cal), todayKey, yesterdayKey)
         }
     }
 }

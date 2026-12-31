@@ -84,7 +84,7 @@ internal object Motion {
     const val PRESS_UP_MS = 180L
 
     /** 文字颜色平滑过渡 */
-    const val COLOR_TRANSITION_MS = 180L
+    private const val COLOR_TRANSITION_MS = 180L
 
     /** 加载呼吸脉冲（封面红杠、慢换台胶囊） */
     const val PULSE_MS = 1200L

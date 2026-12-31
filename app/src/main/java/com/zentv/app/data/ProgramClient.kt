@@ -16,7 +16,7 @@ data class Program(
         get() = safeAdd(startAt, durationSec)
 
     /** 时刻 [t]（服务器时间，秒）落不落在这档节目里 */
-    fun covers(t: Long): Boolean = t >= startAt && t < endAt
+    fun covers(t: Long): Boolean = t in startAt..<endAt
 }
 
 /** 节目单接口的一次应答 */

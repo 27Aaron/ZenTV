@@ -34,7 +34,6 @@ import com.zentv.app.data.ProgramGuide
 import com.zentv.app.data.SnapshotLoader
 import com.zentv.app.data.ThemeMode
 import com.zentv.app.data.YspClient
-import com.zentv.app.data.formatClock as formatDataClock
 import com.zentv.app.player.AudioCapability.isPlayable
 import java.util.TimeZone
 import kotlin.math.abs
@@ -262,9 +261,7 @@ class ChannelDrawer(
                     context.dp(SHORT_BAR_H_DP).coerceAtLeast(3),
                     Gravity.BOTTOM or Gravity.START,
                 ).apply {
-                    bottomMargin = context.dp(
-                        if (context.isTv()) Spacing.TAB_INDICATOR_BOTTOM_TV else Spacing.TAB_INDICATOR_BOTTOM_PHONE,
-                    )
+                    bottomMargin = context.dp(Spacing.TAB_INDICATOR_BOTTOM)
                 },
             )
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -1913,12 +1910,8 @@ class ChannelDrawer(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             isFocusable = false
-            // 手机端与右侧节目单顶部留白齐平（8dp）并保留充裕触控高度；电视用遥控器保持紧凑高度
-            val topPadding = context.dp(if (context.isTv()) Spacing.TAB_TOP_PAD_TV else Spacing.TAB_TOP_PAD_PHONE)
-            val bottomPadding = context.dp(
-                if (context.isTv()) Spacing.TAB_BOTTOM_PAD_TV else Spacing.TAB_BOTTOM_PAD_PHONE,
-            )
-            setPadding(0, topPadding, 0, bottomPadding)
+            // 双端统一 4dp 顶内边距（与面板顶留白相加齐平右侧停靠顶栏）+ 12dp 底内边距给短底杠留出呼吸区
+            setPadding(0, context.dp(Spacing.TAB_TOP_PAD), 0, context.dp(Spacing.TAB_BOTTOM_PAD))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight)
             addView(label)
             setOnClickListener {
@@ -2213,9 +2206,5 @@ class ChannelDrawer(
             if (size <= 0) return 0
             return (((center + offset) % size) + size) % size
         }
-
-        /** 本地时区的「时:分」，兼容 API 21 的欧几里得取模（负时间戳、负时区偏移也不出负数） */
-        internal fun formatClock(epochSec: Long, tzOffsetMs: Int): String =
-            formatDataClock(epochSec, tzOffsetMs)
     }
 }

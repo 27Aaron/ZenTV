@@ -271,10 +271,8 @@ internal class EdgeDrawerPanel(
             ?: containerWidthPx.takeIf { it > 0 }
             ?: context.resources.displayMetrics.widthPixels
 
-    private fun computePanelWidth(): Int {
-        val ratio = if (isTvDevice) TV_PANEL_WIDTH_RATIO else PANEL_WIDTH_RATIO
-        return (containerWidthPx * ratio).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
-    }
+    private fun computePanelWidth(): Int =
+        (containerWidthPx * PANEL_WIDTH_RATIO).toInt().coerceAtLeast(context.dp(MIN_PANEL_WIDTH_DP))
 
     private inner class PanelView : FrameLayout(context) {
         /**
@@ -502,7 +500,6 @@ internal class EdgeDrawerPanel(
 
         /** 面板宽度占比：手机与电视统一按黄金分割（左侧 38.2% : 右侧 61.8%），左右两侧栏对称 */
         private const val PANEL_WIDTH_RATIO = 0.382f
-        private const val TV_PANEL_WIDTH_RATIO = 0.382f
         private const val MIN_PANEL_WIDTH_DP = 216
         private const val COMPACT_PANEL_THRESHOLD_DP = 310
         /** 非电视设备横屏可用高度低于 460dp（典型 20:9 手机 ~360–430dp）自动进紧凑密度，平板与 TV 不受影响 */

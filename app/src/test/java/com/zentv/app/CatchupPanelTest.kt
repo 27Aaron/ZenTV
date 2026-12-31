@@ -2,9 +2,10 @@ package com.zentv.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.Calendar
 import java.util.TimeZone
 
-/** 回看节目单按天跳转（左右键）与日期分组标题的边界行为测试。 */
+/** 回看节目单按天分页跳转、横滑手势与日期分组标题的边界行为测试。 */
 class CatchupPanelTest {
 
     @Test
@@ -12,43 +13,18 @@ class CatchupPanelTest {
         val tz = TimeZone.getTimeZone("GMT+8")
         // 2026-12-08 12:00:00 +08:00（周二）
         val todayNoon = 1_796_702_400L
-        assertEquals("今天 · 12月8日", CatchupPanel.formatDayLabel(todayNoon, todayNoon, tz))
-        assertEquals("昨天 · 12月7日", CatchupPanel.formatDayLabel(todayNoon - 86_400L, todayNoon, tz))
-        assertEquals("12月6日 周日", CatchupPanel.formatDayLabel(todayNoon - 2 * 86_400L, todayNoon, tz))
-    }
+        val cal = Calendar.getInstance(tz).apply { timeInMillis = todayNoon * 1000L }
+        val todayKey = CatchupPanel.calendarDayKey(cal)
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterdayKey = CatchupPanel.calendarDayKey(cal)
 
-    @Test
-    fun stepDayMovesToFirstSelectableRowOfAdjacentDay() {
-        // 索引：0=回到直播, 1=Day1 不可选, 2=Day1 可选A, 3=Day1 可选B, 4=Day2 可选A, 5=Day3 可选A, 6=Day3 未来不可选
-        val dayKeys = listOf(null, 2026341L, 2026341L, 2026341L, 2026342L, 2026343L, 2026343L)
-        val selectable = listOf(true, false, true, true, true, true, false)
-
-        assertEquals(4, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026343L, delta = -1))
-        assertEquals(2, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026342L, delta = -1))
-        assertEquals(-1, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026341L, delta = -1))
-
-        assertEquals(4, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026341L, delta = 1))
-        assertEquals(5, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026342L, delta = 1))
-        assertEquals(-1, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026343L, delta = 1))
-    }
-
-    @Test
-    fun stepDaySkipsEntireUnplayableDay() {
-        val dayKeys = listOf(2026341L, 2026342L, 2026342L, 2026343L)
-        val selectable = listOf(true, false, false, true)
-
-        assertEquals(0, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026343L, delta = -1))
-        assertEquals(3, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026341L, delta = 1))
-    }
-
-    @Test
-    fun stepDayWorksFromLiveRowWhenTodayHasNoProgramsYet() {
-        // 午夜刚过，列表只有前一天节目，光标在「回到直播」（currentKey=今天）按左应落到昨天第一档
-        val dayKeys = listOf(null, 2026342L, 2026342L)
-        val selectable = listOf(true, true, true)
-
-        assertEquals(1, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026343L, delta = -1))
-        assertEquals(-1, CatchupPanel.findDayStepTarget(dayKeys, selectable, currentKey = 2026343L, delta = 1))
+        fun labelFor(epochSec: Long): String {
+            cal.timeInMillis = epochSec * 1000L
+            return CatchupPanel.formatDayLabel(cal, CatchupPanel.calendarDayKey(cal), todayKey, yesterdayKey)
+        }
+        assertEquals("今天 · 12月8日", labelFor(todayNoon))
+        assertEquals("昨天 · 12月7日", labelFor(todayNoon - 86_400L))
+        assertEquals("12月6日 周日", labelFor(todayNoon - 2 * 86_400L))
     }
 
     @Test

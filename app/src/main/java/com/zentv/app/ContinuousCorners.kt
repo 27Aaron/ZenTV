@@ -89,6 +89,9 @@ internal object ContinuousCorners {
         return true
     }
 
+    /** UI 线程路径构建复用缓冲区（避免 [buildPath] 每次分配 9 元素数组） */
+    private val controlsScratch = FloatArray(9)
+
     /**
      * 在 [path] 中写入指定矩形的连续圆角闭合路径（顺时针，调用前自动 `rewind`，零对象分配）。
      */
@@ -104,21 +107,19 @@ internal object ContinuousCorners {
         val width = right - left
         val height = bottom - top
         if (width <= 0f || height <= 0f) return
-        val minHalf = min(width, height) * 0.5f
-        if (radius <= 0f) {
+        val c = controlsScratch
+        if (!computeCornerControls(width, height, radius, c)) {
             path.addRect(left, top, right, bottom, Path.Direction.CW)
             return
         }
-        val r = min(radius, minHalf)
-        val t = effectiveSmoothing(width, height, r)
-        val p0x = min(lerp(C0_X, A0_X, t) * r, minHalf)
-        val p1x = lerp(C1_X, A1_X, t) * r
-        val p2x = lerp(C2_X, A2_X, t) * r
-        val p2y = lerp(C2_Y, 0f, t) * r
-        val p3x = lerp(C3_X, A3_X, t) * r
-        val p3y = lerp(C3_Y, A3_Y, t) * r
-        val p4x = lerp(C4_X, A4_X, t) * r
-        val p4y = lerp(C4_Y, A4_Y, t) * r
+        val p0x = c[0]
+        val p1x = c[1]
+        val p2x = c[2]
+        val p2y = c[3]
+        val p3x = c[4]
+        val p3y = c[5]
+        val p4x = c[6]
+        val p4y = c[7]
 
         // 顶边 → 右上角
         path.moveTo(left + p0x, top)

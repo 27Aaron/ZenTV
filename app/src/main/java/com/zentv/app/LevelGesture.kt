@@ -1,7 +1,5 @@
 package com.zentv.app
 
-import kotlin.math.roundToInt
-
 /**
  * 手机左右半屏上下滑的换算：左半屏调亮度，右半屏调音量。
  *
@@ -29,12 +27,6 @@ internal object LevelGesture {
         if (heightPx <= 0) return startFraction.coerceIn(0f, 1f)
         val delta = -dyPx / (heightPx * VOLUME_TRAVEL)
         return (startFraction + delta).coerceIn(0f, 1f)
-    }
-
-    fun volume(start: Int, dyPx: Float, heightPx: Int, max: Int): Int {
-        if (heightPx <= 0 || max <= 0) return start.coerceIn(0, max.coerceAtLeast(0))
-        val delta = -dyPx / (heightPx * VOLUME_TRAVEL) * max
-        return (start + delta).roundToInt().coerceIn(0, max)
     }
 
     /** 标准 Android 系统亮度上限（国产 OEM 常见 1023 / 2047 / 4095） */

@@ -21,21 +21,6 @@ class LevelGestureTest {
     }
 
     @Test
-    fun volumeStepsAreRoundedAndClamped() {
-        // 上下滑动方向和一屏的行程：从静音往上滑一屏到最大
-        assertEquals(15, LevelGesture.volume(0, -0.8f * 1000, 1000, 15))
-        assertEquals(0, LevelGesture.volume(15, 0.8f * 1000, 1000, 15))
-        // 半程约一半，按整数级取整
-        assertEquals(8, LevelGesture.volume(0, -0.4f * 1000, 1000, 15))
-        // 越界夹住
-        assertEquals(15, LevelGesture.volume(15, -500f, 1000, 15))
-        assertEquals(0, LevelGesture.volume(0, 500f, 1000, 15))
-        // 异常参数原样返回
-        assertEquals(3, LevelGesture.volume(3, -100f, 0, 15))
-        assertEquals(0, LevelGesture.volume(0, -100f, 1000, 0))
-    }
-
-    @Test
     fun volumeFractionFollowsContinuousFingerTravelAndClamps() {
         // 连续浮点比例：上滑半程走过 0.5，下滑对称回退
         assertEquals(0.5f, LevelGesture.volumeFraction(0f, -0.4f * 1000, 1000), 0.001f)

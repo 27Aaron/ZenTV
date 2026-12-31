@@ -2834,17 +2834,6 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             to: VideoRect,
         ): Boolean = (animate || inFlight) && from != null && from != to
 
-        /** 两个矩形之间按比例取中间值；两端宽高比相同时中间值也保持同一比例 */
-        internal fun lerpVideoRect(from: VideoRect, to: VideoRect, fraction: Float): VideoRect {
-            fun lerp(a: Int, b: Int): Int = (a + (b - a) * fraction).roundToInt()
-            return VideoRect(
-                left = lerp(from.left, to.left),
-                top = lerp(from.top, to.top),
-                width = lerp(from.width, to.width),
-                height = lerp(from.height, to.height),
-            )
-        }
-
         /** 计算右侧缩小预览画面的居中位置和尺寸，保持视频原始比例不裁切、不与上下信息条重叠 */
         internal fun computeShrunkVideoRect(
             totalWidth: Int,
