@@ -11,7 +11,7 @@ package com.zentv.app
  *    - 对称与连续性（Symmetry & Continuity）：左右抽屉面板、停靠预览视频与停靠浮层共享同一套边界 Token，
  *      确保跨屏顶底基线与列表阅读线对齐。
  *
- * 注：字体/音浪的 `1dp` 光学基线补偿、微字号双行网速内部行距 `2.4dp` 以及组件固有尺寸
+ * 注：字体/音浪的 `1dp` 光学基线补偿、微字号双行网速内部行距 `1.5dp` 与箭头微距 `3dp` 以及组件固有尺寸
  * （如 `14×2dp` 底杠、`5dp` 进度圆球半径、16:9 缩略图尺寸）不属于布局间距，不纳入此表。
  */
 internal object Spacing {
@@ -95,9 +95,8 @@ internal object Spacing {
     const val BADGE_SIBLING_GAP = S8
     const val CHANNEL_TRIGGER_ICON_GAP = S8
     const val CHANNEL_TO_BADGES_GAP = S12
-    const val SPEED_ARROW_GAP = S4
-    const val RIGHT_HEADER_SPEED_GAP_PHONE = S8
-    const val RIGHT_HEADER_SPEED_GAP_TV = S12
+    const val RIGHT_HEADER_SPEED_GAP_PHONE = S12
+    const val RIGHT_HEADER_SPEED_GAP_TV = S16
     const val HEADER_REGIONS_GAP = S16
 
     /** 底栏进度条：36dp 触控区居中绘 4dp 轨道（上下各 16dp）；双端统一 4/4dp 布局间距，叠字框余白后呈紧凑黄金比 */

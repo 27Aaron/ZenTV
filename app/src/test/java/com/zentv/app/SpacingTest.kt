@@ -66,7 +66,6 @@ class SpacingTest {
             "BADGE_SIBLING_GAP" to Spacing.BADGE_SIBLING_GAP,
             "CHANNEL_TRIGGER_ICON_GAP" to Spacing.CHANNEL_TRIGGER_ICON_GAP,
             "CHANNEL_TO_BADGES_GAP" to Spacing.CHANNEL_TO_BADGES_GAP,
-            "SPEED_ARROW_GAP" to Spacing.SPEED_ARROW_GAP,
             "RIGHT_HEADER_SPEED_GAP_PHONE" to Spacing.RIGHT_HEADER_SPEED_GAP_PHONE,
             "RIGHT_HEADER_SPEED_GAP_TV" to Spacing.RIGHT_HEADER_SPEED_GAP_TV,
             "HEADER_REGIONS_GAP" to Spacing.HEADER_REGIONS_GAP,
@@ -206,6 +205,17 @@ class SpacingTest {
             "channel trigger internal vs external gap",
             Spacing.CHANNEL_TRIGGER_ICON_GAP,
             Spacing.CHANNEL_TO_BADGES_GAP,
+        )
+        assertStrictlyIncreasing(
+            "right header speed-clock breathing gap",
+            Spacing.BADGE_H_PAD,
+            Spacing.RIGHT_HEADER_SPEED_GAP_PHONE,
+            Spacing.RIGHT_HEADER_SPEED_GAP_TV,
+        )
+        assertLessOrEqual(
+            "right header speed-clock gap <= header regions gap",
+            Spacing.RIGHT_HEADER_SPEED_GAP_TV,
+            Spacing.HEADER_REGIONS_GAP,
         )
 
         // 底栏邻近性：底栏内部紧凑间距（4dp） < 停靠底边距（12/20dp） < 全屏底边距（20/28dp）
