@@ -38,6 +38,11 @@ internal const val TV_FOCUS_TOP = 0x24FFFFFF
 internal const val TV_FOCUS_BOTTOM = 0x14FFFFFF
 internal const val TV_FOCUS_STROKE = 0x26FFFFFF
 
+/** 全应用悬浮提示胶囊统一轻透烟熏微玻璃材质（底部提示卡 / 首次引导 / 亮度音量 HUD 共用） */
+internal const val HUD_PILL_TOP = 0x8A2A2A2E.toInt()
+internal const val HUD_PILL_BOTTOM = 0x991E1E22.toInt()
+internal const val HUD_PILL_STROKE = 0x30FFFFFF
+
 fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density).toInt()
 
@@ -196,6 +201,15 @@ internal fun tvFocusCardDrawable(context: Context, radiusDp: Int = TV_FOCUS_RADI
     ).apply {
         cornerRadius = context.dp(radiusDp).toFloat()
         setStroke(1, TV_FOCUS_STROKE)
+    }
+
+internal fun hudPillDrawable(radiusPx: Float): GradientDrawable =
+    GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(HUD_PILL_TOP, HUD_PILL_BOTTOM),
+    ).apply {
+        cornerRadius = radiusPx
+        setStroke(1, HUD_PILL_STROKE)
     }
 
 /**

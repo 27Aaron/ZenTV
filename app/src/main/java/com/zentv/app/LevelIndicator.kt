@@ -3,9 +3,11 @@ package com.zentv.app
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +48,7 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
     /** 字号固定，提前算好基线偏移，避免 onDraw 每帧分配 FontMetrics */
     private val valueBaselineOffset = (valuePaint.fontMetrics.ascent + valuePaint.fontMetrics.descent) / 2f
+    private val pillFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -105,6 +108,19 @@ internal class LevelIndicator(context: Context) : View(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         pill.set(pillStrokeW, pillStrokeW, w - pillStrokeW, h - pillStrokeW)
         pillRadius = pill.height() / 2f
+        pillFillPaint.shader = if (h > 0) {
+            LinearGradient(
+                0f,
+                pill.top,
+                0f,
+                pill.bottom,
+                HUD_PILL_TOP,
+                HUD_PILL_BOTTOM,
+                Shader.TileMode.CLAMP,
+            )
+        } else {
+            null
+        }
         cy = h / 2f
         valueRight = w - sidePad
         val barRight = valueRight - valueSlotGap
@@ -113,9 +129,8 @@ internal class LevelIndicator(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        fillPaint.color = PILL_COLOR
-        canvas.drawRoundRect(pill, pillRadius, pillRadius, fillPaint)
-        strokePaint.color = STROKE_COLOR
+        canvas.drawRoundRect(pill, pillRadius, pillRadius, pillFillPaint)
+        strokePaint.color = HUD_PILL_STROKE
         strokePaint.strokeWidth = pillStrokeW
         canvas.drawRoundRect(pill, pillRadius, pillRadius, strokePaint)
 
@@ -285,8 +300,6 @@ internal class LevelIndicator(context: Context) : View(context) {
         const val HIDE_DELAY_MS = 900L
         const val ENTRY_SCALE = 0.94f
         const val EXIT_SCALE = 0.96f
-        const val PILL_COLOR = 0xD40A0A0A.toInt()
-        const val STROKE_COLOR = 0x29FFFFFF
         const val TRACK_COLOR = 0x2EFFFFFF
         const val MUTED_TEXT_COLOR = 0xFFB0B0B0.toInt()
     }
