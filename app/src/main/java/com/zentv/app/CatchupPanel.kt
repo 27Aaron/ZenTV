@@ -123,7 +123,15 @@ internal class CatchupPanel(
         letterSpacing = 0.04f
     }
 
-    /** 手机端回看态展示可点「回到直播」（带独立触控内边距）；电视端不占位，改由下方固定日期栏承接按天切换 */
+    /** 顶栏右侧能力标签（「7 天回看」/「节目单」），与下方日期箭头及列表状态字右缘垂线齐平 */
+    private val headerTagView = context.singleLineText(
+        if (selectOnTap) SECTION_TEXT_SP else TV_SECTION_TEXT_SP,
+        OklchTheme.palette.textSection,
+    ).apply {
+        letterSpacing = 0.04f
+    }
+
+    /** 手机端回看态展示可点「回到直播」（替代右侧标签位，带独立触控内边距）；电视端不占位 */
     private val headerLiveAction: TextView? = if (selectOnTap) {
         context.singleLineText(
             SECTION_TEXT_SP,
@@ -227,7 +235,7 @@ internal class CatchupPanel(
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
         if (selectOnTap) {
-            // 「回到直播」按钮自带与行内边距一致的水平内边距，右缘补 0 即可精准对齐下方列表右缘
+            // 右侧标签与「回到直播」按钮自带与行内边距一致的右内边距，容器右缘补 0 即可精准对齐下方列表右缘
             setPadding(
                 context.dp(Spacing.GUIDE_ROW_H_PAD),
                 0,
@@ -236,6 +244,12 @@ internal class CatchupPanel(
             )
             headerTitleView.setPadding(
                 0,
+                context.dp(Spacing.GUIDE_HEADER_ACTION_V_PAD),
+                0,
+                context.dp(Spacing.GUIDE_HEADER_BOTTOM),
+            )
+            headerTagView.setPadding(
+                context.dp(Spacing.GUIDE_TITLE_TO_STATUS_GAP),
                 context.dp(Spacing.GUIDE_HEADER_ACTION_V_PAD),
                 context.dp(Spacing.GUIDE_HEADER_ACTION_H_PAD),
                 context.dp(Spacing.GUIDE_HEADER_BOTTOM),
@@ -255,11 +269,18 @@ internal class CatchupPanel(
             )
         }
         val titleMin = headerTitleView.lockCjkSingleLineMinHeight()
+        val tagMin = headerTagView.lockCjkSingleLineMinHeight()
         val actionMin = headerLiveAction?.lockCjkSingleLineMinHeight() ?: 0
         if (selectOnTap) {
-            minimumHeight = maxOf(titleMin, actionMin)
+            minimumHeight = maxOf(titleMin, tagMin, actionMin)
         }
         addView(headerTitleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(
+            headerTagView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (!selectOnTap) marginStart = context.dp(Spacing.GUIDE_TITLE_TO_STATUS_GAP)
+            },
+        )
         headerLiveAction?.let { action ->
             addView(
                 action,
@@ -606,6 +627,7 @@ internal class CatchupPanel(
     fun applyTheme(palette: ThemePalette) {
         liveDotSpan.color = palette.brand
         headerTitleView.setTextColor(palette.textSection)
+        headerTagView.setTextColor(palette.textSection)
         headerLiveAction?.setTextColor(palette.brand)
         dayLabelView.setTextColor(palette.textOption)
         tipIcon.setColor(palette.textMuted)
@@ -1063,14 +1085,17 @@ internal class CatchupPanel(
     }
 
     private fun bindHeader(channelName: String, inCatchup: Boolean, catchupSupported: Boolean = true) {
-        headerTitleView.text = Typography.format(
-            when {
-                channelName.isEmpty() -> if (catchupSupported) "节目单 · 7 天回看" else "节目单"
-                catchupSupported -> "$channelName · 7 天回看"
-                else -> "$channelName · 节目单"
-            },
-        )
-        headerLiveAction?.visibility = if (selectOnTap && inCatchup) View.VISIBLE else View.GONE
+        headerTitleView.text = Typography.format(channelName.ifEmpty { "节目单" })
+        val showLiveAction = selectOnTap && inCatchup
+        headerLiveAction?.visibility = if (showLiveAction) View.VISIBLE else View.GONE
+        val tagText = when {
+            showLiveAction -> ""
+            catchupSupported -> "7 天回看"
+            channelName.isNotEmpty() -> "节目单"
+            else -> ""
+        }
+        headerTagView.text = Typography.format(tagText)
+        headerTagView.visibility = if (tagText.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun bindProgramRowView(convertView: View?, row: ProgramRow, position: Int): View {
