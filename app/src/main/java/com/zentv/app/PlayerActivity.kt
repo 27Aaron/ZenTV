@@ -191,11 +191,12 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
     private var cardKind: CardKind = CardKind.NONE
 
     /**
-     * 应用内更新只在设置页显示状态，画面上不弹东西：
-     * 后台静默检查，用户翻开设置才看到当前版本 / 新版本 / 下载进度。
+     * 应用内更新只在设置页展示完整状态，画面上不弹提示：
+     * 后台静默检查，发现新版本时在顶部「设置」标签右上角亮起小红点，翻开设置可查看版本与进度。
      */
     private var updateDetail = ""
     private var updateHighlight = false
+    private var updateBadge = false
     private var updateAttached = false
     private var updateStartCheckDone = false
     private val updateStateListener: (UpdateManager.State) -> Unit = { onUpdateState(it) }
@@ -417,7 +418,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
         created.setClockMode(clockMode)
         created.setNetSpeedMode(netSpeedMode)
         created.setAutoStartMode(autoStartMode)
-        created.setUpdateState(updateDetail, updateHighlight)
+        created.setUpdateState(updateDetail, updateHighlight, updateBadge)
         created.setCutoutInsets(cutoutLeft, cutoutTop, cutoutBottom)
         drawerHost.addView(created.view, fullScreenParams())
         created.updateLayoutForScreenWidth(rootView.width)
@@ -1876,7 +1877,7 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
 
     // ---------- 应用内更新 ----------
 
-    /** 更新只改设置页里那格的状态文字，画面上不弹任何提示 */
+    /** 更新在设置页展示状态，并在确有新版本待处理时点亮「设置」标签小红点，画面上不弹提示 */
     private fun onUpdateState(state: UpdateManager.State) {
         val installed = BuildConfig.VERSION_NAME
         val actionVerb = if (isTelevision) "按确定" else "点击"
@@ -1894,7 +1895,8 @@ class PlayerActivity : Activity(), NativePlayer.Listener {
             state is UpdateManager.State.Downloading ||
             state is UpdateManager.State.PermissionRequired ||
             state is UpdateManager.State.Failed
-        channelDrawer?.setUpdateState(updateDetail, updateHighlight)
+        updateBadge = state.showsBadge
+        channelDrawer?.setUpdateState(updateDetail, updateHighlight, updateBadge)
         // 没有「安装未知应用」权限时把用户带到系统设置页，回来会自动接着装；
         // 页面重建 attach() 回放旧状态时不自动跳，等用户手动再按确定时才跳
         if (updateAttached && state == UpdateManager.State.PermissionRequired) {

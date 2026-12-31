@@ -397,6 +397,19 @@ class UpdateReleaseTest {
         }
     }
 
+    @Test
+    fun updateBadgeOnlyShowsForActionableUpdateStates() {
+        assertTrue(UpdateManager.State.Available("0.9.0").showsBadge)
+        assertTrue(UpdateManager.State.ReadyToInstall("0.9.0").showsBadge)
+        assertTrue(UpdateManager.State.PermissionRequired.showsBadge)
+
+        assertFalse(UpdateManager.State.Idle.showsBadge)
+        assertFalse(UpdateManager.State.Checking.showsBadge)
+        assertFalse(UpdateManager.State.UpToDate.showsBadge)
+        assertFalse(UpdateManager.State.Downloading(42).showsBadge)
+        assertFalse(UpdateManager.State.Failed("检查失败").showsBadge)
+    }
+
     private fun setUpdateField(name: String, value: Any?) {
         val field = UpdateManager::class.java.getDeclaredField(name)
         field.isAccessible = true

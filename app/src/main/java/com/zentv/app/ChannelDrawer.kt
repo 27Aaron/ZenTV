@@ -161,6 +161,16 @@ class ChannelDrawer(
         visibility = View.INVISIBLE
         alpha = 0f
     }
+    private val updateBadgeBackground = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(OklchTheme.palette.brand)
+    }
+    private val updateBadgeDot: View = View(context).apply {
+        background = updateBadgeBackground
+        visibility = View.INVISIBLE
+        alpha = 0f
+    }
+    private var updateBadgeVisible = false
     private var tabIndicatorPositioned = false
     private var centerPress = CENTER_IDLE
     private val centerLongPressRunnable = Runnable {
@@ -246,6 +256,8 @@ class ChannelDrawer(
     init {
         rebuildTabViews()
         val tabBarContainer = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
             addView(
                 tabRow,
                 FrameLayout.LayoutParams(
@@ -263,12 +275,18 @@ class ChannelDrawer(
                     bottomMargin = context.dp(Spacing.TAB_INDICATOR_BOTTOM)
                 },
             )
+            val badgeSizePx = context.dp(UPDATE_BADGE_DP)
+            addView(
+                updateBadgeDot,
+                FrameLayout.LayoutParams(badgeSizePx, badgeSizePx, Gravity.TOP or Gravity.START),
+            )
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 if (isOpen || root.visibility == View.VISIBLE) {
                     updateTabIndicator(
                         animate = false,
                         cursorVisible = !isSettingsTab || settingsPanel.isCursorOnTab,
                     )
+                    positionUpdateBadge()
                 }
             }
         }
@@ -619,6 +637,7 @@ class ChannelDrawer(
         }
         updateLayoutForScreenWidth()
         renderActiveGroup()
+        syncUpdateBadge(animate = false)
         ProgramGuide.refresh(context, pids)
     }
 
@@ -631,9 +650,13 @@ class ChannelDrawer(
             tabRow.addView(tab.container)
         }
         val settingsTab = createGroupTab("设置", settingsIndex)
+        settingsTab.label.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            positionUpdateBadge()
+        }
         groupTabs += settingsTab
         tabRow.addView(settingsTab.container)
         applyTabDensity()
+        positionUpdateBadge()
     }
 
     private fun syncFavoritesFromStorage() {
@@ -788,6 +811,7 @@ class ChannelDrawer(
     internal fun applyTheme(palette: ThemePalette) {
         edgePanel.applyTheme(palette)
         (tabIndicator.background as? ContinuousRoundedDrawable)?.setColor(palette.brand)
+        updateBadgeBackground.setColor(palette.brand)
         updateGroupTabStyles(animateColor = false)
         val cardRadiusPx = context.dp(cardRadiusDp(isCompactPanel())).toFloat()
         (centerFocusFrame?.background as? ContinuousRoundedDrawable)?.apply {
@@ -827,9 +851,13 @@ class ChannelDrawer(
         settingsPanel.setAutoStartMode(mode)
     }
 
-    /** 设置页「版本更新」下面的状态行（当前版本 / 新版本 / 下载进度） */
-    fun setUpdateState(detail: String, highlight: Boolean) {
+    /** 设置页「版本更新」下面的状态行，以及顶部「设置」标签右上角的静默更新红点 */
+    fun setUpdateState(detail: String, highlight: Boolean, showBadge: Boolean) {
         settingsPanel.setUpdateState(detail, highlight)
+        if (updateBadgeVisible != showBadge) {
+            updateBadgeVisible = showBadge
+            syncUpdateBadge(animate = isOpen && root.visibility == View.VISIBLE)
+        }
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
@@ -1854,11 +1882,80 @@ class ChannelDrawer(
     }
 
     private fun applyTabDensity() {
-        val sp = if (isCompactPanel() || groupTabs.size >= 5) COMPACT_TAB_TEXT_SP else TAB_TEXT_SP
+        val compact = isCompactPanel() || groupTabs.size >= 5
+        val sp = if (compact) COMPACT_TAB_TEXT_SP else TAB_TEXT_SP
         for (tab in groupTabs) {
             tab.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             tab.label.lockCjkSingleLineMinHeight(reserveBold = true)
         }
+        val badgeSizePx = context.dp(if (compact) UPDATE_BADGE_COMPACT_DP else UPDATE_BADGE_DP)
+        val lp = updateBadgeDot.layoutParams
+        if (lp != null && (lp.width != badgeSizePx || lp.height != badgeSizePx)) {
+            lp.width = badgeSizePx
+            lp.height = badgeSizePx
+            updateBadgeDot.layoutParams = lp
+        }
+        positionUpdateBadge()
+    }
+
+    /** 将更新小红点锚定在「设置」文字右上角，不参与文字居中排版，确保文字与短底杠始终居中对齐 */
+    private fun positionUpdateBadge() {
+        val tab = groupTabs.getOrNull(settingsIndex) ?: return
+        if (tab.label.width <= 0 || tabRow.width <= 0) return
+        val dotSize = updateBadgeDot.layoutParams?.width?.takeIf { it > 0 } ?: context.dp(UPDATE_BADGE_DP)
+        val gapX = context.dp(UPDATE_BADGE_GAP_X_DP)
+        val topInset = context.dp(UPDATE_BADGE_TOP_INSET_DP)
+        val maxX = (tabRow.width - dotSize).toFloat().coerceAtLeast(0f)
+        val targetX = (tab.container.left + tab.label.right + gapX).toFloat().coerceIn(0f, maxX)
+        val targetY = (tab.container.top + tab.label.top + topInset).toFloat().coerceAtLeast(0f)
+        updateBadgeDot.translationX = targetX
+        updateBadgeDot.translationY = targetY
+    }
+
+    private fun syncUpdateBadge(animate: Boolean) {
+        positionUpdateBadge()
+        updateBadgeDot.animate().cancel()
+        if (!updateBadgeVisible) {
+            if (animate && updateBadgeDot.visibility == View.VISIBLE && updateBadgeDot.alpha > 0f) {
+                updateBadgeDot.animate()
+                    .alpha(0f)
+                    .scaleX(0.6f)
+                    .scaleY(0.6f)
+                    .setDuration(Motion.INDICATOR_FADE_MS)
+                    .setInterpolator(Motion.FLUID_IN_OUT)
+                    .withEndAction {
+                        if (!updateBadgeVisible) updateBadgeDot.visibility = View.INVISIBLE
+                    }
+                    .start()
+            } else {
+                updateBadgeDot.alpha = 0f
+                updateBadgeDot.scaleX = 1f
+                updateBadgeDot.scaleY = 1f
+                updateBadgeDot.visibility = View.INVISIBLE
+            }
+            return
+        }
+        if (!animate) {
+            updateBadgeDot.alpha = 1f
+            updateBadgeDot.scaleX = 1f
+            updateBadgeDot.scaleY = 1f
+            updateBadgeDot.visibility = View.VISIBLE
+            return
+        }
+        val wasHidden = updateBadgeDot.visibility != View.VISIBLE || updateBadgeDot.alpha < 0.05f
+        if (wasHidden) {
+            updateBadgeDot.alpha = 0f
+            updateBadgeDot.scaleX = 0.6f
+            updateBadgeDot.scaleY = 0.6f
+            updateBadgeDot.visibility = View.VISIBLE
+        }
+        updateBadgeDot.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(Motion.INDICATOR_FADE_MS)
+            .setInterpolator(Motion.FLUID_OUT)
+            .start()
     }
 
     private fun createGroupTab(title: String, index: Int): GroupTab {
@@ -1875,7 +1972,13 @@ class ChannelDrawer(
             // 双端统一 4dp 顶内边距（与面板顶留白相加齐平右侧停靠顶栏）+ 12dp 底内边距给短底杠留出呼吸区
             setPadding(0, context.dp(Spacing.TAB_TOP_PAD), 0, context.dp(Spacing.TAB_BOTTOM_PAD))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight)
-            addView(label)
+            addView(
+                label,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
             setOnClickListener {
                 if (activeGroupIndex != index) selectGroup(index)
             }
@@ -2081,6 +2184,10 @@ class ChannelDrawer(
         private const val WIDE_TAB_WEIGHT = 1.25f
         private const val SHORT_BAR_W_DP = 14
         private const val SHORT_BAR_H_DP = 2
+        private const val UPDATE_BADGE_DP = 6
+        private const val UPDATE_BADGE_COMPACT_DP = 5
+        private const val UPDATE_BADGE_GAP_X_DP = 2
+        private const val UPDATE_BADGE_TOP_INSET_DP = 3
 
         /** 顶部分组标签短底杠（14×2dp、圆头、品牌红），默认隐藏。 */
         private fun cursorBar(context: Context): View =

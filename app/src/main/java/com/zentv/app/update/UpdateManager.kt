@@ -57,6 +57,10 @@ internal object UpdateManager {
         data object PermissionRequired : State
 
         data class Failed(val message: String) : State
+
+        /** 顶部「设置」标签右上角小红点：仅在确有新版本待处理时亮起，检查失败或下载中不亮 */
+        val showsBadge: Boolean
+            get() = this is Available || this is ReadyToInstall || this is PermissionRequired
     }
 
     private val main = Handler(Looper.getMainLooper())
