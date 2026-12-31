@@ -1684,11 +1684,12 @@ class ProgramOverlay(private val context: Context) {
             Oklch.lerp(palette.brandGhostDocked, palette.brandGhostFullscreen, f),
         )
         applyDockedTextColors(palette, f)
-        // 停靠预览态收起顶部「☰」图标（侧边栏已展开）与进度条常驻圆球，保持右侧预览简洁
+        // 停靠预览态收起顶部「☰」图标、「节目单」入口胶囊（抽屉已展开）与进度条常驻圆球，保持预览简洁无假按钮
         menuIconView?.let { icon ->
             icon.visibility = if (f >= 0.5f) View.VISIBLE else View.GONE
             icon.alpha = ((f - 0.5f) * 2f).coerceIn(0f, 1f)
         }
+        syncPhoneGuideBadgeDockVisibility(f)
         updateLiveActionVisibility()
         progressBar.setIdleThumbVisible(f >= 0.5f)
         // 停靠到某侧面板旁时该侧已由面板让开挖孔；展开回全屏时按进度平滑补齐两侧安全区
@@ -1831,17 +1832,23 @@ class ProgramOverlay(private val context: Context) {
             statusLabelView.text = CATCHUP_BADGE_TEXT
             statusBadgeView.visibility = View.VISIBLE
         } else if (canShowPhoneGuideBadge()) {
-            // 手机可回看频道直播态复用同一胶囊展示「节目单」入口，进回看后原位切为「● 回看中」
+            // 手机可回看频道直播态复用同一胶囊展示「节目单」入口，进回看后原位切为「● 回看中」；停靠态随「☰」自动淡隐
             stopStatusPulse()
             statusDotView.visibility = View.GONE
             statusLabelView.setTextColor(palette.badgeText)
             statusLabelView.text = GUIDE_BADGE_TEXT
-            statusBadgeView.visibility = View.VISIBLE
+            syncPhoneGuideBadgeDockVisibility(dockFraction)
         } else {
             stopStatusPulse()
             statusBadgeView.visibility = View.GONE
         }
         updateTouchInteractivity()
+    }
+
+    private fun syncPhoneGuideBadgeDockVisibility(f: Float) {
+        if (!canShowPhoneGuideBadge()) return
+        statusBadgeView.visibility = if (f >= 0.5f) View.VISIBLE else View.GONE
+        statusBadgeView.alpha = ((f - 0.5f) * 2f).coerceIn(0f, 1f)
     }
 
     /** 与加载封面红杠同节拍的轻量呼吸，并同步在底部进度条扫过柔光流光 */
@@ -2447,20 +2454,20 @@ class ProgramOverlay(private val context: Context) {
         /** 全屏视频暗幕上的固定高对比文字色（停靠到浅色/深色舞台时平滑插值回主题语义色） */
         private const val FULLSCREEN_PRIMARY = 0xFFFAFBFD.toInt()
         private const val FULLSCREEN_SECONDARY = 0xFFDCDEE2.toInt()
-        private const val FULLSCREEN_MUTED = 0xFFA6A8AD.toInt()
-        private const val FULLSCREEN_TV_CUE = 0xFF96989E.toInt()
-        private const val SEEK_HINT_TV = "◀▶ 调进度 · 确定 生效 · 返回 取消"
+        private const val FULLSCREEN_MUTED = 0xFFB8BBC2.toInt()
+        private const val FULLSCREEN_TV_CUE = 0xFFC0C3CA.toInt()
+        private const val SEEK_HINT_TV = "←→ 调进度 · 确定 生效 · 返回 取消"
 
         /** 提交 seek 后圆球钉在提交处的最长时限（毫秒）：盖住旧流残值，首帧一到就由 [dropSeekPreview] 接管 */
         private const val SEEK_PREVIEW_MAX_MS = 5_000L
 
         /** 进度模式闲置超时（毫秒）：没人动球就当取消，免得球冻在旧位置被误提交 */
         private const val SEEK_IDLE_TIMEOUT_MS = 60_000L
-        private const val LIVE_HINT_TV = "返回 回到直播 · 双击 ▶ 节目单"
+        private const val LIVE_HINT_TV = "返回 回到直播 · 双击 → 节目单"
         private const val LIVE_ACTION_TOUCH = "回到直播"
         private const val LIVE_HINT_TV_SP = 14f
-        private const val TV_LIVE_CUE_CATCHUP = "确定 选台 · ◀ 回退 · ▶ 节目单"
-        private const val TV_LIVE_CUE_BASIC = "确定 选台 · ▲▼ 换台"
+        private const val TV_LIVE_CUE_CATCHUP = "确定 选台 · ← 回退 · → 节目单"
+        private const val TV_LIVE_CUE_BASIC = "确定 选台 · ↑↓ 换台"
         private const val TV_LIVE_CUE_SP = 13.5f
 
         /**

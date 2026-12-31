@@ -506,7 +506,7 @@ internal class SettingsPanel(
             add(Section("画面比例", KubaiIcons.ASPECT_RATIO, ASPECT_OPTIONS.map { (m, l) -> SettingsEntry.Aspect(m, l) }))
             add(Section("主题配色", KubaiIcons.CONTRAST, THEME_OPTIONS.map { (m, l) -> SettingsEntry.Theme(m, l) }))
             add(Section("时间显示", KubaiIcons.CLOCK, CLOCK_OPTIONS.map { (m, l) -> SettingsEntry.Clock(m, l) }))
-            add(Section("网速显示", KubaiIcons.GAUGE, NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
+            add(Section("网速显示", KubaiIcons.ACTIVITY, NET_SPEED_OPTIONS.map { (m, l) -> SettingsEntry.NetSpeed(m, l) }))
             if (showAutoStart) {
                 add(Section("开机自启", KubaiIcons.POWER, AUTO_START_OPTIONS.map { (m, l) -> SettingsEntry.AutoStart(m, l) }))
             }

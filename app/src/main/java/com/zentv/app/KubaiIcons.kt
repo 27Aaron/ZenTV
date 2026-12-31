@@ -179,16 +179,14 @@ internal object KubaiIcons {
         ),
     )
 
-    /** 设置 · 网速显示（仪表指针摆起 70° 再轻弹回位） */
-    val GAUGE = KubaiIconSpec(
-        name = "gauge",
+    /** 设置 · 网速显示（实时流量脉冲折线，单笔顺滑绘出，小尺寸下疏朗清晰） */
+    val ACTIVITY = KubaiIconSpec(
+        name = "activity",
         layers = listOf(
-            KubaiLayerSpec(key = "dial", kind = KubaiLayerKind.LINE, pathData = "M3.808 19.736A10 10 0 1 1 20.192 19.736"),
-            KubaiLayerSpec(key = "needle", kind = KubaiLayerKind.LINE, pathData = "M12 14L7.985 9.541"),
-            KubaiLayerSpec(key = "hub", kind = KubaiLayerKind.SOLID, pathData = "M10 14A2 2 0 1 1 14 14A2 2 0 1 1 10 14Z"),
+            KubaiLayerSpec(key = "pulse", kind = KubaiLayerKind.LINE, pathData = "M2 12L6.5 12L9.25 4L14.75 20L17.5 12L22 12"),
         ),
         fx = listOf(
-            KubaiEffect.Keys(targets = listOf("needle"), ox = 12f, oy = 14f, r = floatArrayOf(70f, 0f), durationMs = 640),
+            KubaiEffect.Draw(targets = listOf("pulse")),
         ),
     )
 
@@ -392,7 +390,7 @@ internal object KubaiIcons {
         ASPECT_RATIO,
         CONTRAST,
         CLOCK,
-        GAUGE,
+        ACTIVITY,
         POWER,
         DOWNLOAD,
         CALENDAR_X,
